@@ -19,9 +19,9 @@ iCloud y cualquier servicio de Apple; cuentas de usuario; sincronización en la 
 8. Mantenibilidad (capas, MVVM, pruebas).
 
 ## Usuarios y escenarios principales
-- **Ana, aficionada**: vuelca la tarjeta SD del móvil y la cámara → «Copiar a la biblioteca», ve la cronología por días, marca favoritas, crea un álbum del viaje y exporta 20 fotos editadas para compartir.
-- **Luis, fotos ya ordenadas en carpetas** de un disco externo → «Añadir sin mover»; desconecta el disco: la app sigue funcionando y marca los originales como no disponibles; al reconectar vuelven a estar disponibles.
-- **Marta, duplicados**: tras años de copias, revisa duplicados exactos y similares y decide qué conservar; nada se borra sin su confirmación.
+- **Perfil A, aficionado a la fotografía**: vuelca la tarjeta SD del móvil y la cámara → «Copiar a la biblioteca», ve la cronología por días, marca favoritas, crea un álbum del viaje y exporta 20 fotos editadas para compartir.
+- **Perfil B, fotos ya ordenadas en carpetas** de un disco externo → «Añadir sin mover»; desconecta el disco: la app sigue funcionando y marca los originales como no disponibles; al reconectar vuelven a estar disponibles.
+- **Perfil C, duplicados**: tras años de copias, revisa duplicados exactos y similares y decide qué conservar; nada se borra sin su confirmación.
 
 ## Navegación (barra lateral)
 **Biblioteca**: Fototeca (agrupación por Años / Meses / Días / Todo), Vídeos, Favoritos, Añadidos recientemente, Editados.

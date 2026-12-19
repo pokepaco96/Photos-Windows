@@ -178,7 +178,7 @@ public sealed class MemoriesServiceTests : IAsyncLifetime
         await using (var c = new SqliteConnection($"Data Source={_library.DatabasePath}"))
         {
             await c.OpenAsync();
-            await c.ExecuteAsync("INSERT INTO people(id, name, created_utc, updated_utc) VALUES (1, 'Ana', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), (2, NULL, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')");
+            await c.ExecuteAsync("INSERT INTO people(id, name, created_utc, updated_utc) VALUES (1, 'Persona 1', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), (2, NULL, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')");
             foreach (var (name, id) in _ids.Where(kv => kv.Key.StartsWith("party_", StringComparison.Ordinal)))
             {
                 await c.ExecuteAsync("INSERT INTO faces(asset_id, model_version, x, y, w, h, score, embedding, person_id, created_utc) VALUES (@id, 'test', 0.1, 0.1, 0.2, 0.2, 0.9, x'00', @person, '2025-01-01T00:00:00Z')",
@@ -195,8 +195,8 @@ public sealed class MemoriesServiceTests : IAsyncLifetime
         await _host.Get<PeopleService>().EnableAsync(CancellationToken.None);
         var on = await Memories.GetAsync(false, CancellationToken.None); // enabling People invalidates the cache
         Assert.True(on.PeopleUsed);
-        var ana = on.Memories.Single(m => m.Kind == MemoryKind.Person);
-        Assert.Equal(("person:1", "Ana", 7), (ana.Key, ana.Why.PersonName, ana.AssetIds.Count)); // the unnamed group is never shown
+        var named = on.Memories.Single(m => m.Kind == MemoryKind.Person);
+        Assert.Equal(("person:1", "Persona 1", 7), (named.Key, named.Why.PersonName, named.AssetIds.Count)); // the unnamed group is never shown
 
         await Memories.ExcludeKindAsync(MemoryKind.Person, CancellationToken.None);
         Assert.False((await Memories.GetAsync(false, CancellationToken.None)).PeopleUsed);

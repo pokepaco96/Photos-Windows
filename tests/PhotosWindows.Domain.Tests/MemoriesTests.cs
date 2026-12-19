@@ -227,14 +227,14 @@ public sealed class MemoryGeneratorTests
         Assert.Empty(Of(MemoryCandidateGenerator.Generate(items, new DateOnly(2026, 11, 10), Rules), MemoryKind.Person));
         var people = new[]
         {
-            new MemoryPerson(7, "Ana", ids.Take(12).ToList()),
+            new MemoryPerson(7, "Persona 1", ids.Take(12).ToList()),
             new MemoryPerson(8, " ", ids.Take(20).ToList()),         // unnamed group: never shown
-            new MemoryPerson(9, "Luis", ids.Take(4).ToList()),       // too few
-            new MemoryPerson(10, "Eva", [.. ids.Skip(15).Take(10), 999_999]), // an id that is not visible is ignored
+            new MemoryPerson(9, "Persona 2", ids.Take(4).ToList()),       // too few
+            new MemoryPerson(10, "Persona 3", [.. ids.Skip(15).Take(10), 999_999]), // an id that is not visible is ignored
         };
         var found = Of(MemoryCandidateGenerator.Generate(items, new DateOnly(2026, 11, 10), Rules, people), MemoryKind.Person);
         Assert.Equal(["person:7", "person:10"], found.Select(c => c.Key));
-        Assert.Equal("Ana", found[0].Why.PersonName);
+        Assert.Equal("Persona 1", found[0].Why.PersonName);
         Assert.Equal(10, found[1].Why.Count);
     }
 

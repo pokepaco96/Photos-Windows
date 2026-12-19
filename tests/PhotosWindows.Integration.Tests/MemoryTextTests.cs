@@ -44,7 +44,7 @@ public sealed partial class MemoryTextTests
         M(MemoryKind.Season, new DateTime(2023, 12, 3), new DateTime(2024, 2, 20), 60, 60, e => e with { Season = SeasonOfYear.Winter }),
         M(MemoryKind.Season, new DateTime(2023, 12, 3), new DateTime(2024, 2, 20), 60, 60),
         M(MemoryKind.Year, new DateTime(2020, 1, 2), new DateTime(2020, 12, 30), 80, 900),
-        M(MemoryKind.Person, new DateTime(2019, 1, 2), new DateTime(2024, 12, 30), 12, 12, e => e with { PersonName = "Ana" }),
+        M(MemoryKind.Person, new DateTime(2019, 1, 2), new DateTime(2024, 12, 30), 12, 12, e => e with { PersonName = "Persona 1" }),
     ];
 
     [Theory]
@@ -89,7 +89,7 @@ public sealed partial class MemoryTextTests
         Assert.Equal("December 2023 – February 2024", d.Title(s[8])); // hemisphere unknown: the season is not named
         Assert.Contains("do not establish the hemisphere", d.Why(s[8]), StringComparison.Ordinal);
         Assert.Equal("2020 in review", d.Title(s[9]));
-        Assert.Equal("With Ana", d.Title(s[10]));
+        Assert.Equal("With Persona 1", d.Title(s[10]));
         Assert.Contains("People is turned on for this library", d.Why(s[10]), StringComparison.Ordinal);
     }
 
@@ -104,7 +104,7 @@ public sealed partial class MemoryTextTests
         Assert.Equal("Junio de 2022", d.Title(s[6]));
         Assert.Equal("Invierno de 2023–2024", d.Title(s[7]));
         Assert.Equal("Resumen de 2020", d.Title(s[9]));
-        Assert.Equal("Con Ana", d.Title(s[10]));
+        Assert.Equal("Con Persona 1", d.Title(s[10]));
         Assert.Equal("1 elemento", d.Items(1));
     }
 

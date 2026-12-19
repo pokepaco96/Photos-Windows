@@ -48,16 +48,16 @@ public sealed class QaDataset
     public bool HasBulk { get; private set; }
 
     /// <summary>
-    /// Works of the US federal government (NASA), public domain. Two photos of Mark C. Lee (1984, 1993), Eugene A.
-    /// Cernan alone (1964) and with Thomas P. Stafford (1966), and Kathryn C. Thornton (1992).
+    /// Works of the US federal government (NASA), public domain. Two photos of person A (1984, 1993), person B
+    /// alone (1964) and with person C (1966), and person D (1992).
     /// </summary>
     public static readonly (string Name, string Url, string Sha256)[] PeoplePhotos =
     [
-        ("lee_1984.jpg", "https://images-assets.nasa.gov/image/S84-40242/S84-40242~medium.jpg", "04174570dbdaefce63e17002486a7bd784186b875b187a9a7766c7db78407a26"),
-        ("lee_1993.jpg", "https://images-assets.nasa.gov/image/S93-48446/S93-48446~medium.jpg", "44b2a3be6d243a1bdaa66b7c8cf71be4c46c2ae8eca620b25323232afc00f26e"),
-        ("cernan_1964.jpg", "https://images-assets.nasa.gov/image/s64-31845/s64-31845~medium.jpg", "2e6f22935d79525080ec9d217ccab80d520c0b61d01758415be5456bc23159cd"),
-        ("gemini9_crew.jpg", "https://images-assets.nasa.gov/image/s66-15621/s66-15621~medium.jpg", "a87f1c698d3b3ef65b6b316339c60fd2dce3077cf2aa01e1b17159b642016d98"),
-        ("thornton_1992.jpg", "https://images-assets.nasa.gov/image/S92-42897/S92-42897~medium.jpg", "0753e8912a68b3e6d5870008b1df41dba272ef675e43bfffb1d47eae2bc8f51e"),
+        ("person_a_1.jpg", "https://images-assets.nasa.gov/image/S84-40242/S84-40242~medium.jpg", "04174570dbdaefce63e17002486a7bd784186b875b187a9a7766c7db78407a26"),
+        ("person_a_2.jpg", "https://images-assets.nasa.gov/image/S93-48446/S93-48446~medium.jpg", "44b2a3be6d243a1bdaa66b7c8cf71be4c46c2ae8eca620b25323232afc00f26e"),
+        ("person_b.jpg", "https://images-assets.nasa.gov/image/s64-31845/s64-31845~medium.jpg", "2e6f22935d79525080ec9d217ccab80d520c0b61d01758415be5456bc23159cd"),
+        ("pair_cb.jpg", "https://images-assets.nasa.gov/image/s66-15621/s66-15621~medium.jpg", "a87f1c698d3b3ef65b6b316339c60fd2dce3077cf2aa01e1b17159b642016d98"),
+        ("person_d.jpg", "https://images-assets.nasa.gov/image/S92-42897/S92-42897~medium.jpg", "0753e8912a68b3e6d5870008b1df41dba272ef675e43bfffb1d47eae2bc8f51e"),
     ];
     public string? VideoNote { get; private set; }
     public IReadOnlyDictionary<string, string> Hashes { get; private set; } = new Dictionary<string, string>();

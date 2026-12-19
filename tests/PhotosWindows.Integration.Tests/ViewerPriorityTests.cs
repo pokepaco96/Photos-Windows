@@ -36,7 +36,7 @@ public class ViewerPriorityTests
         await host.CreateLibraryAsync();
         var dir = host.SourceDir("lib");
         for (var i = 0; i < videos; i++) Fixtures.QuickTime(Path.Combine(dir, $"v{i}.mov"), TimeSpan.FromMinutes(1), new DateTime(2020, 1, 1).AddDays(i));
-        Fixtures.Jpeg(Path.Combine(dir, "BPEZ5111.JPG"), new Fixtures.PhotoSpec { Width = 1600, Height = 1200, Seed = 529 });
+        Fixtures.Jpeg(Path.Combine(dir, "IMG_0529.JPG"), new Fixtures.PhotoSpec { Width = 1600, Height = 1200, Seed = 529 });
         await host.Import.ImportAsync(new ImportRequest([dir], ImportMode.AddInPlace), null, CancellationToken.None);
         var photo = (await host.AllAsync()).Single(a => a.MediaType == MediaType.Photo);
         return (host, frames, photo.Id);

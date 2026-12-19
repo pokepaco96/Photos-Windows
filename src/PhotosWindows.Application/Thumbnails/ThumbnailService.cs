@@ -439,7 +439,7 @@ public sealed class ThumbnailService
 /// <summary>
     /// Background thumbnail of a HEIC/AVIF/RAW: its embedded thumbnail when usable (~30 ms); otherwise a full decode,
     /// one at a time. Windows' HEVC decoder spreads one 12–24 MP decode over every core, so four background full
-    /// decodes at once kept a 12-core PC at 80–100 % CPU while the app looked idle (Windows 11, iPhone library with
+    /// decodes at once kept a multi-core PC at 80–100 % CPU while the app looked idle (Windows 11, phone photo library with
     /// ~9 % of HEICs lacking a usable embedded thumbnail). The visible grid and the viewer are not limited.
     /// </summary>
     private async Task<RenderedImage?> RenderHeavyInBackgroundAsync(string source, FormatFamily family, ThumbnailSize size, CancellationToken ct)

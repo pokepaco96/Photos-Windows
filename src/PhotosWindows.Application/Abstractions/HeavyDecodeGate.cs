@@ -17,7 +17,7 @@ public enum DecodePriority
 /// Process-wide limit on full HEIF/AVIF decodes running at once, whoever asks for them.
 /// Each live Windows HEVC decode takes ~300–450 MB of private memory and 45–80 native threads (measured on Windows 11
 /// with HEIF 1.2.22 / HEVC 2.4.13, 24 MP iPhone HEICs). The viewer, grid and background lanes used to be limited only
-/// on their own, so up to ~10 such decodes ran together: 4.1 GB private and 925 threads with a 60 GB library (r19,
+/// on their own, so up to ~10 such decodes ran together: 4.1 GB private and 925 threads with a large library (r19,
 /// 2026-11-21). This gate keeps the total at <see cref="Capacity"/>:
 /// <list type="bullet">
 /// <item>the viewer may use every slot and is always served first;</item>

@@ -47,7 +47,7 @@ public sealed class FaceInferenceTests : IClassFixture<RealModelAssets>
             var image = await DecodeAsync(_assets.PathOf(photo));
             var faces = await detector.DetectAsync(image, CancellationToken.None);
             _output.WriteLine($"{photo.Name}: {faces.Count} face(s) {string.Join(", ", faces.Select(f => $"[{f.Box.X:0.00},{f.Box.Y:0.00} {f.Box.Width:0.00}×{f.Box.Height:0.00} {f.Score:0.00}]"))}");
-            Assert.Equal(photo == RealModelAssets.Gemini9 ? 2 : 1, faces.Count);
+            Assert.Equal(photo == RealModelAssets.PairCB ? 2 : 1, faces.Count);
             Assert.All(faces, f => Assert.True(f.Box.IsValid));
             Assert.All(faces, f => Assert.Equal(5, f.Landmarks.Count));
         }
@@ -70,16 +70,16 @@ public sealed class FaceInferenceTests : IClassFixture<RealModelAssets>
         }
 
         float Sim(string a, string b) => FaceClustering.Similarity(vectors[a], vectors[b]);
-        var lee = Sim("lee_1984.jpg", "lee_1993.jpg");
-        var cernan = Sim("cernan_1964.jpg", "gemini9_crew.jpg#1"); // Cernan is on the right
-        _output.WriteLine($"Lee 1984 vs 1993: {lee:0.000}; Cernan 1964 vs 1966: {cernan:0.000}");
-        Assert.True(lee > 0.6f, $"Lee {lee}");
-        Assert.True(cernan > 0.6f, $"Cernan {cernan}");
+        var sameA = Sim("person_a_1.jpg", "person_a_2.jpg");
+        var sameB = Sim("person_b.jpg", "pair_cb.jpg#1"); // person B is on the right
+        _output.WriteLine($"A 1984 vs 1993: {sameA:0.000}; B 1964 vs 1966: {sameB:0.000}");
+        Assert.True(sameA > 0.6f, $"A {sameA}");
+        Assert.True(sameB > 0.6f, $"B {sameB}");
 
         var different = new[]
         {
-            ("lee_1984.jpg", "cernan_1964.jpg"), ("lee_1993.jpg", "thornton_1992.jpg"), ("cernan_1964.jpg", "gemini9_crew.jpg#0"),
-            ("gemini9_crew.jpg#0", "gemini9_crew.jpg#1"), ("thornton_1992.jpg", "gemini9_crew.jpg#0"), ("lee_1984.jpg", "gemini9_crew.jpg#1"),
+            ("person_a_1.jpg", "person_b.jpg"), ("person_a_2.jpg", "person_d.jpg"), ("person_b.jpg", "pair_cb.jpg#0"),
+            ("pair_cb.jpg#0", "pair_cb.jpg#1"), ("person_d.jpg", "pair_cb.jpg#0"), ("person_a_1.jpg", "pair_cb.jpg#1"),
         };
         foreach (var (a, b) in different)
         {
@@ -94,14 +94,14 @@ public sealed class FaceInferenceTests : IClassFixture<RealModelAssets>
     {
         _assets.RequireAvailable();
         var (detector, _) = Models();
-        var upright = await DecodeAsync(_assets.PathOf(RealModelAssets.Thornton1992));
+        var upright = await DecodeAsync(_assets.PathOf(RealModelAssets.PersonD));
         var reference = Assert.Single(await detector.DetectAsync(upright, CancellationToken.None));
 
         // Store the pixels turned 90° counter-clockwise with EXIF orientation 6 ("rotate 90° clockwise to display").
         var rotatedPath = Path.Combine(Path.GetTempPath(), $"pw-rot-{Guid.NewGuid():N}.jpg");
         try
         {
-            using (var source = SKBitmap.Decode(_assets.PathOf(RealModelAssets.Thornton1992)))
+            using (var source = SKBitmap.Decode(_assets.PathOf(RealModelAssets.PersonD)))
             using (var stored = new SKBitmap(source.Height, source.Width))
             {
                 using (var canvas = new SKCanvas(stored))
@@ -147,7 +147,7 @@ public sealed class FaceInferenceTests : IClassFixture<RealModelAssets>
         }
 
         // Left half of a portrait: whatever is found must be valid and embeddable.
-        var full = await DecodeAsync(_assets.PathOf(RealModelAssets.Lee1993));
+        var full = await DecodeAsync(_assets.PathOf(RealModelAssets.PersonA2));
         var half = new RasterImage(full.Width / 2, full.Height, CropColumns(full, full.Width / 2));
         foreach (var face in await detector.DetectAsync(half, CancellationToken.None))
         {
@@ -195,9 +195,9 @@ public sealed class FaceInferenceTests : IClassFixture<RealModelAssets>
         _output.WriteLine("Groups: " + string.Join(" | ", members.Select(m => string.Join(", ", m))));
         Assert.Equal(2, groups.Count);
         Assert.All(groups, g => Assert.Null(g.Name));
-        Assert.Contains(members, m => m.SequenceEqual(["lee_1984.jpg", "lee_1993.jpg"]));
-        Assert.Contains(members, m => m.SequenceEqual(["cernan_1964.jpg", "gemini9_crew.jpg"]));
-        Assert.Equal(2, (await people.GetStatsAsync(CancellationToken.None)).Ungrouped); // Stafford, Thornton
+        Assert.Contains(members, m => m.SequenceEqual(["person_a_1.jpg", "person_a_2.jpg"]));
+        Assert.Contains(members, m => m.SequenceEqual(["pair_cb.jpg", "person_b.jpg"]));
+        Assert.Equal(2, (await people.GetStatsAsync(CancellationToken.None)).Ungrouped); // persons C and D
 
         // The originals are read only.
         foreach (var photo in RealModelAssets.Photos) Assert.Equal(photo.Sha256, Fixtures.Sha256(Path.Combine(dir, photo.Name)));

@@ -28,7 +28,7 @@ Todos los controles interactivos tienen `AutomationProperties.AutomationId` (igu
 | `copy/` | 5 JPEG con EXIF (fechas 2020-2024, zona horaria, cámara ficticia «QA Labs QA Cam 1»), 1 JPEG con GPS ficticio (Madrid), 1 PNG, nombre con caracteres especiales (`Fiesta ñandú #1 (copia).jpg`), par RAW+JPEG (`RAW_0100.CR2` simulado), duplicado exacto en subcarpeta | Importación «Copiar a la biblioteca» |
 | `inplace/` | 2 JPEG (uno con GPS), duplicado de un archivo ya importado, `corrupto.jpg` (texto), `vacio.png` (0 bytes), `png-disfrazado.jpg` (PNG con extensión JPG), `notas.txt`, `clip.mp4` (H.264/AAC, 6 s, generado con ffmpeg) | Importación «Añadir sin mover» |
 
-| `people/` | 5 retratos de la NASA de dominio público (Mark Lee 1984 y 1993, Eugene Cernan 1964 y con Thomas Stafford 1966, Kathryn Thornton 1992), descargados con SHA-256 fijado; sin ellos los escenarios de Personas quedan bloqueados | Personas (S31–S36) |
+| `people/` | 5 retratos de la NASA de dominio público (persona A en 1984 y 1993, persona B en 1964 y con la persona C en 1966, persona D en 1992), descargados con SHA-256 fijado; sin ellos los escenarios de Personas quedan bloqueados | Personas (S31–S36) |
 
 HEIC y RAW reales no se generan: no hay codificador libre fiable en el runner y los runners Windows Server no incluyen las extensiones HEIF/RAW de Microsoft Store (ver limitaciones).
 

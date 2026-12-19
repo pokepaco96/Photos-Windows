@@ -18,22 +18,22 @@ public sealed record TestPhoto(string Name, Uri Source, string Sha256, string De
 /// </summary>
 public sealed class RealModelAssets : IAsyncLifetime
 {
-    public static readonly TestPhoto Lee1984 = new("lee_1984.jpg", new Uri("https://images-assets.nasa.gov/image/S84-40242/S84-40242~medium.jpg"),
-        "04174570dbdaefce63e17002486a7bd784186b875b187a9a7766c7db78407a26", "NASA S84-40242, astronaut Mark C. Lee, 1984");
+    public static readonly TestPhoto PersonA1 = new("person_a_1.jpg", new Uri("https://images-assets.nasa.gov/image/S84-40242/S84-40242~medium.jpg"),
+        "04174570dbdaefce63e17002486a7bd784186b875b187a9a7766c7db78407a26", "NASA S84-40242, portrait of person A, 1984");
 
-    public static readonly TestPhoto Lee1993 = new("lee_1993.jpg", new Uri("https://images-assets.nasa.gov/image/S93-48446/S93-48446~medium.jpg"),
-        "44b2a3be6d243a1bdaa66b7c8cf71be4c46c2ae8eca620b25323232afc00f26e", "NASA S93-48446, astronaut Mark C. Lee, 1993");
+    public static readonly TestPhoto PersonA2 = new("person_a_2.jpg", new Uri("https://images-assets.nasa.gov/image/S93-48446/S93-48446~medium.jpg"),
+        "44b2a3be6d243a1bdaa66b7c8cf71be4c46c2ae8eca620b25323232afc00f26e", "NASA S93-48446, portrait of person A, 1993");
 
-    public static readonly TestPhoto Cernan1964 = new("cernan_1964.jpg", new Uri("https://images-assets.nasa.gov/image/s64-31845/s64-31845~medium.jpg"),
-        "2e6f22935d79525080ec9d217ccab80d520c0b61d01758415be5456bc23159cd", "NASA S64-31845, astronaut Eugene A. Cernan, 1964");
+    public static readonly TestPhoto PersonB = new("person_b.jpg", new Uri("https://images-assets.nasa.gov/image/s64-31845/s64-31845~medium.jpg"),
+        "2e6f22935d79525080ec9d217ccab80d520c0b61d01758415be5456bc23159cd", "NASA S64-31845, portrait of person B, 1964");
 
-    public static readonly TestPhoto Gemini9 = new("gemini9_crew.jpg", new Uri("https://images-assets.nasa.gov/image/s66-15621/s66-15621~medium.jpg"),
-        "a87f1c698d3b3ef65b6b316339c60fd2dce3077cf2aa01e1b17159b642016d98", "NASA S66-15621, Gemini 9 crew: Thomas P. Stafford (left) and Eugene A. Cernan (right), 1966");
+    public static readonly TestPhoto PairCB = new("pair_cb.jpg", new Uri("https://images-assets.nasa.gov/image/s66-15621/s66-15621~medium.jpg"),
+        "a87f1c698d3b3ef65b6b316339c60fd2dce3077cf2aa01e1b17159b642016d98", "NASA S66-15621, two people: person C (left) and person B (right), 1966");
 
-    public static readonly TestPhoto Thornton1992 = new("thornton_1992.jpg", new Uri("https://images-assets.nasa.gov/image/S92-42897/S92-42897~medium.jpg"),
-        "0753e8912a68b3e6d5870008b1df41dba272ef675e43bfffb1d47eae2bc8f51e", "NASA S92-42897, astronaut Kathryn C. Thornton, 1992");
+    public static readonly TestPhoto PersonD = new("person_d.jpg", new Uri("https://images-assets.nasa.gov/image/S92-42897/S92-42897~medium.jpg"),
+        "0753e8912a68b3e6d5870008b1df41dba272ef675e43bfffb1d47eae2bc8f51e", "NASA S92-42897, portrait of person D, 1992");
 
-    public static IReadOnlyList<TestPhoto> Photos { get; } = [Lee1984, Lee1993, Cernan1964, Gemini9, Thornton1992];
+    public static IReadOnlyList<TestPhoto> Photos { get; } = [PersonA1, PersonA2, PersonB, PairCB, PersonD];
 
     /// <summary>Shared between test runs on the same machine to avoid downloading again.</summary>
     public string CacheRoot { get; } = Environment.GetEnvironmentVariable("PW_TEST_ASSETS") is { Length: > 0 } dir

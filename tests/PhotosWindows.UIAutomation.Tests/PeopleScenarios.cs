@@ -11,8 +11,8 @@ namespace PhotosWindows.UIAutomation.Tests;
 /// </summary>
 public sealed partial class EndToEndTests
 {
-    private const string Lee = "Mark Lee";
-    private const string Cernan = "Eugene Cernan";
+    private const string PersonA = "Persona A";
+    private const string PersonB = "Persona B";
 
     private IReadOnlyList<AutomationElement> PersonCards() =>
         App.FindAll(cf => cf.ByControlType(ControlType.ListItem))
@@ -126,7 +126,7 @@ public sealed partial class EndToEndTests
         }
 
         var ungrouped = App.FindAll(cf => cf.ByControlType(ControlType.ListItem)).Count(e => (e.Properties.AutomationId.ValueOrDefault ?? string.Empty).StartsWith("UngroupedFace_", StringComparison.Ordinal));
-        if (ungrouped != 2) throw new InvalidOperationException($"Expected 2 ungrouped faces (Stafford, Thornton), found {ungrouped}.");
+        if (ungrouped != 2) throw new InvalidOperationException($"Expected 2 ungrouped faces (persons C and D), found {ungrouped}.");
         Thread.Sleep(1500);
         App.Screenshot("31_people_grouped");
     });
@@ -158,11 +158,11 @@ public sealed partial class EndToEndTests
     [Fact, Step(32)]
     public void S32_Name_people() => Run(32, "People: name both groups", ["people-analysed"], "people-named", () =>
     {
-        NameGroupContaining("lee_1993.jpg", Lee);
-        NameGroupContaining("cernan_1964.jpg", Cernan);
+        NameGroupContaining("person_a_2.jpg", PersonA);
+        NameGroupContaining("person_b.jpg", PersonB);
         OpenPeople();
-        App.Find("PersonCard_" + Lee);
-        App.Find("PersonCard_" + Cernan);
+        App.Find("PersonCard_" + PersonA);
+        App.Find("PersonCard_" + PersonB);
         Thread.Sleep(1000);
         App.Screenshot("32_people_named");
     });
@@ -171,15 +171,15 @@ public sealed partial class EndToEndTests
     public void S33_Open_a_person() => Run(33, "People: a person's photos and the viewer show the name", ["people-named"], null, () =>
     {
         OpenPeople();
-        App.MouseClick(App.Find("PersonCard_" + Lee));
-        App.WaitUntil(() => App.TextOf("PageTitle") == Lee, "the person page");
+        App.MouseClick(App.Find("PersonCard_" + PersonA));
+        App.WaitUntil(() => App.TextOf("PageTitle") == PersonA, "the person page");
         WaitLibraryIdle();
         var tiles = VisibleTiles();
-        if (!tiles.Order().SequenceEqual(["lee_1984.jpg", "lee_1993.jpg"])) throw new InvalidOperationException("Person photos: " + string.Join(", ", tiles));
+        if (!tiles.Order().SequenceEqual(["person_a_1.jpg", "person_a_2.jpg"])) throw new InvalidOperationException("Person photos: " + string.Join(", ", tiles));
         App.Screenshot("33_person_photos");
-        OpenInViewer("lee_1993.jpg");
+        OpenInViewer("person_a_2.jpg");
         App.Click("Viewer_Info");
-        App.WaitUntil(() => App.Exists("Info_People") && App.TextOf("Info_People").Contains(Lee, StringComparison.Ordinal), "the name in the info pane", TimeSpan.FromSeconds(10));
+        App.WaitUntil(() => App.Exists("Info_People") && App.TextOf("Info_People").Contains(PersonA, StringComparison.Ordinal), "the name in the info pane", TimeSpan.FromSeconds(10));
         App.Screenshot("33_viewer_people");
         App.Click("Viewer_Info");
         BackToLibrary();
@@ -189,13 +189,13 @@ public sealed partial class EndToEndTests
     public void S34_Split_and_merge() => Run(34, "People: split a face out (Not this person) and merge it back", ["people-named"], null, () =>
     {
         OpenPeople();
-        App.MouseClick(App.Find("PersonCard_" + Lee));
-        App.WaitUntil(() => App.TextOf("PageTitle") == Lee, "the person page");
+        App.MouseClick(App.Find("PersonCard_" + PersonA));
+        App.WaitUntil(() => App.TextOf("PageTitle") == PersonA, "the person page");
         App.Click("Person_Faces");
         var grid = App.Find("Faces_Grid", TimeSpan.FromSeconds(10));
         Thread.Sleep(800);
         var faces = grid.FindAllChildren(cf => cf.ByControlType(ControlType.ListItem));
-        if (faces.Length != 2) throw new InvalidOperationException($"Expected 2 faces of {Lee}, found {faces.Length}.");
+        if (faces.Length != 2) throw new InvalidOperationException($"Expected 2 faces of {PersonA}, found {faces.Length}.");
         App.Screenshot("34_faces_dialog");
         faces[0].Patterns.SelectionItem.Pattern.Select();
         Thread.Sleep(300);
@@ -204,9 +204,9 @@ public sealed partial class EndToEndTests
 
         OpenPeople();
         App.WaitUntil(() => PersonCards().Count == 3, "the split face as a new group", TimeSpan.FromSeconds(10));
-        var split = PersonCards().Single(c => !(c.Properties.AutomationId.ValueOrDefault ?? string.Empty).EndsWith(Lee, StringComparison.Ordinal)
-                                              && !(c.Properties.AutomationId.ValueOrDefault ?? string.Empty).EndsWith(Cernan, StringComparison.Ordinal));
-        App.Find("PersonCard_" + Lee).Patterns.SelectionItem.Pattern.AddToSelection();
+        var split = PersonCards().Single(c => !(c.Properties.AutomationId.ValueOrDefault ?? string.Empty).EndsWith(PersonA, StringComparison.Ordinal)
+                                              && !(c.Properties.AutomationId.ValueOrDefault ?? string.Empty).EndsWith(PersonB, StringComparison.Ordinal));
+        App.Find("PersonCard_" + PersonA).Patterns.SelectionItem.Pattern.AddToSelection();
         split.Patterns.SelectionItem.Pattern.AddToSelection();
         Thread.Sleep(400);
         App.Click("People_MergeSelected");
@@ -215,18 +215,18 @@ public sealed partial class EndToEndTests
         App.Screenshot("34_merge_dialog");
         App.DialogButton("PrimaryButton");
         App.WaitUntil(() => PersonCards().Count == 2, "two groups after merging", TimeSpan.FromSeconds(10));
-        var lee = App.Find("PersonCard_" + Lee).Properties.Name.ValueOrDefault ?? string.Empty;
-        if (!lee.Contains("2 photo", StringComparison.Ordinal)) throw new InvalidOperationException("After merging: " + lee);
+        var personACard = App.Find("PersonCard_" + PersonA).Properties.Name.ValueOrDefault ?? string.Empty;
+        if (!personACard.Contains("2 photo", StringComparison.Ordinal)) throw new InvalidOperationException("After merging: " + personACard);
     });
 
     [Fact, Step(35)]
     public void S35_Exclude_and_include_a_photo() => Run(35, "People: exclude a photo from People in the viewer, then include it again", ["people-named"], null, () =>
     {
         OpenPeople();
-        App.MouseClick(App.Find("PersonCard_" + Cernan));
-        App.WaitUntil(() => App.TextOf("PageTitle") == Cernan, "the person page");
+        App.MouseClick(App.Find("PersonCard_" + PersonB));
+        App.WaitUntil(() => App.TextOf("PageTitle") == PersonB, "the person page");
         WaitLibraryIdle();
-        OpenInViewer("gemini9_crew.jpg");
+        OpenInViewer("pair_cb.jpg");
         App.Click("Viewer_Info");
         App.Click("Info_ExcludeFromPeople");
         App.WaitUntil(() => App.Exists("Info_IncludeInPeople"), "the photo to be excluded", TimeSpan.FromSeconds(10));
@@ -234,12 +234,12 @@ public sealed partial class EndToEndTests
         App.Click("Viewer_Info");
         BackToLibrary();
         OpenPeople();
-        App.WaitUntil(() => (App.Find("PersonCard_" + Cernan).Properties.Name.ValueOrDefault ?? string.Empty).Contains("1 photo", StringComparison.Ordinal), "Cernan with one photo", TimeSpan.FromSeconds(10));
+        App.WaitUntil(() => (App.Find("PersonCard_" + PersonB).Properties.Name.ValueOrDefault ?? string.Empty).Contains("1 photo", StringComparison.Ordinal), "PersonB with one photo", TimeSpan.FromSeconds(10));
 
-        App.MouseClick(App.Find("PersonCard_" + Cernan));
-        App.WaitUntil(() => App.TextOf("PageTitle") == Cernan, "the person page");
+        App.MouseClick(App.Find("PersonCard_" + PersonB));
+        App.WaitUntil(() => App.TextOf("PageTitle") == PersonB, "the person page");
         Nav("Nav_All");
-        OpenInViewer("gemini9_crew.jpg");
+        OpenInViewer("pair_cb.jpg");
         App.Click("Viewer_Info");
         App.Click("Info_IncludeInPeople");
         WaitActivity(TimeSpan.FromMinutes(2));
@@ -247,7 +247,7 @@ public sealed partial class EndToEndTests
         App.Click("Viewer_Info");
         BackToLibrary();
         OpenPeople();
-        App.WaitUntil(() => (App.Find("PersonCard_" + Cernan).Properties.Name.ValueOrDefault ?? string.Empty).Contains("2 photo", StringComparison.Ordinal), "Cernan with both photos again", TimeSpan.FromSeconds(15));
+        App.WaitUntil(() => (App.Find("PersonCard_" + PersonB).Properties.Name.ValueOrDefault ?? string.Empty).Contains("2 photo", StringComparison.Ordinal), "PersonB with both photos again", TimeSpan.FromSeconds(15));
     });
 
     [Fact, Step(36)]
@@ -258,8 +258,8 @@ public sealed partial class EndToEndTests
         App.Find("AssetsGrid", TimeSpan.FromSeconds(40));
         App.WaitUntil(() => App.Exists("Nav_People"), "the People section after restart", TimeSpan.FromSeconds(15));
         OpenPeople();
-        App.Find("PersonCard_" + Lee);
-        App.Find("PersonCard_" + Cernan);
+        App.Find("PersonCard_" + PersonA);
+        App.Find("PersonCard_" + PersonB);
         Thread.Sleep(1200);
         App.Screenshot("36_people_after_restart");
     });

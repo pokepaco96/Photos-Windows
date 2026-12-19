@@ -147,14 +147,14 @@ public sealed class PeopleTests : IAsyncLifetime
         var people = await People.GetPeopleAsync(CancellationToken.None);
         var (first, second) = (people[0], people[1]);
 
-        await People.RenameAsync(first.Id, "  Ana  ", CancellationToken.None);
-        Assert.Equal("Ana", (await People.GetPersonAsync(first.Id, CancellationToken.None))!.Name);
+        await People.RenameAsync(first.Id, "  Persona 1  ", CancellationToken.None);
+        Assert.Equal("Persona 1", (await People.GetPersonAsync(first.Id, CancellationToken.None))!.Name);
         Assert.All(await People.GetFacesOfPersonAsync(first.Id, CancellationToken.None), f => Assert.Equal(FaceReview.Confirmed, f.Review));
 
-        // Merge the second group into Ana: one group, name kept, the source group is gone.
+        // Merge the second group into Persona 1: one group, name kept, the source group is gone.
         await People.MergeAsync([second.Id], first.Id, CancellationToken.None);
         var merged = Assert.Single(await People.GetPeopleAsync(CancellationToken.None));
-        Assert.Equal("Ana", merged.Name);
+        Assert.Equal("Persona 1", merged.Name);
         Assert.Equal(4, merged.FaceCount);
         Assert.Null(await People.GetPersonAsync(second.Id, CancellationToken.None));
 
@@ -179,9 +179,9 @@ public sealed class PeopleTests : IAsyncLifetime
         await ImportStandardSetAsync();
         await EnableAndAnalyzeAsync();
         var people = await People.GetPeopleAsync(CancellationToken.None);
-        await People.RenameAsync(people[1].Id, "Bea", CancellationToken.None);
+        await People.RenameAsync(people[1].Id, "Persona 2", CancellationToken.None);
         await People.MergeAsync([people[1].Id], people[0].Id, CancellationToken.None);
-        Assert.Equal("Bea", (await People.GetPersonAsync(people[0].Id, CancellationToken.None))!.Name);
+        Assert.Equal("Persona 2", (await People.GetPersonAsync(people[0].Id, CancellationToken.None))!.Name);
     }
 
     [Fact]
@@ -248,17 +248,17 @@ public sealed class PeopleTests : IAsyncLifetime
         await ImportStandardSetAsync();
         await EnableAndAnalyzeAsync();
         var people = await People.GetPeopleAsync(CancellationToken.None);
-        await People.RenameAsync(people[0].Id, "Ana", CancellationToken.None);
-        var anaPhotos = (await People.GetFacesOfPersonAsync(people[0].Id, CancellationToken.None)).Select(f => f.AssetId).Order().ToList();
+        await People.RenameAsync(people[0].Id, "Persona 1", CancellationToken.None);
+        var namedPhotos = (await People.GetFacesOfPersonAsync(people[0].Id, CancellationToken.None)).Select(f => f.AssetId).Order().ToList();
 
         _detector.ModelId = "test-only-detector-2";
         Assert.Equal(4, (await People.GetStatsAsync(CancellationToken.None)).Pending);
         var result = await People.AnalyzeAsync(null, null, CancellationToken.None);
         Assert.Equal(4, result.Analyzed);
 
-        var ana = (await People.GetPeopleAsync(CancellationToken.None)).Single(p => p.Name == "Ana");
-        var faces = await People.GetFacesOfPersonAsync(ana.Id, CancellationToken.None);
-        Assert.Equal(anaPhotos, faces.Select(f => f.AssetId).Order());
+        var named = (await People.GetPeopleAsync(CancellationToken.None)).Single(p => p.Name == "Persona 1");
+        var faces = await People.GetFacesOfPersonAsync(named.Id, CancellationToken.None);
+        Assert.Equal(namedPhotos, faces.Select(f => f.AssetId).Order());
         Assert.All(faces, f => Assert.Equal(People.ModelVersion, f.ModelVersion));
     }
 
