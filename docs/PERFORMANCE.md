@@ -157,7 +157,7 @@ Hilos, descriptores y decodificaciones vivas se mantienen planos. El conjunto de
 - `GetPixelDataAsync` **falla siempre con `0xC00D5212`** (MF_E_TOPO_CODEC_NOT_FOUND): no hay decodificador HEVC. El paquete gratuito «HEVC Video Extensions from Device Manufacturer» no está disponible para `winget` en el runner, y el de la Store es de pago.
 - **Conclusión:** en GitHub Actions no se pueden medir tiempos de decodificación HEIC; hacen falta un Windows 11 con HEVC. En un equipo sin HEVC, todos los HEIC fallan al instante, no se cuelgan. La app ahora lo explica con un mensaje propio en lugar de pedir la extensión HEIF.
 
-**Pendiente en un PC real (QA #43–45):** tiempos por fase de HEIC de 12, 24 y 48 MP (p50, p95 y máximo), CPU y memoria durante 30–60 min, y versión de los códecs. El registro del visor y `tools/diagnostics/Collect-PhotosWindowsPerformance.ps1` recogen estos datos sin rutas.
+**Pendiente en Windows 11 con una biblioteca real (QA #43–45):** tiempos por fase de HEIC de 12, 24 y 48 MP (p50, p95 y máximo), CPU y memoria durante 30–60 min, y versión de los códecs. El registro del visor y `tools/diagnostics/Collect-PhotosWindowsPerformance.ps1` recogen estos datos sin rutas.
 
 ## Pendiente de medir en Windows (QA manual)
 - Páginas de Lugares y Recuerdos con 10k/50k/100k elementos reales (tiempo hasta el primer pintado, memoria).

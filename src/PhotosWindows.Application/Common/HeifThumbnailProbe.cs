@@ -8,7 +8,7 @@ namespace PhotosWindows.Application.Common;
 /// <para>
 /// Why: when a HEIC has no stored thumbnail, Windows still "returns" one by decoding and scaling the whole image — as
 /// costly as a full decode (575–740 ms, ~350 ms CPU) and with its own HEVC decoder — and WinRT's GetThumbnailAsync
-/// throws ArgumentException for about half of them. Measured on Windows 11 with a large phone photo library: 0 of 30 HEICs
+/// throws ArgumentException for about half of them. Measured on Windows 11 with a large library of phone photos: 0 of 30 HEICs
 /// without camera EXIF and 14 of 100 camera HEICs had no 'thmb'; for them the app decoded the image twice, and that
 /// raised private memory to ~3 GB while only one counted full decode was running.
 /// </para>

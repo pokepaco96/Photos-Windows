@@ -1,6 +1,6 @@
 # Ejecución #22 de *UI automation (Windows)* — 28/28
 
-- Workflow: run 42402678065 (artefacto completo `ui-automation-evidence`, conservado por GitHub hasta 2027-02-05).
+- Workflow: ejecución 42402678065 de *UI automation (Windows)* (artefacto completo `ui-automation-evidence`, conservado por GitHub hasta 2027-02-05).
 - Commit: `f2f3315`. Windows Server 2025 Datacenter (build 26100), sesión interactiva 2, 1920×1080, 100 % DPI, `en-US`.
 - Resultado: **28 superados, 0 fallidos, 0 bloqueados** ([`report.md`](report.md), [`results.json`](results.json)).
 

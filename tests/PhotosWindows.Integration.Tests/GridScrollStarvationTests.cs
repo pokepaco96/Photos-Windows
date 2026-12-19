@@ -11,7 +11,7 @@ using PhotosWindows.Integration.Tests.Support;
 namespace PhotosWindows.Integration.Tests;
 
 /// <summary>
-/// Reproduces the reported pattern (photo 4589 of 8685 stays black on "Loading preview…" with the CPU busy): scrolling
+/// Reproduces the reported pattern (a photo halfway through a library of several thousand stays black on "Loading preview…" with the CPU busy): scrolling
 /// the grid requests a thumbnail for every tile it shows and abandons the request when the tile is recycled. The
 /// abandoned requests must not keep decoding, and the photo the user opens must not wait behind them.
 /// </summary>

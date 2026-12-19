@@ -1,6 +1,6 @@
 # ADR-0016 · Quién es dueño de cada decodificación de miniatura
 
-**Contexto.** Incidencia del 14-11-2026. Se abrió `IMG_XXXX.HEIC`, la foto 4589 de 8685. El visor se quedó en negro con el mensaje «Cargando vista previa…». El proceso estaba al ~90 % de CPU, con 2,35 GB de memoria y 31,8 MB/s de disco, y el equipo al 100 %. Ya estaba aplicado el ADR-0015 (carriles interactivo y de fondo, límite de 30 s).
+**Contexto.** Incidencia del 14-11-2026. Se abrió una foto HEIC situada hacia la mitad de una biblioteca de varios miles de elementos. El visor se quedó en negro con el mensaje «Cargando vista previa…». El proceso estaba al ~90 % de CPU, con 2,35 GB de memoria y 31,8 MB/s de disco, y el equipo al 100 %. Ya estaba aplicado el ADR-0015 (carriles interactivo y de fondo, límite de 30 s).
 
 Al revisar el código aparecieron tres defectos. Los dos primeros se demuestran con pruebas:
 
