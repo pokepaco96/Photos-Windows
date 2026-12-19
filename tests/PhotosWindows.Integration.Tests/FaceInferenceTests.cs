@@ -72,9 +72,9 @@ public sealed class FaceInferenceTests : IClassFixture<RealModelAssets>
         float Sim(string a, string b) => FaceClustering.Similarity(vectors[a], vectors[b]);
         var sameA = Sim("person_a_1.jpg", "person_a_2.jpg");
         var sameB = Sim("person_b.jpg", "pair_cb.jpg#1"); // person B is on the right
-        _output.WriteLine($"PersonA 1984 vs 1993: {sameA:0.000}; PersonB 1964 vs 1966: {sameB:0.000}");
-        Assert.True(sameA > 0.6f, $"PersonA {sameA}");
-        Assert.True(sameB > 0.6f, $"PersonB {sameB}");
+        _output.WriteLine($"A 1984 vs 1993: {sameA:0.000}; B 1964 vs 1966: {sameB:0.000}");
+        Assert.True(sameA > 0.6f, $"A {sameA}");
+        Assert.True(sameB > 0.6f, $"B {sameB}");
 
         var different = new[]
         {
@@ -196,8 +196,8 @@ public sealed class FaceInferenceTests : IClassFixture<RealModelAssets>
         Assert.Equal(2, groups.Count);
         Assert.All(groups, g => Assert.Null(g.Name));
         Assert.Contains(members, m => m.SequenceEqual(["person_a_1.jpg", "person_a_2.jpg"]));
-        Assert.Contains(members, m => m.SequenceEqual(["person_b.jpg", "pair_cb.jpg"]));
-        Assert.Equal(2, (await people.GetStatsAsync(CancellationToken.None)).Ungrouped); // person C, person D
+        Assert.Contains(members, m => m.SequenceEqual(["pair_cb.jpg", "person_b.jpg"]));
+        Assert.Equal(2, (await people.GetStatsAsync(CancellationToken.None)).Ungrouped); // persons C and D
 
         // The originals are read only.
         foreach (var photo in RealModelAssets.Photos) Assert.Equal(photo.Sha256, Fixtures.Sha256(Path.Combine(dir, photo.Name)));

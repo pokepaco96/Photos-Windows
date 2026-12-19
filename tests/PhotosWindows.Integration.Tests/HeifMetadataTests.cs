@@ -8,7 +8,7 @@ using PhotosWindows.Infrastructure.Metadata;
 namespace PhotosWindows.Integration.Tests;
 
 /// <summary>
-/// HEICs saved by apps often carry no EXIF size, date or camera (260 of a large phone photo library). The size is in the
+/// HEICs saved by apps often carry no EXIF size, date or camera (hundreds in a large library). The size is in the
 /// container ('ispe' of the primary item) and must be read from there, never from the stored thumbnail's; fields that
 /// are not in the file stay unknown.
 /// </summary>

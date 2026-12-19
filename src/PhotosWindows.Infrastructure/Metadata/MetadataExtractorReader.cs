@@ -98,7 +98,7 @@ public sealed partial class MetadataExtractorReader : IMetadataReader
         else if (HeifPrimaryItem(dirs) is { } heif && heif.TryGetInt32(HeicImagePropertiesDirectory.TagImageWidth, out var hw) && heif.TryGetInt32(HeicImagePropertiesDirectory.TagImageHeight, out var hh))
         {
             // The primary item's 'ispe' (stored size, before rotation, like EXIF's pixel dimensions). HEICs saved by apps
-            // often carry no EXIF size at all: 260 of a large phone photo library were imported as 0×0 (2026-11-21).
+            // often carry no EXIF size at all: hundreds in a large library were imported as 0×0 (2026-11-21).
             (width, height) = (hw, hh);
         }
         else if (sub is not null && sub.TryGetInt32(ExifDirectoryBase.TagExifImageWidth, out var ew) && sub.TryGetInt32(ExifDirectoryBase.TagExifImageHeight, out var eh))

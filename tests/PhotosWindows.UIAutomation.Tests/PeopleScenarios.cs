@@ -126,7 +126,7 @@ public sealed partial class EndToEndTests
         }
 
         var ungrouped = App.FindAll(cf => cf.ByControlType(ControlType.ListItem)).Count(e => (e.Properties.AutomationId.ValueOrDefault ?? string.Empty).StartsWith("UngroupedFace_", StringComparison.Ordinal));
-        if (ungrouped != 2) throw new InvalidOperationException($"Expected 2 ungrouped faces (person C, person D), found {ungrouped}.");
+        if (ungrouped != 2) throw new InvalidOperationException($"Expected 2 ungrouped faces (persons C and D), found {ungrouped}.");
         Thread.Sleep(1500);
         App.Screenshot("31_people_grouped");
     });
