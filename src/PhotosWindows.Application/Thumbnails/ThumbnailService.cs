@@ -61,6 +61,12 @@ public sealed class ThumbnailService
     /// </summary>
     internal TimeSpan GenerationTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// A decode that has not come back this long after its timeout is not coming back (Windows can drop an operation without
+    /// ever completing it): its slot is given back, so a session of days cannot run out of them one by one.
+    /// </summary>
+    internal TimeSpan SlotWriteOff { get; set; } = TimeSpan.FromMinutes(5);
+
     public ThumbnailService(ILibraryContext context, IAssetRepository assets, IEditRepository edits, IImageRenderer renderer, IPerceptualHasher hasher,
         IEnumerable<IVideoFrameExtractor> videoFrames, ISettingsStore settings, ILogger<ThumbnailService> logger)
     {
@@ -421,8 +427,10 @@ public sealed class ThumbnailService
         }
 
         var overdue = 0;
-        _ = running.ContinueWith(_ =>
+        var held = 1;
+        bool ReleaseSlot()
         {
+            if (Interlocked.Exchange(ref held, 0) == 0) return false;
             Interlocked.Decrement(ref _live);
             if (Interlocked.Exchange(ref overdue, 0) == 1)
             {
@@ -431,7 +439,10 @@ public sealed class ThumbnailService
             }
 
             lane.Slots.Release();
-        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return true;
+        }
+
+        _ = running.ContinueWith(_ => ReleaseSlot(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
         try
         {
@@ -449,6 +460,13 @@ public sealed class ThumbnailService
                 {
                     Interlocked.Decrement(ref lane.Overdue);
                     _overdue.TryRemove(overdueKey, out var _);
+                }
+                else
+                {
+                    _ = Task.Delay(SlotWriteOff).ContinueWith(_ =>
+                    {
+                        if (ReleaseSlot()) _logger.LogWarning("A decode never came back; its worker slot is free again");
+                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
             }
 

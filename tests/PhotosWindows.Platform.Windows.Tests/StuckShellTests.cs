@@ -36,6 +36,33 @@ public sealed class StuckShellTests(MediaFoundationFrameReaderTests.Clips clips)
         Assert.Equal(3, asked);
     }
 
+    /// <summary>
+    /// The answer comes on a thread of the shell that ends at once, and took the image decoder with it: about one of seven
+    /// was lost when six videos were asked for together, which is what a page of the grid does (see OrdinaryThread).
+    /// </summary>
+    [SkippableFact]
+    public async Task No_thumbnail_is_lost_when_several_videos_are_asked_for_at_once()
+    {
+        var extractor = new WindowsVideoFrameExtractor(NullLogger<WindowsVideoFrameExtractor>.Instance);
+        var path = Clip;
+        for (var wave = 0; wave < 40; wave++)
+        {
+            var frames = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => extractor.ExtractPosterFrameAsync(path, 360, CancellationToken.None))));
+            Assert.All(frames, Assert.NotNull);
+            Assert.Equal(0, extractor.ShellTimeouts);
+        }
+    }
+
+    [Fact]
+    public async Task A_call_that_is_lost_for_good_stops_counting_after_a_while()
+    {
+        var guard = new NativeCallGuard(TimeSpan.FromMilliseconds(20), maxStuck: 1, writeOff: TimeSpan.FromMilliseconds(100));
+        Assert.Equal((false, 0), await guard.RunAsync(() => new TaskCompletionSource<int>().Task));
+        Assert.False(guard.IsOpen);
+        Assert.True(SpinWait.SpinUntil(() => guard.IsOpen, 5000));
+        Assert.Equal((1, 0), (guard.TimedOut, guard.Stuck));
+    }
+
     [Fact]
     public async Task What_a_late_call_returns_is_discarded_once_and_calls_go_on()
     {

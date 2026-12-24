@@ -196,7 +196,7 @@ public sealed class WinRtPortableDeviceProvider(ILogger<WinRtPortableDeviceProvi
             try
             {
                 var file = await FileAsync(objectId, cancellationToken).ConfigureAwait(false);
-                using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, (uint)Math.Clamp(size, 32, 1024)).AsTask(cancellationToken).ConfigureAwait(false);
+                using var thumbnail = await OrdinaryThread.ReturnAsync(file.GetThumbnailAsync(ThumbnailMode.SingleItem, (uint)Math.Clamp(size, 32, 1024)).AsTask(cancellationToken)).ConfigureAwait(false);
                 if (thumbnail is null || thumbnail.Size == 0) return null;
                 using var stream = thumbnail.AsStreamForRead();
                 using var memory = new MemoryStream();

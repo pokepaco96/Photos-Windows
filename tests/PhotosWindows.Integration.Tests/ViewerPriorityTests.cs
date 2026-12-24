@@ -93,6 +93,28 @@ public class ViewerPriorityTests
     }
 
     [Fact]
+    public async Task The_slots_of_decodes_that_never_come_back_are_free_again_after_a_while()
+    {
+        // Windows dropped one of seven video thumbnails without ever completing it: each one kept a slot until the app was
+        // closed, and after four of them no thumbnail was made in the background any more (2026-12-24).
+        var (host, frames, photoId) = await LibraryWithStuckBackgroundAsync(videos: 3);
+        await using var _ = host;
+        var thumbs = host.Get<ThumbnailService>();
+        thumbs.GenerationTimeout = TimeSpan.FromMilliseconds(300);
+        thumbs.SlotWriteOff = TimeSpan.FromMilliseconds(700);
+
+        await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(2, thumbs.Stats.DecodesPastTimeout);
+        var sw = Stopwatch.StartNew();
+        while (thumbs.Stats.BackgroundBusy > 0 && sw.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
+        Assert.Equal((0, 0, 0), (thumbs.Stats.BackgroundBusy, thumbs.Stats.DecodesRunning, thumbs.Stats.DecodesPastTimeout));
+
+        thumbs.GenerationTimeout = TimeSpan.FromSeconds(30);
+        Assert.NotNull(await thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, ThumbnailPriority.Background, CancellationToken.None));
+        Assert.Equal(2, frames.Started);
+    }
+
+    [Fact]
     public async Task A_grid_decode_stuck_past_the_timeout_does_not_hold_the_background_pass_for_ever()
     {
         // Seen in the UI suite (2026-11-21): one shell video thumbnail on the grid lane ran for minutes; the lane stayed

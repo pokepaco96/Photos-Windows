@@ -36,7 +36,10 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
     }
 
     private static Task<StorageItemThumbnail> AskShellAsync(StorageFile file, uint size) =>
-        file.GetThumbnailAsync(ThumbnailMode.SingleItem, size, ThumbnailOptions.ResizeThumbnail).AsTask();
+        OrdinaryThread.ReturnAsync(file.GetThumbnailAsync(ThumbnailMode.SingleItem, size, ThumbnailOptions.ResizeThumbnail).AsTask());
+
+    /// <summary>Requests to the shell that did not end in time (tests).</summary>
+    internal int ShellTimeouts => _shell.TimedOut;
 
     public async Task<RasterImage?> ExtractPosterFrameAsync(string path, int maxLongSide, CancellationToken cancellationToken)
     {
@@ -105,27 +108,24 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
         try
         {
             // Not abandoned when cancelled (see WicRasterDecoder): the caller's worker slot must stay taken while Windows
-            // works. But the work is done by another process, which sometimes never answers.
+            // works. But the work is done by another process, which sometimes never answers. Reading its answer is inside
+            // the limit too: it is that process's memory.
             cancellationToken.ThrowIfCancellationRequested();
-            var (answered, result) = await _shell.RunAsync(async () =>
+            var (answered, frame) = await _shell.RunAsync(async () =>
             {
                 using var activity = DecodeActivity.Begin(DecodeKind.VideoShell);
-                return await _askShell(file, (uint)Math.Clamp(maxLongSide, 64, 2048)).ConfigureAwait(false);
-            }, late => late?.Dispose()).ConfigureAwait(false);
+                using var thumbnail = await _askShell(file, (uint)Math.Clamp(maxLongSide, 64, 2048)).ConfigureAwait(false);
+                // Otherwise a generic file icon: no shell thumbnail handler (e.g. Windows Server) or no decoder.
+                return thumbnail is { Type: ThumbnailType.Image } ? await DecodeAsync(thumbnail, CancellationToken.None).ConfigureAwait(false) : null;
+            }).ConfigureAwait(false);
             if (!answered)
             {
                 _logger.LogWarning("Windows did not answer about the thumbnail of a video in time ({Stuck} waiting); decoding a frame instead", _shell.Stuck);
                 return null;
             }
 
-            using var thumbnail = result;
             cancellationToken.ThrowIfCancellationRequested();
-            if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
-            {
-                return null; // A generic file icon: no shell thumbnail handler (e.g. Windows Server) or no decoder.
-            }
-
-            return await DecodeAsync(thumbnail, cancellationToken).ConfigureAwait(false);
+            return frame;
         }
         catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException)
         {
