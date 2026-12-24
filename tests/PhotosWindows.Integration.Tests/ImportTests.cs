@@ -288,6 +288,29 @@ public class ImportTests
         Assert.Equal(3, reports[^1].Processed);
         Assert.Equal(1, reports[^1].Fraction);
     }
+
+    [Theory]
+    [InlineData(ImportMode.CopyToLibrary)]
+    [InlineData(ImportMode.AddInPlace)]
+    public async Task Of_identical_files_the_first_one_is_always_kept(ImportMode mode)
+    {
+        // The full UI suite found it (2026-12-25): "IMG_0001 - copia.jpg" was in the library and "IMG_0001.jpg" was its
+        // duplicate, because the copy, read at the same time by another worker, ended first.
+        await using var host = new TestHost();
+        await host.CreateLibraryAsync();
+        var dir = host.SourceDir("in");
+        for (var i = 0; i < 120; i++)
+        {
+            var first = Path.Combine(dir, $"IMG_{i:000}.jpg");
+            Fixtures.Jpeg(first, new Fixtures.PhotoSpec { Seed = i, Width = 40 + i % 5 * 60, Height = 40 });
+            File.Copy(first, Path.Combine(dir, $"IMG_{i:000}b.jpg"));
+        }
+
+        var result = await host.ImportAsync(dir, mode);
+
+        Assert.Equal((120, 120, 0), (result.Imported, result.Duplicates, result.Failed));
+        Assert.DoesNotContain(await host.AllAsync(), a => a.FileName.EndsWith("b.jpg", StringComparison.Ordinal));
+    }
 }
 
 public class ImportResponsivenessTests

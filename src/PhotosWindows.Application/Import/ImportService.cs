@@ -224,7 +224,7 @@ public sealed class ImportService
                 using var slots = new SemaphoreSlim(workers, workers);
                 var run = new ImportRun(library, job, claims, slots, path => Report(Path.GetFileName(path)));
                 var parallel = new ParallelOptions { MaxDegreeOfParallelism = workers * 8, CancellationToken = cancellationToken };
-                await Parallel.ForEachAsync(units, parallel, async (unit, ct) =>
+                await Parallel.ForEachAsync(run.Order.InOrder(units), parallel, async (unit, ct) =>
                 {
                     var outcome = await ImportUnitAsync(run, unit, ct).ConfigureAwait(false);
                     foreach (var (path, itemStatus, assetId, message, target) in outcome)
@@ -351,8 +351,51 @@ public sealed class ImportService
 
     private sealed record ItemOutcome(string Path, ImportItemStatus Status, long? AssetId, string? Message, string? Target);
 
+    /// <summary>
+    /// Of identical files, the first of the list is the one that is kept. They are read at the same time, and whoever ended
+    /// first used to win: sometimes "IMG_1 - copy.jpg" was in the library and "IMG_1.jpg" was its duplicate. Identical files
+    /// have the same size, so only those wait for each other.
+    /// </summary>
+    private sealed class DuplicateOrder
+    {
+        private readonly Dictionary<long, Task> _lastOfSize = [];
+        private readonly ConcurrentDictionary<string, (Task Before, TaskCompletionSource Decided)> _places = new(StringComparer.Ordinal);
+
+        /// <summary>Gives each file its place when its unit is taken from the list, which happens in order.</summary>
+        public IEnumerable<ImportUnit> InOrder(IEnumerable<ImportUnit> units)
+        {
+            foreach (var unit in units)
+            {
+                foreach (var path in unit.AllFiles())
+                {
+                    var info = new FileInfo(path);
+                    if (!info.Exists) continue;
+                    var decided = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _places[path] = (_lastOfSize.GetValueOrDefault(info.Length, Task.CompletedTask), decided);
+                    _lastOfSize[info.Length] = decided.Task;
+                }
+
+                yield return unit;
+            }
+        }
+
+        /// <summary>Completed when no earlier file can turn out to be the same as this one.</summary>
+        public Task Before(string path) => _places.TryGetValue(path, out var place) ? place.Before : Task.CompletedTask;
+
+        /// <summary>The file is taken, a duplicate or out: the next one of its size can go on, after the ones before this.</summary>
+        public void Decide(string path)
+        {
+            if (!_places.TryRemove(path, out var place)) return;
+            if (place.Before.IsCompleted) place.Decided.TrySetResult();
+            else place.Before.ContinueWith(_ => place.Decided.TrySetResult(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
     /// <summary>What every unit of a running job shares.</summary>
-    private sealed record ImportRun(LibraryInfo Library, ImportJob Job, HashClaims Claims, SemaphoreSlim Slots, Action<string> Started);
+    private sealed record ImportRun(LibraryInfo Library, ImportJob Job, HashClaims Claims, SemaphoreSlim Slots, Action<string> Started)
+    {
+        public DuplicateOrder Order { get; } = new();
+    }
 
     /// <summary>A place among the units reading files. Given back before saving, and before importing another unit.</summary>
     private sealed class WorkSlot(SemaphoreSlim slots) : IDisposable
@@ -379,17 +422,18 @@ public sealed class ImportService
         {
             // Anything still held here was not imported (the core hands over what it committed).
             run.Claims.Finish(claimed, imported: false);
+            foreach (var path in unit.AllFiles()) run.Order.Decide(path);
         }
     }
 
     private async Task<List<ItemOutcome>> ImportUnitCoreAsync(ImportRun run, ImportUnit unit, UnitClaims claimed, WorkSlot slot, CancellationToken ct)
     {
-        var (library, job, claims) = (run.Library, run.Job, run.Claims);
+        var claims = run.Claims;
         var outcomes = new List<ItemOutcome>();
         var created = new List<string>(); // managed copies to roll back if the catalog insert fails
         try
         {
-            var primary = await PrepareFileAsync(library, job, unit.Primary, FileRole.Original, claims, claimed, created, ct).ConfigureAwait(false);
+            var primary = await PrepareFileAsync(run, slot, unit.Primary, FileRole.Original, claimed, created, ct).ConfigureAwait(false);
             if (primary.Status is not null)
             {
                 outcomes.Add(new ItemOutcome(unit.Primary, primary.Status.Value, primary.ExistingAssetId, primary.Message, null));
@@ -415,7 +459,7 @@ public sealed class ImportService
 
             if (unit.RawPair is not null)
             {
-                var raw = await PrepareFileAsync(library, job, unit.RawPair, FileRole.RawPair, claims, claimed, created, ct, folderHint: folderHint).ConfigureAwait(false);
+                var raw = await PrepareFileAsync(run, slot, unit.RawPair, FileRole.RawPair, claimed, created, ct, folderHint: folderHint).ConfigureAwait(false);
                 if (raw.File is not null)
                 {
                     files.Add(raw.File);
@@ -435,7 +479,7 @@ public sealed class ImportService
                 var isShort = videoMeta.Duration is { } d && d <= MaxLiveClipDuration;
                 if (idsMatch || isShort)
                 {
-                    var live = await PrepareFileAsync(library, job, unit.LiveVideoCandidate, FileRole.LiveVideo, claims, claimed, created, ct, folderHint: folderHint).ConfigureAwait(false);
+                    var live = await PrepareFileAsync(run, slot, unit.LiveVideoCandidate, FileRole.LiveVideo, claimed, created, ct, folderHint: folderHint).ConfigureAwait(false);
                     if (live.File is not null)
                     {
                         files.Add(live.File);
@@ -465,7 +509,7 @@ public sealed class ImportService
                 rating = side.Rating ?? rating;
                 capture ??= side.CaptureDate;
                 foreach (var k in side.Keywords.Where(k => !keywords.Contains(k, StringComparer.OrdinalIgnoreCase))) keywords.Add(k);
-                var sidecar = await PrepareFileAsync(library, job, unit.Sidecar, FileRole.Sidecar, claims, claimed, created, ct, sidecar: true, folderHint: folderHint).ConfigureAwait(false);
+                var sidecar = await PrepareFileAsync(run, slot, unit.Sidecar, FileRole.Sidecar, claimed, created, ct, sidecar: true, folderHint: folderHint).ConfigureAwait(false);
                 if (sidecar.File is not null)
                 {
                     files.Add(sidecar.File);
@@ -559,8 +603,9 @@ public sealed class ImportService
             date.ToString("MM", System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    private async Task<PreparedFile> PrepareFileAsync(LibraryInfo library, ImportJob job, string path, FileRole role, HashClaims claims, UnitClaims claimed, List<string> created, CancellationToken ct, bool sidecar = false, string? folderHint = null)
+    private async Task<PreparedFile> PrepareFileAsync(ImportRun run, WorkSlot slot, string path, FileRole role, UnitClaims claimed, List<string> created, CancellationToken ct, bool sidecar = false, string? folderHint = null)
     {
+        var (library, job) = (run.Library, run.Job);
         var info = new FileInfo(path);
         if (!info.Exists)
         {
@@ -637,7 +682,7 @@ public sealed class ImportService
 
             diag.AddBytes(info.Length);
             created.Add(partial);
-            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(sha, claims, claimed, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
+            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(run, slot, path, sha, claimed, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
             {
                 RollBack([partial]);
                 created.Remove(partial);
@@ -684,7 +729,7 @@ public sealed class ImportService
             }
 
             diag.AddBytes(info.Length);
-            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(sha, claims, claimed, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
+            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(run, slot, path, sha, claimed, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
             {
                 return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, "An identical file is already in the library.", dup.ExistingAssetId, null);
             }
@@ -714,17 +759,24 @@ public sealed class ImportService
         && await FileHashing.Sha256Async(path, ct).ConfigureAwait(false) == sha;
 
     /// <summary>Returns the id of an asset that already owns this content, or null. Also deduplicates within the running job.</summary>
-    private async Task<(bool IsDuplicate, long? ExistingAssetId)> CheckDuplicateAsync(string sha, HashClaims claims, UnitClaims claimed, CancellationToken ct)
+    private async Task<(bool IsDuplicate, long? ExistingAssetId)> CheckDuplicateAsync(ImportRun run, WorkSlot slot, string path, string sha, UnitClaims claimed, CancellationToken ct)
     {
-        IReadOnlyList<AssetFile> existing;
-        using (Diagnostics.Measure(ImportPhase.DuplicateLookup))
+        if (run.Order.Before(path) is { IsCompleted: false } before)
         {
-            existing = await _assets.FindFilesByHashAsync(sha, ct).ConfigureAwait(false);
+            slot.Dispose(); // the one it waits for may need the place
+            await before.WaitAsync(ct).ConfigureAwait(false);
         }
 
-        if (existing.Count > 0) return (true, existing[0].AssetId);
-        // Two identical files in the same batch: only the first one wins.
-        return await claims.TryClaimAsync(sha, claimed, ct).ConfigureAwait(false) ? (false, null) : (true, null);
+        // Two identical files in the same batch: only the first one wins. Its place is taken (or found taken) before the first
+        // wait of this call, so the next one of its size can go on at once.
+        var claim = run.Claims.TryClaimAsync(sha, claimed, ct);
+        run.Order.Decide(path);
+        if (!await claim.ConfigureAwait(false)) return (true, null);
+        using (Diagnostics.Measure(ImportPhase.DuplicateLookup))
+        {
+            var existing = await _assets.FindFilesByHashAsync(sha, ct).ConfigureAwait(false);
+            return existing.Count > 0 ? (true, existing[0].AssetId) : (false, null);
+        }
     }
 
     private (int Width, int Height) ProbeDimensions(string path, FormatFamily family)

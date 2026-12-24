@@ -123,7 +123,8 @@ public class CrashTests(ITestOutputHelper output)
         // Backup: each attempt continues the previous one; the last one finishes and is valid.
         var time = Duration(() => RunAndKill("backup", host, library.RootPath, Path.Combine(host.Root, "timing"), 60_000));
         var kills = 0;
-        for (var i = 0; i < 8; i++) if (RunAndKill("backup", host, library.RootPath, destination, _random.Next(1, Math.Max(2, time / 4)))) kills++;
+        var window = time / 4;
+        for (var i = 0; i < 8; i++) if (KilledWithin(ref window, "backup", destination)) kills++;
         await host.Libs.OpenAsync(library.RootPath, CancellationToken.None);
         host.Clock.UtcNow = host.Clock.UtcNow.AddHours(1);
         var backup = await host.Backup.CreateBackupAsync(destination, true, null, CancellationToken.None);
@@ -135,9 +136,10 @@ public class CrashTests(ITestOutputHelper output)
         host.Libs.Close();
         time = Duration(() => RunAndKill("restore", host, library.RootPath, backup, 60_000));
         kills = 0;
+        window = time / 5;
         for (var i = 0; i < 10; i++)
         {
-            if (RunAndKill("restore", host, library.RootPath, backup, _random.Next(1, Math.Max(2, time / 5)))) kills++;
+            if (KilledWithin(ref window, "restore", backup)) kills++;
             await host.Libs.OpenAsync(library.RootPath, CancellationToken.None);
             Assert.Equal(all, (await StoredHashesAsync(host)).Order());
             host.Libs.Close();
@@ -148,6 +150,7 @@ public class CrashTests(ITestOutputHelper output)
 
         // Emptying the trash: what was not in it is intact, whatever was reached.
         kills = 0;
+        window = 40;
         for (var i = 0; i < 6; i++)
         {
             await host.Libs.OpenAsync(library.RootPath, CancellationToken.None);
@@ -155,7 +158,7 @@ public class CrashTests(ITestOutputHelper output)
             await host.Organization.MoveToTrashAsync(ids, CancellationToken.None);
             var keep = (await StoredHashesAsync(host)).Order().ToList();
             host.Libs.Close();
-            if (RunAndKill("trash", host, library.RootPath, "-", _random.Next(1, 40))) kills++;
+            if (KilledWithin(ref window, "trash", "-")) kills++;
             await host.Libs.OpenAsync(library.RootPath, CancellationToken.None);
             Assert.Empty(await host.Get<ICatalogStore>().CheckIntegrityAsync(CancellationToken.None));
             Assert.Equal(keep, (await StoredHashesAsync(host)).Order());
@@ -165,6 +168,15 @@ public class CrashTests(ITestOutputHelper output)
         output.WriteLine($"trash: killed {kills} times");
         total += kills;
         Assert.True(total >= 16, $"only {total} runs were interrupted");
+
+        // The window comes from one timing, and a disk that stalls right then makes it several times too long: every run
+        // would end before its kill. One that got to the end halves it for the next.
+        bool KilledWithin(ref int milliseconds, string what, string argument)
+        {
+            var killed = RunAndKill(what, host, library.RootPath, argument, _random.Next(1, Math.Max(2, milliseconds)));
+            if (!killed) milliseconds /= 2;
+            return killed;
+        }
     }
 
     /// <summary>

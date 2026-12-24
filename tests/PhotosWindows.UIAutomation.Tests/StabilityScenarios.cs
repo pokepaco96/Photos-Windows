@@ -21,8 +21,16 @@ public sealed partial class EndToEndTests
             if (!App.TextOf("Devices_Summary").Contains("602 photos", StringComparison.Ordinal)) throw new InvalidOperationException("Unexpected summary: " + App.TextOf("Devices_Summary"));
             // Nobody touches the page after this but the scroll: only the thumbnails read from the device.
             App.WaitUntil(() => TryMove(SimReadOnly, away), "the simulated device to be unplugged");
-            App.Find("Devices_Items").Patterns.Scroll.Pattern.SetScrollPercent(-1, 60);
-            App.WaitUntil(() => App.TextOf("Devices_Status").Contains("disconnected", StringComparison.Ordinal), "the page to say the device was disconnected", TimeSpan.FromSeconds(15));
+            try
+            {
+                App.Find("Devices_Items").Patterns.Scroll.Pattern.SetScrollPercent(-1, 60);
+            }
+            catch (InvalidOperationException) when (SaysDisconnected())
+            {
+                // The page noticed before the scroll arrived, and its list is empty already: nothing left to move.
+            }
+
+            App.WaitUntil(SaysDisconnected, "the page to say the device was disconnected", TimeSpan.FromSeconds(15));
             App.Screenshot("75_devices_unplugged");
         }
         finally
@@ -35,6 +43,8 @@ public sealed partial class EndToEndTests
         OpenDevices();
         SelectDevice("Simulated read-only device (QA)");
         DeviceTile("IMG_2001.JPG");
+
+        bool SaysDisconnected() => App.TextOf("Devices_Status").Contains("disconnected", StringComparison.Ordinal);
     });
 
     [Fact, Step(76)]
