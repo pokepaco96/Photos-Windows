@@ -122,7 +122,12 @@ public sealed class SqliteCatalogStore : ICatalogStore
         await connection.ExecuteAsync("VACUUM;").ConfigureAwait(false);
     }
 
-    public void ReleaseConnections() => SqliteConnection.ClearAllPools();
+    public void ReleaseConnections()
+    {
+        // A checkpoint in progress has the catalog open. It never needs the caller's thread.
+        SqliteDb.CheckpointsAsync().GetAwaiter().GetResult();
+        SqliteConnection.ClearAllPools();
+    }
 }
 
 public sealed class CatalogVersionException : Exception

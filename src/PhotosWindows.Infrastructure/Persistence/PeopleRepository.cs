@@ -292,6 +292,7 @@ public sealed class PeopleRepository : IPeopleRepository
         // Remove the freed pages from the files themselves: checkpoint the WAL into the database and rebuild it.
         await _db.ReadAsync(async c =>
         {
+            await SqliteDb.CheckpointsAsync().ConfigureAwait(false); // two at once are not possible, and this one has to be done
             await c.ExecuteAsync("PRAGMA secure_delete = ON; PRAGMA wal_checkpoint(TRUNCATE);").ConfigureAwait(false);
             await c.ExecuteAsync("VACUUM").ConfigureAwait(false);
             await c.ExecuteAsync("PRAGMA wal_checkpoint(TRUNCATE);").ConfigureAwait(false);

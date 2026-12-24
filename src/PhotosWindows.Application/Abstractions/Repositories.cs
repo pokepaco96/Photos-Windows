@@ -104,6 +104,9 @@ public interface IAssetRepository
     Task UpdateCaptureDateAsync(long id, CaptureDate date, CancellationToken cancellationToken);
     Task SetThumbnailStateAsync(long id, ThumbnailState state, CancellationToken cancellationToken);
 
+    /// <summary>The grid thumbnail is made, with the visual hash when it was computed on the way.</summary>
+    Task SetThumbnailReadyAsync(long id, ulong? hash, CancellationToken cancellationToken);
+
     /// <summary>Marks every thumbnail as pending (the cache was emptied or moved). Returns how many changed.</summary>
     Task<int> ResetThumbnailStatesAsync(CancellationToken cancellationToken);
 

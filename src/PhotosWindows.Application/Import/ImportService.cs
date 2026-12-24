@@ -218,11 +218,15 @@ public sealed class ImportService
             var status = ImportJobStatus.Completed;
             try
             {
-                var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(settings.MaxBackgroundWorkers, 1, 8), CancellationToken = cancellationToken };
+                // Reading and copying files is limited to the workers; saving is not, so the photos ready to be saved gather
+                // while the previous ones are being written and go together in the next transaction.
+                var workers = Math.Clamp(settings.MaxBackgroundWorkers, 1, 8);
+                using var slots = new SemaphoreSlim(workers, workers);
+                var run = new ImportRun(library, job, claims, slots, path => Report(Path.GetFileName(path)));
+                var parallel = new ParallelOptions { MaxDegreeOfParallelism = workers * 8, CancellationToken = cancellationToken };
                 await Parallel.ForEachAsync(units, parallel, async (unit, ct) =>
                 {
-                    Report(Path.GetFileName(unit.Primary));
-                    var outcome = await ImportUnitAsync(library, job, unit, claims, ct).ConfigureAwait(false);
+                    var outcome = await ImportUnitAsync(run, unit, ct).ConfigureAwait(false);
                     foreach (var (path, itemStatus, assetId, message, target) in outcome)
                     {
                         if (!itemByPath.TryGetValue(path, out var item)) continue;
@@ -347,22 +351,40 @@ public sealed class ImportService
 
     private sealed record ItemOutcome(string Path, ImportItemStatus Status, long? AssetId, string? Message, string? Target);
 
-    private async Task<List<ItemOutcome>> ImportUnitAsync(LibraryInfo library, ImportJob job, ImportUnit unit, HashClaims claims, CancellationToken ct)
+    /// <summary>What every unit of a running job shares.</summary>
+    private sealed record ImportRun(LibraryInfo Library, ImportJob Job, HashClaims Claims, SemaphoreSlim Slots, Action<string> Started);
+
+    /// <summary>A place among the units reading files. Given back before saving, and before importing another unit.</summary>
+    private sealed class WorkSlot(SemaphoreSlim slots) : IDisposable
+    {
+        private int _held = 1;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _held, 0) == 1) slots.Release();
+        }
+    }
+
+    private async Task<List<ItemOutcome>> ImportUnitAsync(ImportRun run, ImportUnit unit, CancellationToken ct)
     {
         var claimed = new UnitClaims();
         try
         {
-            return await ImportUnitCoreAsync(library, job, unit, claims, claimed, ct).ConfigureAwait(false);
+            await run.Slots.WaitAsync(ct).ConfigureAwait(false);
+            using var slot = new WorkSlot(run.Slots);
+            run.Started(unit.Primary);
+            return await ImportUnitCoreAsync(run, unit, claimed, slot, ct).ConfigureAwait(false);
         }
         finally
         {
             // Anything still held here was not imported (the core hands over what it committed).
-            claims.Finish(claimed, imported: false);
+            run.Claims.Finish(claimed, imported: false);
         }
     }
 
-    private async Task<List<ItemOutcome>> ImportUnitCoreAsync(LibraryInfo library, ImportJob job, ImportUnit unit, HashClaims claims, UnitClaims claimed, CancellationToken ct)
+    private async Task<List<ItemOutcome>> ImportUnitCoreAsync(ImportRun run, ImportUnit unit, UnitClaims claimed, WorkSlot slot, CancellationToken ct)
     {
+        var (library, job, claims) = (run.Library, run.Job, run.Claims);
         var outcomes = new List<ItemOutcome>();
         var created = new List<string>(); // managed copies to roll back if the catalog insert fails
         try
@@ -372,9 +394,10 @@ public sealed class ImportService
             {
                 outcomes.Add(new ItemOutcome(unit.Primary, primary.Status.Value, primary.ExistingAssetId, primary.Message, null));
                 // Companions of a skipped primary are imported on their own.
+                slot.Dispose();
                 foreach (var companion in new[] { unit.RawPair, unit.LiveVideoCandidate }.OfType<string>())
                 {
-                    outcomes.AddRange(await ImportUnitAsync(library, job, new ImportUnit(companion, null, null, null), claims, ct).ConfigureAwait(false));
+                    outcomes.AddRange(await ImportUnitAsync(run, new ImportUnit(companion, null, null, null), ct).ConfigureAwait(false));
                 }
 
                 if (unit.Sidecar is not null)
@@ -482,6 +505,7 @@ public sealed class ImportService
                 ThumbnailState = ThumbnailState.Pending,
             };
 
+            slot.Dispose();
             long id;
             using (Diagnostics.Measure(ImportPhase.CatalogInsert))
             id = await _assets.InsertAsync(new NewAssetRecord(asset, files, keywords), ct).ConfigureAwait(false);
@@ -491,7 +515,7 @@ public sealed class ImportService
 
             foreach (var separate in companionsToImportSeparately)
             {
-                outcomes.AddRange(await ImportUnitAsync(library, job, new ImportUnit(separate, null, null, null), claims, ct).ConfigureAwait(false));
+                outcomes.AddRange(await ImportUnitAsync(run, new ImportUnit(separate, null, null, null), ct).ConfigureAwait(false));
             }
 
             return outcomes;

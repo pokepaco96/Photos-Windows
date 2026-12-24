@@ -20,10 +20,22 @@ public sealed class AlbumRepository : IAlbumRepository
         _clock = clock;
     }
 
+    /// <summary>
+    /// Photos of an album that can be seen = all of them (counted from an index) minus the hidden and deleted ones, which are
+    /// few. Looking every photo up to see whether it is hidden took 0.7 s with 200 albums of 1,000. The cover reads the album in
+    /// its order until the first photo that can be seen.
+    /// </summary>
     private const string AlbumSelect = """
+        WITH total AS MATERIALIZED (SELECT album_id, count(*) AS n FROM album_assets GROUP BY album_id),
+        unseen AS MATERIALIZED (
+            SELECT x.album_id, count(*) AS n
+            FROM (SELECT id FROM assets WHERE is_hidden = 1 UNION SELECT id FROM assets WHERE deleted_utc IS NOT NULL) a
+            CROSS JOIN album_assets x ON x.asset_id = a.id
+            GROUP BY x.album_id)
         SELECT al.id, al.uid, al.name, al.kind, al.folder_id, al.smart_json, al.sort_order, al.created_utc,
-            (SELECT count(*) FROM album_assets x JOIN assets a ON a.id = x.asset_id WHERE x.album_id = al.id AND a.deleted_utc IS NULL AND a.is_hidden = 0) AS item_count,
-            (SELECT x.asset_id FROM album_assets x JOIN assets a ON a.id = x.asset_id WHERE x.album_id = al.id AND a.deleted_utc IS NULL AND a.is_hidden = 0 ORDER BY x.position LIMIT 1) AS cover_asset_id
+            coalesce((SELECT n FROM total WHERE album_id = al.id), 0) - coalesce((SELECT n FROM unseen WHERE album_id = al.id), 0) AS item_count,
+            (SELECT x.asset_id FROM album_assets x INDEXED BY ix_album_assets_order CROSS JOIN assets a ON a.id = x.asset_id
+                WHERE x.album_id = al.id AND a.deleted_utc IS NULL AND a.is_hidden = 0 ORDER BY x.position LIMIT 1) AS cover_asset_id
         FROM albums al
         """;
 

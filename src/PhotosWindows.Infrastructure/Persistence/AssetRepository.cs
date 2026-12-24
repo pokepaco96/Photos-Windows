@@ -1,8 +1,11 @@
+using System.Buffers.Text;
+using System.Text;
 using System.Text.Json;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Domain;
+using SQLitePCL;
 
 namespace PhotosWindows.Infrastructure.Persistence;
 
@@ -23,7 +26,7 @@ public sealed class AssetRepository : IAssetRepository
     }
 
     public Task<long> InsertAsync(NewAssetRecord record, CancellationToken cancellationToken) =>
-        _db.WriteAsync(async (c, t) =>
+        _db.WriteTogetherAsync(async (c, t) =>
         {
             var a = record.Asset;
             var id = await c.ExecuteScalarAsync<long>("""
@@ -78,8 +81,20 @@ public sealed class AssetRepository : IAssetRepository
                 file.Id = await InsertFileAsync(c, t, file).ConfigureAwait(false);
             }
 
-            await KeywordRepository.AddInTransactionAsync(c, t, [id], record.Keywords).ConfigureAwait(false);
-            await RefreshFtsAsync(c, t, [id]).ConfigureAwait(false);
+            if (record.Keywords.Count > 0)
+            {
+                await KeywordRepository.AddInTransactionAsync(c, t, [id], record.Keywords).ConfigureAwait(false);
+                await RefreshFtsAsync(c, t, [id]).ConfigureAwait(false);
+            }
+            else
+            {
+                // The same row as RefreshFtsAsync without reading back what was just written: it is a new photo, in no album.
+                await c.ExecuteAsync("""
+                    INSERT INTO assets_fts (rowid, file_name, title, description, keywords, camera, lens, albums, format)
+                    VALUES (@id, @FileName, coalesce(@Title, ''), coalesce(@Description, ''), '', trim(coalesce(@Make, '') || ' ' || coalesce(@Model, '')), coalesce(@Lens, ''), '', @Format)
+                    """, new { id, a.FileName, a.Title, a.Description, a.Camera.Make, a.Camera.Model, a.Camera.Lens, a.Format }, t).ConfigureAwait(false);
+            }
+
             a.Id = id;
             return id;
         }, cancellationToken);
@@ -161,28 +176,37 @@ public sealed class AssetRepository : IAssetRepository
             foreach (var name in sql.Parameters.ParameterNames) command.Parameters.AddWithValue("@" + name, sql.Parameters.Get<object>(name));
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             var result = new List<AssetSummary>();
+            var statement = reader.Handle!;
             while (reader.Read())
             {
                 if ((result.Count & 0x3FF) == 0) cancellationToken.ThrowIfCancellationRequested();
-                result.Add(ReadSummary(reader));
+                result.Add(ReadSummary(statement));
             }
 
             return result;
         }, cancellationToken);
 
-    /// <summary>Column order of <see cref="SummaryColumns"/>.</summary>
-    private static AssetSummary ReadSummary(SqliteDataReader r)
+    /// <summary>
+    /// Column order of <see cref="SummaryColumns"/>. Straight from SQLite's own memory: the reader made a string of every
+    /// identifier and date (two per photo) only to read a number from it, which was half of the time of this query.
+    /// </summary>
+    private static AssetSummary ReadSummary(sqlite3_stmt r)
     {
-        var width = r.GetInt32(4);
-        var height = r.GetInt32(5);
-        if (r.GetInt32(6) is >= 5 and <= 8) (width, height) = (height, width);
-        var version = r.GetInt32(9);
-        return new AssetSummary(r.GetInt64(0), Guid.ParseExact(r.GetString(1), "D"), (MediaType)r.GetInt32(2), DbFormat.ParseLocal(r.GetString(3)),
+        var width = raw.sqlite3_column_int(r, 4);
+        var height = raw.sqlite3_column_int(r, 5);
+        if (raw.sqlite3_column_int(r, 6) is >= 5 and <= 8) (width, height) = (height, width);
+        var version = raw.sqlite3_column_int(r, 9);
+        var uid = raw.sqlite3_column_blob(r, 1);
+        if (!Utf8Parser.TryParse(uid, out Guid id, out var read, 'D') || read != uid.Length) throw new FormatException("The catalog has a photo with an invalid identifier.");
+        return new AssetSummary(raw.sqlite3_column_int64(r, 0), id, (MediaType)raw.sqlite3_column_int(r, 2), DbFormat.ParseLocal(raw.sqlite3_column_blob(r, 3)),
             width, height,
-            r.IsDBNull(7) ? null : TimeSpan.FromMilliseconds(r.GetInt64(7)),
-            r.GetInt32(8) != 0, version > 0, version, r.GetInt32(10) != 0, r.GetInt32(11) != 0, r.GetInt32(12) != 0,
-            (ThumbnailState)r.GetInt32(13), r.GetString(14), r.IsDBNull(15) ? null : DbFormat.ParseUtc(r.GetString(15)));
+            IsNull(r, 7) ? null : TimeSpan.FromMilliseconds(raw.sqlite3_column_int64(r, 7)),
+            raw.sqlite3_column_int(r, 8) != 0, version > 0, version, raw.sqlite3_column_int(r, 10) != 0, raw.sqlite3_column_int(r, 11) != 0, raw.sqlite3_column_int(r, 12) != 0,
+            (ThumbnailState)raw.sqlite3_column_int(r, 13), Encoding.UTF8.GetString(raw.sqlite3_column_blob(r, 14)),
+            IsNull(r, 15) ? null : DbFormat.ParseUtc(Encoding.UTF8.GetString(raw.sqlite3_column_blob(r, 15))));
     }
+
+    private static bool IsNull(sqlite3_stmt r, int column) => raw.sqlite3_column_type(r, column) == raw.SQLITE_NULL;
 
     public Task<int> CountAsync(AssetQuery query, CancellationToken cancellationToken) =>
         _db.ReadAsync(async c =>
@@ -294,7 +318,11 @@ public sealed class AssetRepository : IAssetRepository
             new { id, local = DbFormat.Local(date.LocalDateTime), offset = date.UtcOffset is { } o ? (int?)o.TotalMinutes : null, source = (int)date.Source }, t), cancellationToken);
 
     public Task SetThumbnailStateAsync(long id, ThumbnailState state, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @s WHERE id = @id", new { id, s = (int)state }, t), cancellationToken);
+        _db.WriteTogetherAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @s WHERE id = @id", new { id, s = (int)state }, t), cancellationToken);
+
+    public Task SetThumbnailReadyAsync(long id, ulong? hash, CancellationToken cancellationToken) =>
+        _db.WriteTogetherAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @s, phash = coalesce(@h, phash) WHERE id = @id",
+            new { id, s = (int)ThumbnailState.Ready, h = hash is { } value ? unchecked((long)value) : (long?)null }, t), cancellationToken);
 
     public Task<int> ResetThumbnailStatesAsync(CancellationToken cancellationToken) =>
         _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @pending WHERE thumb_state <> @pending", new { pending = (int)ThumbnailState.Pending }, t), cancellationToken);
@@ -303,7 +331,7 @@ public sealed class AssetRepository : IAssetRepository
         _db.ReadAsync(async c => (int)await c.ExecuteScalarAsync<long>("SELECT count(*) FROM assets WHERE thumb_state = 0").ConfigureAwait(false), cancellationToken);
 
     public Task SetPerceptualHashAsync(long id, ulong hash, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET phash = @h WHERE id = @id", new { id, h = unchecked((long)hash) }, t), cancellationToken);
+        _db.WriteTogetherAsync((c, t) => c.ExecuteAsync("UPDATE assets SET phash = @h WHERE id = @id", new { id, h = unchecked((long)hash) }, t), cancellationToken);
 
     public Task<IReadOnlyList<long>> GetIdsWithThumbnailStateAsync(ThumbnailState state, int limit, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<long>>(async c =>

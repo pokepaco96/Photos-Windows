@@ -1,0 +1,228 @@
+using System.Diagnostics;
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Duplicates;
+using PhotosWindows.Application.Import;
+using PhotosWindows.Application.Library;
+using PhotosWindows.Application.Thumbnails;
+using PhotosWindows.Domain;
+using PhotosWindows.Imaging;
+using PhotosWindows.Infrastructure;
+using PhotosWindows.Infrastructure.Settings;
+using SkiaSharp;
+
+/// <summary>Each operation is what somebody waits for, from beginning to end, and not one function on its own.</summary>
+internal static class LabOperations
+{
+    private static readonly EditRecipe Edit = EditRecipe.Identity with { Exposure = 0.5, Contrast = 0.3, Shadows = 0.2, Highlights = -0.2, Saturation = 0.2, Vibrance = 0.2, Brightness = 0.1, Temperature = 0.1 };
+    private static readonly EditRecipe EditedSharp = EditRecipe.Identity with { Exposure = 0.5, Contrast = 0.3, Shadows = 0.2, Saturation = 0.2, Sharpness = 0.5, Vignette = 0.3 };
+    private static readonly Dictionary<string, List<double>> Samples = new(StringComparer.Ordinal);
+    private static readonly CancellationToken None = CancellationToken.None;
+
+    public static async Task<Dictionary<string, List<double>>> RunAsync(string data, string work, string[] ops, int items, int reps)
+    {
+        Directory.CreateDirectory(data);
+        Directory.CreateDirectory(work);
+        bool Wanted(string op) => ops.Length == 0 || ops.Contains(op, StringComparer.Ordinal);
+        if (Wanted("editor") || Wanted("viewer") || Wanted("export") || Wanted("thumb")) await ImagesAsync(data, Wanted, reps);
+        if (Wanted("grid") || Wanted("pending") || Wanted("albums") || Wanted("similar") || Wanted("search")) await CatalogAsync(work, Wanted, items, reps);
+        if (Wanted("import")) await ImportAsync(data, work, Math.Max(3, reps / 2));
+        if (Wanted("thumbs")) await ThumbnailsAsync(data, work, Math.Max(3, reps / 2));
+        return Samples;
+    }
+
+    private static async Task Measure(string name, int warmUp, int reps, Func<Task> action, Func<Task>? before = null)
+    {
+        var times = Samples[name] = [];
+        for (var i = -warmUp; i < reps; i++)
+        {
+            if (before is not null) await before();
+            var start = Stopwatch.GetTimestamp();
+            await action();
+            if (i >= 0) times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+    }
+
+    // ---------------- Images ----------------
+
+    private static async Task ImagesAsync(string data, Func<string, bool> wanted, int reps)
+    {
+        var jpeg = TwelveMegapixels(data);
+        var renderer = new SkiaImageRenderer([]);
+        if (wanted("editor"))
+        {
+            var small = await renderer.DecodeOrientedAsync(jpeg, FormatFamily.Jpeg, 1600, None);
+            await Measure("editor: move a control", 3, reps * 3, async () =>
+            {
+                // Until 0.2.0 the preview went to the screen as a JPEG that WinUI decoded again.
+                var picture = await renderer.RenderAsync(small, Edit, 1600, EncodeOptions.PreviewJpeg, None);
+                Decode(picture.Encoded);
+            });
+        }
+
+        if (wanted("viewer"))
+        {
+            await Measure("viewer: open 12 MP, not cached", 2, reps, async () =>
+            {
+                var picture = await renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditRecipe.Identity, 2048, EncodeOptions.ThumbnailJpeg, None);
+                Decode(picture.Encoded);
+            });
+        }
+
+        if (wanted("export"))
+        {
+            await Measure("export: 12 MP edited and sharp", 1, Math.Max(3, reps), () => renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditedSharp, null, EncodeOptions.PreviewJpeg, None));
+        }
+
+        if (wanted("thumb")) await Measure("grid thumbnail of 12 MP", 3, reps * 2, () => renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditRecipe.Identity, 360, EncodeOptions.ThumbnailJpeg, None));
+    }
+
+    private static void Decode(byte[] jpeg)
+    {
+        using var bitmap = SKBitmap.Decode(jpeg);
+        if (bitmap is null) throw new InvalidOperationException("The preview could not be read back.");
+    }
+
+    private static string TwelveMegapixels(string data)
+    {
+        var path = Path.Combine(data, "12mp.jpg");
+        if (File.Exists(path)) return path;
+        using var bitmap = new SKBitmap(4032, 3024);
+        var random = new Random(1);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            using var paint = new SKPaint { IsAntialias = true };
+            canvas.Clear(SKColors.SkyBlue);
+            for (var i = 0; i < 900; i++)
+            {
+                paint.Color = new SKColor((uint)random.Next() | 0xFF000000);
+                canvas.DrawCircle(random.Next(4032), random.Next(3024), random.Next(4, 300), paint);
+            }
+        }
+
+        using var image = SKImage.FromBitmap(bitmap);
+        using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 92);
+        File.WriteAllBytes(path, encoded.ToArray());
+        return path;
+    }
+
+    // ---------------- Catalog ----------------
+
+    private static async Task CatalogAsync(string work, Func<string, bool> wanted, int items, int reps)
+    {
+        await using var host = await Host.CreateAsync(work);
+        await SyntheticCatalog.FillAsync(host.Library.DatabasePath, items, pendingThumbnails: Math.Min(25_000, items / 2));
+        var assets = host.Get<IAssetRepository>();
+        if (wanted("grid"))
+        {
+            await Measure($"grid: read and group {items:N0}", 2, reps, async () => GridTimeline.Split(await assets.QueryAsync(new AssetQuery(), None), GroupingMode.Days, CultureInfo.InvariantCulture));
+        }
+
+        if (wanted("pending")) await Measure("next pending thumbnails", 2, reps * 3, () => assets.GetIdsWithThumbnailStateAsync(ThumbnailState.Pending, 200, None));
+        if (wanted("search")) await Measure("search by name", 2, reps, () => assets.QueryAsync(new AssetQuery { Text = "IMG_0001" }, None));
+        if (wanted("similar")) await Measure($"find similar in {items:N0}", 1, reps, () => host.Get<DuplicateService>().FindAsync(true, DuplicateService.DefaultSimilarityThreshold, None));
+        if (wanted("albums"))
+        {
+            await SyntheticCatalog.AddAlbumsAsync(host.Library.DatabasePath, 200, 1000, items);
+            await Measure("list of 200 albums of 1,000", 2, reps, () => host.Get<IAlbumRepository>().GetAlbumsAsync(None));
+        }
+    }
+
+    // ---------------- Import and thumbnails ----------------
+
+    private static async Task ImportAsync(string data, string work, int reps)
+    {
+        var photos = SmallPhotos(data, 4000);
+        for (var i = -1; i < reps; i++)
+        {
+            await using var host = await Host.CreateAsync(work);
+            var start = Stopwatch.GetTimestamp();
+            var result = await host.Get<ImportService>().ImportAsync(new ImportRequest([photos], ImportMode.AddInPlace, false), null, None);
+            if (result.Imported != 4000) throw new InvalidOperationException($"{result.Imported} imported");
+            if (i >= 0) Add("import 4,000 small photos in place", start);
+        }
+    }
+
+    private static async Task ThumbnailsAsync(string data, string work, int reps)
+    {
+        const int Count = 300;
+        var photos = Copies(data, Count);
+        for (var i = 0; i < reps; i++)
+        {
+            await using var host = await Host.CreateAsync(work);
+            await host.Get<ImportService>().ImportAsync(new ImportRequest([photos], ImportMode.AddInPlace, true), null, None);
+            var thumbnails = host.Get<ThumbnailService>();
+            var start = Stopwatch.GetTimestamp();
+            while (await thumbnails.ProcessPendingAsync(200, None) > 0)
+            {
+            }
+
+            Add($"{Count} background thumbnails of 12 MP", start);
+        }
+    }
+
+    private static void Add(string name, long start)
+    {
+        if (!Samples.TryGetValue(name, out var times)) Samples[name] = times = [];
+        times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+    }
+
+    private static string SmallPhotos(string data, int count)
+    {
+        var folder = Path.Combine(data, $"small-{count}");
+        if (Directory.Exists(folder)) return folder;
+        var temporary = folder + ".tmp";
+        using var bitmap = new SKBitmap(64, 48);
+        for (var i = 0; i < count; i++)
+        {
+            bitmap.Erase(new SKColor((uint)(i * 2_654_435_761L) | 0xFF000000));
+            using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 80);
+            var path = Path.Combine(temporary, $"{i / 400:00}", $"IMG_{i:000000}.jpg");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, [.. encoded.ToArray(), .. BitConverter.GetBytes(i)]);
+        }
+
+        Directory.Move(temporary, folder);
+        return folder;
+    }
+
+    private static string Copies(string data, int count)
+    {
+        var folder = Path.Combine(data, $"12mp-{count}");
+        if (Directory.Exists(folder)) return folder;
+        var source = File.ReadAllBytes(TwelveMegapixels(data));
+        Directory.CreateDirectory(folder + ".tmp");
+        for (var i = 0; i < count; i++) File.WriteAllBytes(Path.Combine(folder + ".tmp", $"IMG_{i:0000}.jpg"), [.. source, .. BitConverter.GetBytes(i)]);
+        Directory.Move(folder + ".tmp", folder);
+        return folder;
+    }
+
+    /// <summary>The app's services on a new, empty library.</summary>
+    private sealed class Host(ServiceProvider services, LibraryInfo library) : IAsyncDisposable
+    {
+        public LibraryInfo Library { get; } = library;
+
+        public T Get<T>() where T : notnull => services.GetRequiredService<T>();
+
+        public static async Task<Host> CreateAsync(string work)
+        {
+            var root = Path.Combine(work, "lab-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(root);
+            var s = new ServiceCollection();
+            s.AddLogging(b => b.SetMinimumLevel(LogLevel.Error));
+            s.AddPhotosWindowsCore(new DefaultAppPaths(Path.Combine(root, "appdata")));
+            s.AddPhotosWindowsImaging();
+            var provider = s.BuildServiceProvider();
+            return new Host(provider, await provider.GetRequiredService<LibraryManager>().CreateAsync(root, "Lab", None));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Get<LibraryManager>().Close();
+            await services.DisposeAsync();
+        }
+    }
+}
