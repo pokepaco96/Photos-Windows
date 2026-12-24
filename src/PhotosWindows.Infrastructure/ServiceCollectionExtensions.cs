@@ -45,6 +45,7 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<LibraryManager>();
         services.AddSingleton<ImportService>();
+        services.AddSingleton<IThumbnailStore, SqliteThumbnailStore>();
         services.AddSingleton<ThumbnailService>();
         services.AddSingleton<OrganizationService>();
         services.AddSingleton<SearchService>();

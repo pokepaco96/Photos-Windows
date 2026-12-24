@@ -62,18 +62,20 @@ public sealed class LibraryManager : IDisposable
     private readonly ICatalogStore _catalog;
     private readonly IAssetRepository _assets;
     private readonly IImportJobRepository _imports;
+    private readonly IThumbnailStore _thumbnails;
     private readonly ISettingsStore _settings;
     private readonly IClock _clock;
     private readonly ILogger<LibraryManager> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private LibraryLock? _lock;
 
-    public LibraryManager(LibraryContext context, ICatalogStore catalog, IAssetRepository assets, IImportJobRepository imports, ISettingsStore settings, IClock clock, ILogger<LibraryManager> logger)
+    public LibraryManager(LibraryContext context, ICatalogStore catalog, IAssetRepository assets, IImportJobRepository imports, IThumbnailStore thumbnails, ISettingsStore settings, IClock clock, ILogger<LibraryManager> logger)
     {
         _context = context;
         _catalog = catalog;
         _assets = assets;
         _imports = imports;
+        _thumbnails = thumbnails;
         _settings = settings;
         _clock = clock;
         _logger = logger;
@@ -261,6 +263,7 @@ public sealed class LibraryManager : IDisposable
     {
         var library = _context.RequireCurrent();
         var thumbs = library.ThumbnailsPath;
+        await _thumbnails.ClearAsync(library).ConfigureAwait(false);
         if (Directory.Exists(thumbs))
         {
             await Task.Run(() => DeleteThumbnails(thumbs), cancellationToken).ConfigureAwait(false);

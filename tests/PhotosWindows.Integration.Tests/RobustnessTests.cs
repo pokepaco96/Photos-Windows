@@ -175,7 +175,7 @@ public class RobustnessTests
             var cached = host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small);
             if (cached is null) continue;
             var original = (await host.Assets.GetOriginalFileAsync(photo.Id, CancellationToken.None))!.StoredPath;
-            Assert.Equal(await Rendered(host, original), await File.ReadAllBytesAsync(cached));
+            Assert.Equal(await Rendered(host, original), await cached.ReadAsync(CancellationToken.None));
         }
     }
 
@@ -192,12 +192,19 @@ public class RobustnessTests
         Fixtures.Jpeg(Path.Combine(dir, "a.jpg"));
         await host.ImportAsync(dir, ImportMode.AddInPlace);
         var photo = Assert.Single(await Visible(host));
-        var path = await host.Thumbnails.GetOrCreateAsync(photo.Id, ThumbnailSize.Small, CancellationToken.None);
+        var path = (await host.Thumbnails.GetOrCreateAsync(photo.Id, ThumbnailSize.Large, CancellationToken.None))!.Path;
         await File.WriteAllBytesAsync(path!, []);
 
-        Assert.Null(host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small));
-        Assert.Equal(path, await host.Thumbnails.GetOrCreateAsync(photo.Id, ThumbnailSize.Small, CancellationToken.None));
+        Assert.Null(host.Thumbnails.TryGetCached(photo, ThumbnailSize.Large));
+        Assert.Equal(path, (await host.Thumbnails.GetOrCreateAsync(photo.Id, ThumbnailSize.Large, CancellationToken.None))!.Path);
         Assert.True(new FileInfo(path!).Length > 0);
+
+        // The small ones, which are kept together.
+        var small = (await host.Thumbnails.GetOrCreateAsync(photo.Id, ThumbnailSize.Small, CancellationToken.None))!.Jpeg;
+        await host.Get<IThumbnailStore>().SaveAsync(host.Get<ILibraryContext>().Current!, photo.Uid, new StoredThumbnail([], 0, 2));
+        Assert.Null(host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small));
+        Assert.Equal(small, (await host.Thumbnails.GetOrCreateAsync(photo.Id, ThumbnailSize.Small, CancellationToken.None))!.Jpeg);
+        Assert.Equal(small, host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small)!.Jpeg);
     }
 
     [Fact]

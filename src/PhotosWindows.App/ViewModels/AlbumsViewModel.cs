@@ -97,8 +97,7 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
     private async Task<ImageSource?> LoadCoverAsync(Album album, CancellationToken ct)
     {
         if (album.CoverAssetId is not { } cover) return null;
-        var path = await thumbnails.GetOrCreateAsync(cover, ThumbnailSize.Small, ct);
-        return path is null ? null : await images.FromFileAsync(path, 400, ct);
+        return await thumbnails.GetOrCreateAsync(cover, ThumbnailSize.Small, ct) is { } picture ? await images.FromCacheAsync(picture, 400, ct) : null;
     }
 
     public async Task OpenAsync(AlbumCardViewModel card)

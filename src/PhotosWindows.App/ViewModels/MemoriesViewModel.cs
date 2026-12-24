@@ -154,11 +154,8 @@ public sealed partial class MemoriesViewModel(
         NoDecisions = !HasDecisions;
     }
 
-    private async Task<ImageSource?> LoadCoverAsync(MemoryCandidate memory, CancellationToken ct)
-    {
-        var path = await thumbnails.GetOrCreateAsync(memory.CoverAssetId, ThumbnailSize.Large, ct);
-        return path is null ? null : await images.FromFileAsync(path, 720, ct);
-    }
+    private async Task<ImageSource?> LoadCoverAsync(MemoryCandidate memory, CancellationToken ct) =>
+        await thumbnails.GetOrCreateAsync(memory.CoverAssetId, ThumbnailSize.Large, ct) is { } picture ? await images.FromCacheAsync(picture, 720, ct) : null;
 
     [RelayCommand]
     private Task RegenerateAsync() => LoadAsync(true);
@@ -306,10 +303,10 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
         Sync();
         if (_ids.Count == 0) return;
         var ct = _load.Start();
-        string? path;
+        CachedPicture? picture;
         try
         {
-            path = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, ct);
+            picture = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, ct);
         }
         catch (OperationCanceledException)
         {
@@ -317,6 +314,6 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
         }
 
         // A file that can no longer be decoded keeps the previous picture; the position still advances.
-        if (path is not null && await images.FromFileAsync(path, 0, CancellationToken.None) is { } bitmap && !ct.IsCancellationRequested) Image = bitmap;
+        if (picture is not null && await images.FromCacheAsync(picture, 0, CancellationToken.None) is { } bitmap && !ct.IsCancellationRequested) Image = bitmap;
     }
 }

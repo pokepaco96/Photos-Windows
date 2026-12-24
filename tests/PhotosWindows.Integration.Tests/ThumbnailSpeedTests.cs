@@ -37,7 +37,8 @@ public class ThumbnailSpeedTests
         foreach (var asset in await host.AllAsync())
         {
             Assert.Equal(ThumbnailState.Ready, asset.ThumbnailState);
-            var file = host.Thumbnails.PathFor(asset.Uid, ThumbnailSize.Small, 0);
+            var file = Path.Combine(host.Root, "thumbnail.jpg");
+            await File.WriteAllBytesAsync(file, host.Thumbnails.TryGetCached(asset, ThumbnailSize.Small)!.Jpeg!);
             Assert.Equal(hasher.Compute(await renderer.DecodeOrientedAsync(file, FormatFamily.Jpeg, 64, CancellationToken.None)), (await host.Assets.GetAsync(asset.Id, CancellationToken.None))!.PerceptualHash);
         }
     }
@@ -119,19 +120,19 @@ public class ThumbnailSpeedTests
         await using var host = new TestHost(s => s.AddSingleton<IImageRenderer>(sp => renderer = new HeldEncoder(ActivatorUtilities.CreateInstance<SkiaImageRenderer>(sp))));
         await ImportAsync(host, 1);
         var asset = (await host.AllAsync()).Single();
-        var file = host.Thumbnails.PathFor(asset.Uid, ThumbnailSize.Large, 0);
         using var viewer = new CancellationTokenSource();
         var picture = await host.Thumbnails.OpenLargeAsync(asset.Id, viewer.Token).WaitAsync(TimeSpan.FromSeconds(20));
-        Assert.Equal((900, 600, true), (picture.Pixels!.Width, picture.Pixels.Height, picture.Pixels.IsOpaque));
+        Assert.Equal((900, 600, true), (picture!.Pixels!.Width, picture.Pixels.Height, picture.Pixels.IsOpaque));
         Assert.Null(picture.Path);
-        Assert.False(File.Exists(file));
+        Assert.Null(host.Thumbnails.TryGetCached(asset, ThumbnailSize.Large));
 
         // The user has gone to another photo: the copy is written all the same.
         viewer.Cancel();
         renderer!.Write.SetResult();
-        for (var i = 0; i < 400 && !File.Exists(file); i++) await Task.Delay(25);
+        for (var i = 0; i < 400 && host.Thumbnails.TryGetCached(asset, ThumbnailSize.Large) is null; i++) await Task.Delay(25);
+        var file = host.Thumbnails.TryGetCached(asset, ThumbnailSize.Large)!.Path!;
         var again = await host.Thumbnails.OpenLargeAsync(asset.Id, CancellationToken.None);
-        Assert.Equal((null, file), (again.Pixels, again.Path));
+        Assert.Equal((null, file), (again!.Pixels, again.Path));
         var copy = await renderer.DecodeOrientedAsync(file, FormatFamily.Jpeg, 2048, CancellationToken.None);
         Assert.Equal((900, 600), (copy.Width, copy.Height));
         for (var i = 0; i < 400 && host.Thumbnails.Stats.ViewerBusy > 0; i++) await Task.Delay(25);
@@ -146,7 +147,7 @@ public class ThumbnailSpeedTests
         var asset = (await host.AllAsync()).Single();
         await File.WriteAllTextAsync(Path.Combine(host.SourceDir("lib"), "IMG_0000.jpg"), "not a photo");
         var picture = await host.Thumbnails.OpenLargeAsync(asset.Id, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
-        Assert.Equal(default, picture);
+        Assert.Null(picture);
         for (var i = 0; i < 400 && host.Thumbnails.Stats.ViewerBusy > 0; i++) await Task.Delay(25);
         Assert.Equal(0, host.Thumbnails.Stats.ViewerBusy);
     }

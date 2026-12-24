@@ -327,7 +327,8 @@ public class DataSafetyTests
         await host.Organization.UpdateDetailsAsync(photo.Id, new AssetDetailsUpdate("My title", "My words", 4, new GeoLocation(1, 2)), CancellationToken.None);
         await host.Organization.AddKeywordsAsync([photo.Id], ["mine"], CancellationToken.None);
         var path = (await host.Assets.GetOriginalFileAsync(photo.Id, CancellationToken.None))!.StoredPath;
-        var oldThumbnail = await File.ReadAllBytesAsync(host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small)!);
+        var oldThumbnail = await host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small)!.ReadAsync(CancellationToken.None);
+        Assert.NotNull(oldThumbnail);
 
         File.Delete(path);
         Fixtures.Jpeg(path, new Fixtures.PhotoSpec { Seed = 900, Width = 200, Height = 300 });
@@ -345,7 +346,7 @@ public class DataSafetyTests
         Assert.Equal((written.Item1, new FileInfo(path).Length), ((await host.Assets.GetOriginalFileAsync(photo.Id, CancellationToken.None))!.Sha256, asset.FileSize));
         Assert.Equal((ThumbnailState.Pending, null), (asset.ThumbnailState, asset.PerceptualHash));
         while (await host.Thumbnails.ProcessPendingAsync(20, CancellationToken.None) > 0) { }
-        Assert.NotEqual(oldThumbnail, await File.ReadAllBytesAsync(host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small)!));
+        Assert.NotEqual(oldThumbnail, await host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small)!.ReadAsync(CancellationToken.None));
         Assert.True((await host.Maintenance.VerifyAsync(true, null, CancellationToken.None)).IsHealthy);
         Assert.Equal(changed.Id, (await host.Assets.GetOriginalFileAsync(photo.Id, CancellationToken.None))!.Id);
     }

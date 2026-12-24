@@ -4,7 +4,7 @@ using System.Text.Json;
 
 // Performance lab. Synthetic data only.
 //
-//   dotnet run -c Release --project tools/perf-lab -- run --data D:\lab\data --work D:\lab\work [--ops editor,grid] [--items 50000] [--reps 7] [--json out.json]
+//   dotnet run -c Release --project tools/perf-lab -- run --data D:\lab\data --work D:\lab\work [--ops editor,grid] [--items 4000,50000,100000] [--reps 7] [--json out.json]
 //   dotnet run -c Release --project tools/perf-lab -- compare --before old\PerfLab.exe --after new\PerfLab.exe --data D:\lab\data --work D:\lab\work [--rounds 5] [--ops ...] [--json out.json]
 //
 // "compare" alternates both programs (one process each time, and each round starts with the other one), so what the PC is
@@ -17,13 +17,14 @@ for (var i = 1; i < args.Length; i++)
 
 string Required(string name) => options.TryGetValue(name, out var v) ? v : throw new ArgumentException($"--{name} is needed");
 int Number(string name, int fallback) => options.TryGetValue(name, out var v) ? int.Parse(v, CultureInfo.InvariantCulture) : fallback;
+var sizes = options.TryGetValue("items", out var counts) ? counts.Split(',').Select(n => int.Parse(n, CultureInfo.InvariantCulture)).ToArray() : [50_000];
 var ops = options.TryGetValue("ops", out var list) ? list.Split(',') : [];
 
 switch (args.Length > 0 ? args[0] : "")
 {
     case "run":
     {
-        var samples = await LabOperations.RunAsync(Required("data"), Required("work"), ops, Number("items", 50_000), Number("reps", 7));
+        var samples = await LabOperations.RunAsync(Required("data"), Required("work"), ops, sizes, Number("reps", 7));
         foreach (var (name, times) in samples) Console.WriteLine($"{name,-34} {Stats.Of(times)}");
         if (options.TryGetValue("json", out var json)) await File.WriteAllTextAsync(json, JsonSerializer.Serialize(samples));
         break;
@@ -51,7 +52,7 @@ async Task CompareAsync()
         {
             var json = Path.Combine(work, $"round-{round}-{label}.json");
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardOutput = true };
-            foreach (var a in new[] { "run", "--data", Required("data"), "--work", Path.Combine(work, label), "--items", Number("items", 50_000).ToString(CultureInfo.InvariantCulture), "--reps", Number("reps", 5).ToString(CultureInfo.InvariantCulture), "--json", json }) start.ArgumentList.Add(a);
+            foreach (var a in new[] { "run", "--data", Required("data"), "--work", Path.Combine(work, label), "--items", string.Join(',', sizes), "--reps", Number("reps", 5).ToString(CultureInfo.InvariantCulture), "--json", json }) start.ArgumentList.Add(a);
             if (ops.Length > 0)
             {
                 start.ArgumentList.Add("--ops");

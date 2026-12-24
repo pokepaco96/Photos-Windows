@@ -33,16 +33,24 @@ public class MigrationTests
         foreach (var sidecar in new[] { "-wal", "-shm" }) File.Delete(databasePath + sidecar);
     }
 
-    /// <summary>Thumbnails as version 0.2.0 named them.</summary>
-    private static int RenameToPreviousRevision(string thumbnails)
+    /// <summary>Thumbnails as version 0.2.0 kept them: one file for each.</summary>
+    private static async Task<int> BackToLooseFilesAsync(LibraryInfo library, IEnumerable<AssetSummary> photos)
     {
         var count = 0;
-        foreach (var file in Directory.EnumerateFiles(thumbnails, "*r2.jpg", SearchOption.AllDirectories).ToList())
+        var store = Path.Combine(library.ThumbnailsPath, "small.db");
+        await using (var c = new SqliteConnection($"Data Source={store};Pooling=False"))
         {
-            File.Move(file, file.Replace("r2.jpg", ".jpg"));
-            count++;
+            foreach (var photo in photos)
+            {
+                var jpeg = await c.QuerySingleAsync<byte[]>("SELECT jpeg FROM thumbnails WHERE uid = @uid AND version = @version", new { uid = photo.Uid.ToByteArray(), version = photo.EditVersion });
+                var file = Path.Combine(library.ThumbnailsPath, photo.Uid.ToString("N")[..2], $"{photo.Uid:N}_360_v{photo.EditVersion}.jpg");
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                await File.WriteAllBytesAsync(file, jpeg);
+                count++;
+            }
         }
 
+        foreach (var file in new[] { store, store + "-wal", store + "-shm" }) File.Delete(file);
         return count;
     }
 
@@ -78,7 +86,7 @@ public class MigrationTests
 
         host.Libs.Close();
         await GoBackToAsync(library.DatabasePath, version);
-        Assert.Equal(6, RenameToPreviousRevision(library.ThumbnailsPath));
+        Assert.Equal(6, await BackToLooseFilesAsync(library, before));
         await host.Libs.OpenAsync(library.RootPath, CancellationToken.None);
 
         // The catalog as it was is kept next to the backups.
@@ -95,7 +103,7 @@ public class MigrationTests
         foreach (var photo in after)
         {
             var shown = host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small);
-            Assert.True(shown is not null && ThumbnailService.IsOutdated(shown));
+            Assert.True(shown is { IsOutdated: true, Path: not null });
             Assert.Null(host.Thumbnails.TryGetCached(photo, ThumbnailSize.Large));
         }
 
@@ -104,7 +112,7 @@ public class MigrationTests
         foreach (var photo in after)
         {
             var shown = host.Thumbnails.TryGetCached(photo, ThumbnailSize.Small);
-            Assert.True(shown is not null && !ThumbnailService.IsOutdated(shown) && !File.Exists(ThumbnailService.PreviousRevision(shown)));
+            Assert.True(shown is { IsOutdated: false, Jpeg.Length: > 0 } && !File.Exists(ThumbnailService.LooseSmallPath(library, photo.Uid, photo.EditVersion)));
         }
 
         await using var check = new SqliteConnection($"Data Source={library.DatabasePath};Pooling=False");

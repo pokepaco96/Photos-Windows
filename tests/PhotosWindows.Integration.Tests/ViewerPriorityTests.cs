@@ -71,10 +71,17 @@ public class ViewerPriorityTests
         var thumbs = host.Get<ThumbnailService>();
         thumbs.GenerationTimeout = TimeSpan.FromMilliseconds(300);
 
-        // The background pass ends (it does not wait for ever behind the stuck decodes).
+        // The background pass ends (it does not wait for ever behind the stuck decodes). On a busy PC a photo or the catalog
+        // can take more than the 300 ms too: passes go on until both slots are held by videos...
         var sw = Stopwatch.StartNew();
-        await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
-        await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
+        while (thumbs.Stats is not { DecodesRunning: 2, DecodesPastTimeout: 2 } || frames.Started < 2)
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30), $"{thumbs.Stats}, {frames.Started} started");
+            await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        // ...and more of them change nothing.
+        for (var i = 0; i < 3; i++) await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
 
         // A timeout is not a cancellation: the two stuck native calls still hold their slots and are counted, and no
         // third one is started (the lane is full of stuck work, so it stops instead of piling up more).
@@ -174,7 +181,7 @@ public class ViewerPriorityTests
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, cancelled.Token));
         Assert.NotNull(await thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, CancellationToken.None));
-        Assert.Single(Directory.EnumerateFiles(Path.GetDirectoryName(await a)!, "*", SearchOption.TopDirectoryOnly), f => f == a.Result);
+        Assert.Single(Directory.EnumerateFiles(Path.GetDirectoryName((await a)!.Path)!, "*", SearchOption.TopDirectoryOnly), f => f == a.Result!.Path);
         Assert.Empty(Directory.EnumerateFiles(host.Get<ILibraryContext>().Current!.ThumbnailsPath, "*.tmp", SearchOption.AllDirectories));
     }
 

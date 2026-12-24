@@ -22,15 +22,20 @@ internal static class LabOperations
     private static readonly Dictionary<string, List<double>> Samples = new(StringComparer.Ordinal);
     private static readonly CancellationToken None = CancellationToken.None;
 
-    public static async Task<Dictionary<string, List<double>>> RunAsync(string data, string work, string[] ops, int items, int reps)
+    public static async Task<Dictionary<string, List<double>>> RunAsync(string data, string work, string[] ops, int[] sizes, int reps)
     {
         Directory.CreateDirectory(data);
         Directory.CreateDirectory(work);
         bool Wanted(string op) => ops.Length == 0 || ops.Contains(op, StringComparer.Ordinal);
         if (Wanted("editor") || Wanted("viewer") || Wanted("export") || Wanted("thumb")) await ImagesAsync(data, Wanted, reps);
-        if (Wanted("grid") || Wanted("pending") || Wanted("albums") || Wanted("similar") || Wanted("search")) await CatalogAsync(work, Wanted, items, reps);
+        if (Wanted("grid") || Wanted("pending") || Wanted("albums") || Wanted("similar") || Wanted("search"))
+        {
+            foreach (var items in sizes) await CatalogAsync(work, Wanted, items, reps);
+        }
+
         if (Wanted("import")) await ImportAsync(data, work, Math.Max(3, reps / 2));
         if (Wanted("thumbs")) await ThumbnailsAsync(data, work, Math.Max(3, reps / 2));
+        if (Wanted("tiles")) await TilesAsync(data, work, reps);
         return Samples;
     }
 
@@ -134,13 +139,13 @@ internal static class LabOperations
             await Measure($"grid: read and group {items:N0}", 2, reps, async () => GridTimeline.Split(await assets.QueryAsync(new AssetQuery(), None), GroupingMode.Days, CultureInfo.InvariantCulture));
         }
 
-        if (wanted("pending")) await Measure("next pending thumbnails", 2, reps * 3, () => assets.GetIdsWithThumbnailStateAsync(ThumbnailState.Pending, 200, None));
-        if (wanted("search")) await Measure("search by name", 2, reps, () => assets.QueryAsync(new AssetQuery { Text = "IMG_0001" }, None));
+        if (wanted("pending")) await Measure($"next pending thumbnails of {items:N0}", 2, reps * 3, () => assets.GetIdsWithThumbnailStateAsync(ThumbnailState.Pending, 200, None));
+        if (wanted("search")) await Measure($"search by name in {items:N0}", 2, reps, () => assets.QueryAsync(new AssetQuery { Text = "IMG_0001" }, None));
         if (wanted("similar")) await Measure($"find similar in {items:N0}", 1, reps, () => host.Get<DuplicateService>().FindAsync(true, DuplicateService.DefaultSimilarityThreshold, None));
         if (wanted("albums"))
         {
             await SyntheticCatalog.AddAlbumsAsync(host.Library.DatabasePath, 200, 1000, items);
-            await Measure("list of 200 albums of 1,000", 2, reps, () => host.Get<IAlbumRepository>().GetAlbumsAsync(None));
+            await Measure($"list of 200 albums of 1,000, in {items:N0}", 2, reps, () => host.Get<IAlbumRepository>().GetAlbumsAsync(None));
         }
     }
 
@@ -180,6 +185,30 @@ internal static class LabOperations
         }
     }
 
+    /// <summary>What the grid does for each tile before decoding it, eight at a time.</summary>
+    private static async Task TilesAsync(string data, string work, int reps)
+    {
+        const int Count = 4000;
+        var photos = Pictures(data, Count);
+        await using var host = await Host.CreateAsync(work, freePc: true);
+        await host.Get<ImportService>().ImportAsync(new ImportRequest([photos], ImportMode.AddInPlace, true), null, None);
+        var thumbnails = host.Get<ThumbnailService>();
+        while (await thumbnails.ProcessPendingAsync(200, None) > 0)
+        {
+        }
+
+        var assets = await host.Get<IAssetRepository>().QueryAsync(new AssetQuery(), None);
+        await Measure($"find and read {Count:N0} grid thumbnails", 2, reps, () => Parallel.ForEachAsync(assets, new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (asset, ct) =>
+        {
+#if LAB_BEFORE
+            var jpeg = await File.ReadAllBytesAsync(thumbnails.TryGetCached(asset, ThumbnailSize.Small)!, ct);
+#else
+            var jpeg = await thumbnails.TryGetCached(asset, ThumbnailSize.Small)!.ReadAsync(ct);
+#endif
+            if (jpeg is not { Length: > 1000 }) throw new InvalidOperationException("A thumbnail is missing.");
+        }));
+    }
+
     private static void Add(string name, long start)
     {
         if (!Samples.TryGetValue(name, out var times)) Samples[name] = times = [];
@@ -205,6 +234,33 @@ internal static class LabOperations
         return folder;
     }
 
+    /// <summary>Different pictures whose thumbnails weigh what those of real photos do (about 20 KB).</summary>
+    private static string Pictures(string data, int count)
+    {
+        var folder = Path.Combine(data, $"pictures-{count}");
+        if (Directory.Exists(folder)) return folder;
+        Directory.CreateDirectory(folder + ".tmp");
+        Parallel.For(0, count, i =>
+        {
+            var random = new Random(i);
+            using var bitmap = new SKBitmap(480, 360);
+            using (var canvas = new SKCanvas(bitmap))
+            {
+                using var paint = new SKPaint { IsAntialias = true };
+                for (var c = 0; c < 400; c++)
+                {
+                    paint.Color = new SKColor((uint)random.Next() | 0xFF000000);
+                    canvas.DrawCircle(random.Next(480), random.Next(360), random.Next(3, 60), paint);
+                }
+            }
+
+            using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 88);
+            File.WriteAllBytes(Path.Combine(folder + ".tmp", $"IMG_{i:000000}.jpg"), encoded.ToArray());
+        });
+        Directory.Move(folder + ".tmp", folder);
+        return folder;
+    }
+
     private static string Copies(string data, int count)
     {
         var folder = Path.Combine(data, $"12mp-{count}");
@@ -216,7 +272,6 @@ internal static class LabOperations
         return folder;
     }
 
-    /// <summary>The app's services on a new, empty library.</summary>
 #if !LAB_BEFORE
     private sealed class FreePc : IPcActivity
     {
@@ -224,6 +279,7 @@ internal static class LabOperations
     }
 #endif
 
+    /// <summary>The app's services on a new, empty library.</summary>
     private sealed class Host(ServiceProvider services, LibraryInfo library) : IAsyncDisposable
     {
         public LibraryInfo Library { get; } = library;

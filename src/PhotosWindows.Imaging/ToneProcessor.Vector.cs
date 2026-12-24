@@ -76,7 +76,7 @@ public static partial class ToneProcessor
 
             if (power)
             {
-                var gamma = Vector256.Create(p.BrightnessGamma);
+                var gamma = Vector256.Create((double)p.BrightnessGamma);
                 r = Power(Limit(r, zero, one), gamma);
                 g = Power(Limit(g, zero, one), gamma);
                 b = Power(Limit(b, zero, one), gamma);
@@ -185,8 +185,44 @@ public static partial class ToneProcessor
         return t * t * (Vector256.Create(3f) - Vector256.Create(2f) * t);
     }
 
+    /// <summary>
+    /// <paramref name="v"/> (0 to 1) to the power of <paramref name="gamma"/>, as 2^(gamma · log2 v). In double precision: the
+    /// result has to be the same as MathF.Pow's, because sharpening makes a difference of one level four times bigger. Those
+    /// of .NET are slow until they have been used many times, so the first changes in the editor took four times longer.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> Power(Vector256<float> v, Vector256<float> gamma) => Vector256.Exp(Vector256.Log(v) * gamma);
+    private static Vector256<float> Power(Vector256<float> v, Vector256<double> gamma)
+    {
+        // v = m · 2^e with m between √½ and √2.
+        var bits = v.AsInt32() - Vector256.Create(0x3F3504F3); // the bits of √½
+        var e = Vector256.ShiftRightArithmetic(bits, 23);
+        var m = ((bits & Vector256.Create(0x007FFFFF)) + Vector256.Create(0x3F3504F3)).AsSingle();
+        return Vector256.Create(Half(m.GetLower(), e.GetLower(), gamma), Half(m.GetUpper(), e.GetUpper(), gamma));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static Vector128<float> Half(Vector128<float> mantissa, Vector128<int> exponent, Vector256<double> gamma)
+        {
+            // log2 m from the series of the inverse hyperbolic tangent: 2/ln 2 · (t + t³/3 + t⁵/5 + …).
+            var (m, one) = (Avx.ConvertToVector256Double(mantissa), Vector256.Create(1d));
+            var t = (m - one) / (m + one);
+            var u = t * t;
+            var log = Then(Then(Then(Then(Then(Vector256.Create(0.2623081892525388), u, 0.3205988979753252), u, 0.4121985831111324), u, 0.5770780163555854), u, 0.9617966939259756), u, 2.8853900817779268);
+            log = log * t + Avx.ConvertToVector256Double(exponent);
+
+            // 2^y = 2^i · 2^f with f between -½ and ½.
+            var y = Avx.Max(log * gamma, Vector256.Create(-1000d));
+            var i = Avx.ConvertToVector128Int32(y);
+            var f = y - Avx.ConvertToVector256Double(i);
+            var power = Then(Then(Then(Then(Vector256.Create(1.0178086009239699e-07), f, 1.3215486790144307e-06), f, 1.525273380405984e-05), f, 0.00015403530393381608), f, 0.0013333558146428443);
+            power = Then(Then(Then(Then(Then(power, f, 0.009618129107628477), f, 0.05550410866482158), f, 0.2402265069591007), f, 0.6931471805599453), f, 1);
+            var scale = Vector256.ShiftLeft(Avx2.ConvertToVector256Int64(i) + Vector256.Create(1023L), 52).AsDouble();
+            return Avx.ConvertToVector128Single(power * scale);
+        }
+
+        // The next term of a polynomial, from the last to the first.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static Vector256<double> Then(Vector256<double> sum, Vector256<double> x, double term) => Vector256.MultiplyAddEstimate(sum, x, Vector256.Create(term));
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<int> ToBytes(Vector256<float> v) => Avx.ConvertToVector256Int32WithTruncation(v + Vector256.Create(0.5f));

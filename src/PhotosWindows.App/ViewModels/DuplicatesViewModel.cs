@@ -82,11 +82,8 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
     /// <summary>The page was left: the search and its thumbnails stop.</summary>
     public void Leave() => _load.Cancel();
 
-    private async Task<ImageSource?> LoadThumbAsync(long id, CancellationToken ct)
-    {
-        var path = await thumbnails.GetOrCreateAsync(id, ThumbnailSize.Small, ct);
-        return path is null ? null : await images.FromFileAsync(path, 360, ct);
-    }
+    private async Task<ImageSource?> LoadThumbAsync(long id, CancellationToken ct) =>
+        await thumbnails.GetOrCreateAsync(id, ThumbnailSize.Small, ct) is { } picture ? await images.FromCacheAsync(picture, 360, ct) : null;
 
     [RelayCommand]
     private async Task KeepAsync(DuplicateCandidateViewModel? keep)

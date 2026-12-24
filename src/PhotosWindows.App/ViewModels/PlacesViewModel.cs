@@ -439,7 +439,6 @@ public sealed partial class PlacesViewModel(
 
     private async Task LoadCoverAsync(PlaceGroupViewModel group, CancellationToken ct)
     {
-        var path = await thumbnails.GetOrCreateAsync(group.Cluster.CoverAssetId, ThumbnailSize.Small, ct);
-        if (path is not null) group.Cover = await images.FromFileAsync(path, 160, ct);
+        if (await thumbnails.GetOrCreateAsync(group.Cluster.CoverAssetId, ThumbnailSize.Small, ct) is { } picture) group.Cover = await images.FromCacheAsync(picture, 160, ct);
     }
 }

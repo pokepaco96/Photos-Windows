@@ -71,17 +71,18 @@ public class EditExportTests
         Assert.Equal(1, await host.Thumbnails.ProcessPendingAsync(10, CancellationToken.None)); // the thumbnail and its perceptual hash, in one step
         var summary = (await host.AllAsync()).Single();
         Assert.Equal(ThumbnailState.Ready, summary.ThumbnailState);
-        var path = host.Thumbnails.TryGetCached(summary, ThumbnailSize.Small);
-        Assert.NotNull(path);
+        var first = host.Thumbnails.TryGetCached(summary, ThumbnailSize.Small);
+        Assert.NotNull(first);
         Assert.NotNull((await host.Assets.GetAsync(id, CancellationToken.None))!.PerceptualHash);
 
         await host.Editing.SaveAsync(id, new EditRecipe { QuarterTurns = 1 }, CancellationToken.None);
         var edited = (await host.AllAsync()).Single();
         Assert.Null(host.Thumbnails.TryGetCached(edited, ThumbnailSize.Small));
-        var newPath = await host.Thumbnails.GetOrCreateAsync(id, ThumbnailSize.Small, CancellationToken.None);
-        Assert.NotEqual(path, newPath);
-        Assert.False(File.Exists(path)); // stale version cleaned up
-        using var bmp = SKBitmap.Decode(newPath);
+        var second = await host.Thumbnails.GetOrCreateAsync(id, ThumbnailSize.Small, CancellationToken.None);
+        Assert.NotEqual(first.Jpeg, second!.Jpeg);
+        Assert.Equal(second.Jpeg, host.Thumbnails.TryGetCached((await host.AllAsync()).Single(), ThumbnailSize.Small)!.Jpeg);
+        Assert.Null(host.Thumbnails.TryGetCached(summary, ThumbnailSize.Small)); // stale version cleaned up
+        using var bmp = SKBitmap.Decode(second.Jpeg);
         Assert.True(bmp.Height > bmp.Width);
     }
 

@@ -132,7 +132,7 @@ public sealed class OrganizationService
             }
         }
 
-        _thumbnails.DeleteFor(trashed.Select(a => a.Uid));
+        await _thumbnails.DeleteForAsync(trashed.Select(a => a.Uid).ToList()).ConfigureAwait(false);
         Changed();
         return new DeletionResult(trashed.Count, deleted, errors);
     }

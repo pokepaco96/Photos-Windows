@@ -29,7 +29,8 @@ public enum ThumbnailSize
 }
 
 /// <summary>
-/// Generates and caches thumbnails under &lt;cache&gt;/thumbs/&lt;2 hex&gt;/&lt;uid&gt;_&lt;size&gt;_v&lt;editVersion&gt;.jpg.
+/// Generates and caches thumbnails: the small ones together in the <see cref="IThumbnailStore"/>, the large ones as files
+/// &lt;cache&gt;/thumbs/&lt;2 hex&gt;/&lt;uid&gt;_2048_v&lt;editVersion&gt;r&lt;revision&gt;.jpg.
 /// The cache is disposable: deleting it only costs regeneration time.
 /// </summary>
 public sealed class ThumbnailService
@@ -38,6 +39,7 @@ public sealed class ThumbnailService
     private readonly IAssetRepository _assets;
     private readonly IEditRepository _edits;
     private readonly IImageRenderer _renderer;
+    private readonly IThumbnailStore _store;
     private readonly IPerceptualHasher _hasher;
     private readonly IVideoFrameExtractor? _videoFrames;
     private readonly ILogger<ThumbnailService> _logger;
@@ -69,13 +71,14 @@ public sealed class ThumbnailService
     /// </summary>
     internal TimeSpan SlotWriteOff { get; set; } = TimeSpan.FromMinutes(5);
 
-    public ThumbnailService(ILibraryContext context, IAssetRepository assets, IEditRepository edits, IImageRenderer renderer, IPerceptualHasher hasher,
+    public ThumbnailService(ILibraryContext context, IAssetRepository assets, IEditRepository edits, IImageRenderer renderer, IThumbnailStore store, IPerceptualHasher hasher,
         IEnumerable<IVideoFrameExtractor> videoFrames, ISettingsStore settings, ILogger<ThumbnailService> logger, IPcActivity? pc = null)
     {
         _context = context;
         _assets = assets;
         _edits = edits;
         _renderer = renderer;
+        _store = store;
         _hasher = hasher;
         _videoFrames = videoFrames.FirstOrDefault();
         _logger = logger;
@@ -107,7 +110,7 @@ public sealed class ThumbnailService
     /// <summary>One generation shared by every caller asking for the same file in the same lane.</summary>
     private sealed class Generation
     {
-        public TaskCompletionSource<string?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<CachedPicture?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>The finished picture, before the copy for the cache is written. Only when the first caller asked for it.</summary>
         public TaskCompletionSource<RasterImage> Pixels { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -170,52 +173,55 @@ public sealed class ThumbnailService
 
     /// <summary>
     /// Goes up when thumbnails made from now on would look different. Revision 2: colours are converted to sRGB. Those of
-    /// the previous revision (without a number in their name) stay on screen until the background pass replaces them.
+    /// the previous revision stay on screen until the background pass replaces them.
     /// </summary>
     private const int Revision = 2;
 
-    public static string RelativePath(Guid uid, ThumbnailSize size, int editVersion)
+    /// <summary>The name of a thumbnail: its file for the large ones, and what tells the work on each apart for both.</summary>
+    private static string PathFor(LibraryInfo library, Guid uid, ThumbnailSize size, int editVersion)
     {
         var n = uid.ToString("N");
-        return Path.Combine(n[..2], $"{n}_{(int)size}_v{editVersion}r{Revision}.jpg");
+        return Path.Combine(library.ThumbnailsPath, n[..2], $"{n}_{(int)size}_v{editVersion}r{Revision}.jpg");
     }
 
-    /// <summary>The same thumbnail as the previous revision named it.</summary>
-    internal static string PreviousRevision(string path) => path.Replace($"r{Revision}.jpg", ".jpg", StringComparison.Ordinal);
+    /// <summary>Up to version 0.2.0 the small ones were files too, of the first revision.</summary>
+    internal static string LooseSmallPath(LibraryInfo library, Guid uid, int editVersion) =>
+        PathFor(library, uid, ThumbnailSize.Small, editVersion).Replace($"r{Revision}.jpg", ".jpg", StringComparison.Ordinal);
 
-    /// <summary>True for a cached file of a previous revision: good enough to show while the new one is made.</summary>
-    public static bool IsOutdated(string path) => !path.EndsWith($"r{Revision}.jpg", StringComparison.Ordinal);
-
-    public string PathFor(Guid uid, ThumbnailSize size, int editVersion) =>
-        Path.Combine(_context.RequireCurrent().ThumbnailsPath, RelativePath(uid, size, editVersion));
-
-    /// <summary>Returns the cached thumbnail path if it already exists (no generation).</summary>
-    public string? TryGetCached(AssetSummary asset, ThumbnailSize size)
-    {
-        if (_context.Current is null) return null;
-        return FindCached(PathFor(asset.Uid, size, asset.EditVersion), size);
-    }
+    /// <summary>Returns the cached thumbnail if there is one already (no generation). Waits for the disk: not for the UI thread.</summary>
+    public CachedPicture? TryGetCached(AssetSummary asset, ThumbnailSize size) =>
+        _context.Current is { } library ? FindCached(library, asset.Uid, size, asset.EditVersion) : null;
 
     /// <summary>
     /// The small one may be of the previous revision: a slightly different colour is better than an empty tile. The large one
     /// is what the viewer ends with, so it has to be right.
     /// </summary>
-    private static string? FindCached(string path, ThumbnailSize size) =>
-        IsUsable(path) ? path
-        : size == ThumbnailSize.Small && PreviousRevision(path) is var previous && IsUsable(previous) ? previous
-        : null;
+    private CachedPicture? FindCached(LibraryInfo library, Guid uid, ThumbnailSize size, int version)
+    {
+        if (size != ThumbnailSize.Small) return PathFor(library, uid, size, version) is var path && IsUsable(path) ? new CachedPicture { Path = path } : null;
+        if (_store.Read(library, uid) is { } stored && stored.Version == version && stored.Jpeg.Length > 0) return new CachedPicture { Jpeg = stored.Jpeg, IsOutdated = stored.Revision != Revision };
+        return LooseSmallPath(library, uid, version) is var loose && IsUsable(loose) ? new CachedPicture { Path = loose, IsOutdated = true } : null;
+    }
+
+    /// <summary>A cached thumbnail turned out to be damaged: it is removed, and made again the next time it is asked for.</summary>
+    public async Task DiscardAsync(Guid uid, ThumbnailSize size)
+    {
+        if (_context.Current is not { } library) return;
+        if (size == ThumbnailSize.Small) await _store.DeleteAsync(library, [uid]).ConfigureAwait(false);
+        await Task.Run(() => DeleteFiles(library, uid, size, null)).ConfigureAwait(false);
+    }
 
     /// <summary>An empty file is what a power cut leaves behind: it counts as missing, so the thumbnail is made again.</summary>
     private static bool IsUsable(string path) => new FileInfo(path) is { Exists: true, Length: > 0 };
 
     /// <summary>Returns the cached thumbnail of the asset's current version if it exists, without generating anything.</summary>
-    public async Task<string?> TryGetCachedAsync(long assetId, ThumbnailSize size, CancellationToken cancellationToken)
+    public Task<CachedPicture?> TryGetCachedAsync(long assetId, ThumbnailSize size, CancellationToken cancellationToken) => Task.Run(async () =>
     {
         var asset = await _assets.GetAsync(assetId, cancellationToken).ConfigureAwait(false);
-        if (asset is null) return null;
+        if (asset is null || _context.Current is not { } library) return null;
         var version = asset.HasEdits ? (await _edits.GetAsync(assetId, cancellationToken).ConfigureAwait(false))?.Version ?? 0 : 0;
-        return FindCached(PathFor(asset.Uid, size, version), size);
-    }
+        return FindCached(library, asset.Uid, size, version);
+    }, cancellationToken);
 
     /// <summary>
     /// First paint for the viewer: the thumbnail embedded in the original (HEIC…), encoded as JPEG, without decoding the
@@ -254,18 +260,18 @@ public sealed class ThumbnailService
         }
     }, CancellationToken.None);
 
-    /// <summary>Returns the thumbnail path, generating it if needed. Null when the asset cannot be rendered.</summary>
-    public Task<string?> GetOrCreateAsync(long assetId, ThumbnailSize size, CancellationToken cancellationToken) =>
+    /// <summary>Returns the thumbnail, generating it if needed. Null when the asset cannot be rendered.</summary>
+    public Task<CachedPicture?> GetOrCreateAsync(long assetId, ThumbnailSize size, CancellationToken cancellationToken) =>
         GetOrCreateCoreAsync(assetId, size, ThumbnailPriority.Interactive, cancellationToken);
 
-    public Task<string?> GetOrCreateAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken) =>
+    public Task<CachedPicture?> GetOrCreateAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken) =>
         GetOrCreateCoreAsync(assetId, size, priority, cancellationToken);
 
     /// <summary>
     /// The large picture for the viewer. When it has to be made, its pixels are given as soon as they exist: writing the copy
     /// for the cache, reading it and decoding it again took a third of the wait. That copy is always finished afterwards.
     /// </summary>
-    public Task<LargePicture> OpenLargeAsync(long assetId, CancellationToken cancellationToken) =>
+    public Task<CachedPicture?> OpenLargeAsync(long assetId, CancellationToken cancellationToken) =>
         Task.Run(() => FindOrMakeAsync(assetId, ThumbnailSize.Large, ThumbnailPriority.Viewer, true, cancellationToken), CancellationToken.None);
 
     /// <summary>Slots currently taken in the interactive and background lanes (diagnostics and tests).</summary>
@@ -285,43 +291,38 @@ public sealed class ThumbnailService
     /// cross-apartment COM call that pumps messages; the re-entrancy made WinUI fail fast (0xC000027B) while a large
     /// import filled the grid with videos (crash dumps of 2026-11-10 and 2026-11-14 on Windows 11).
     /// </summary>
-    private Task<string?> GetOrCreateCoreAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken)
+    private Task<CachedPicture?> GetOrCreateCoreAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken)
     {
         // A grid request makes the background pass yield for 2 s, unless every grid slot is held by a decode past its
         // timeout: then the grid cannot serve it anyway, and yielding would stop the only lane that still makes
         // thumbnails (seen in the UI suite: tiles asked again and again kept the pass waiting for 8 minutes).
         if (priority == ThumbnailPriority.Interactive && !_interactive.Stalled) Interlocked.Exchange(ref _lastInteractiveTicks, Environment.TickCount64);
         return SynchronizationContext.Current is null
-            ? GetOrCreateOffUiAsync(assetId, size, priority, cancellationToken)
-            : Task.Run(() => GetOrCreateOffUiAsync(assetId, size, priority, cancellationToken), CancellationToken.None);
+            ? FindOrMakeAsync(assetId, size, priority, false, cancellationToken)
+            : Task.Run(() => FindOrMakeAsync(assetId, size, priority, false, cancellationToken), CancellationToken.None);
     }
 
-    private async Task<string?> GetOrCreateOffUiAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken) =>
-        (await FindOrMakeAsync(assetId, size, priority, false, cancellationToken).ConfigureAwait(false)).Path;
-
-    private async Task<LargePicture> FindOrMakeAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, bool pixels, CancellationToken cancellationToken)
+    private async Task<CachedPicture?> FindOrMakeAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, bool pixels, CancellationToken cancellationToken)
     {
         // The request can wait a long time in its lane. Asset ids repeat between libraries: if the user opened another
         // one meanwhile, it went on with that library's photo of the same id and cached it as this one's thumbnail.
-        if (_context.Current is not { } library) return default;
+        if (_context.Current is not { } library) return null;
         using var pin = _context.Pin(library);
         var asset = await _assets.GetAsync(assetId, cancellationToken).ConfigureAwait(false);
-        if (asset is null) return default;
+        if (asset is null) return null;
         var recipe = asset.HasEdits ? (await _edits.GetAsync(assetId, cancellationToken).ConfigureAwait(false)) : null;
         var version = recipe?.Version ?? 0;
-        var path = PathFor(asset.Uid, size, version);
-        // Frames of a video are the same in both revisions, and slow to get.
-        if (!IsUsable(path) && asset.MediaType == MediaType.Video && IsUsable(PreviousRevision(path))) path = PreviousRevision(path);
-        if (IsUsable(path))
+        var path = PathFor(library, asset.Uid, size, version);
+        if (FindCached(library, asset.Uid, size, version) is { IsOutdated: false } cached)
         {
             // Already made, but the catalog does not know (it was restored from an older copy): without this the background
             // pass found it pending again and again and never finished.
             if (size == ThumbnailSize.Small && asset.ThumbnailState != ThumbnailState.Ready) await _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Ready, CancellationToken.None).ConfigureAwait(false);
-            return new LargePicture(null, path);
+            return cached;
         }
 
         // A decode of this file is still running past the timeout: do not start a second one.
-        if (_overdue.ContainsKey(path)) return default;
+        if (_overdue.ContainsKey(path)) return null;
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = (path, priority);
@@ -339,16 +340,16 @@ public sealed class ThumbnailService
             generation.Waiters++;
         }
 
-        if (start) _ = RunGenerationAsync(generation, key, asset, recipe?.Recipe ?? EditRecipe.Identity, size, path, LaneFor(priority), pixels);
+        if (start) _ = RunGenerationAsync(generation, key, asset, recipe?.Recipe ?? EditRecipe.Identity, size, version, path, LaneFor(priority), pixels);
 
         try
         {
             if (pixels && await Task.WhenAny(generation.Pixels.Task, generation.Result.Task).WaitAsync(cancellationToken).ConfigureAwait(false) == generation.Pixels.Task)
             {
-                return new LargePicture(await generation.Pixels.Task.ConfigureAwait(false), null);
+                return new CachedPicture { Pixels = await generation.Pixels.Task.ConfigureAwait(false) };
             }
 
-            return new LargePicture(null, await generation.Result.Task.WaitAsync(cancellationToken).ConfigureAwait(false));
+            return await generation.Result.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -379,7 +380,7 @@ public sealed class ThumbnailService
         }
     }
 
-    private async Task RunGenerationAsync(Generation generation, (string Path, ThumbnailPriority) key, Asset asset, EditRecipe recipe, ThumbnailSize size, string path, Lane lane, bool pixels)
+    private async Task RunGenerationAsync(Generation generation, (string Path, ThumbnailPriority) key, Asset asset, EditRecipe recipe, ThumbnailSize size, int version, string path, Lane lane, bool pixels)
     {
         var token = generation.Cancel.Token;
         // Frames of videos come from Windows, which handles few at a time: a free PC does not ask for more of them at once.
@@ -393,7 +394,7 @@ public sealed class ThumbnailService
                 waited = true;
             }
 
-            var result = await RunInLaneAsync(lane, ct => GenerateInSlotAsync(asset, recipe, size, path, lane == _background, pixels ? generation.Pixels : null, ct), token, () =>
+            var result = await RunInLaneAsync(lane, ct => GenerateInSlotAsync(asset, recipe, size, version, path, lane == _background, pixels ? generation.Pixels : null, ct), token, () =>
             {
                 _logger.LogWarning("Thumbnail for asset {Id} still running after {Timeout} s; it keeps its worker slot and is not started again", asset.Id, GenerationTimeout.TotalSeconds);
                 if (size == ThumbnailSize.Small) _ = _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Failed, CancellationToken.None);
@@ -549,12 +550,12 @@ public sealed class ThumbnailService
 
     private void Record(string kind, long ms) => _workStats.AddOrUpdate(kind, (1, ms), (_, v) => (v.Count + 1, v.Ms + ms));
 
-    private async Task<string?> GenerateInSlotAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, string path, bool background, TaskCompletionSource<RasterImage>? pixels, CancellationToken ct)
+    private async Task<CachedPicture?> GenerateInSlotAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, int version, string path, bool background, TaskCompletionSource<RasterImage>? pixels, CancellationToken ct)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            return await GenerateInSlotCoreAsync(asset, recipe, size, path, background, pixels, ct).ConfigureAwait(false);
+            return await GenerateInSlotCoreAsync(asset, recipe, size, version, path, background, pixels, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -562,7 +563,7 @@ public sealed class ThumbnailService
         }
     }
 
-    private async Task<string?> GenerateInSlotCoreAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, string path, bool background, TaskCompletionSource<RasterImage>? pixels, CancellationToken ct)
+    private async Task<CachedPicture?> GenerateInSlotCoreAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, int version, string path, bool background, TaskCompletionSource<RasterImage>? pixels, CancellationToken ct)
     {
         try
         {
@@ -578,7 +579,12 @@ public sealed class ThumbnailService
 
             var family = MediaFormats.FromExtension(source)?.Family ?? FormatFamily.Unknown;
             RenderedImage? rendered = null;
-            if (asset.MediaType == MediaType.Video)
+            if (asset.MediaType == MediaType.Video && size == ThumbnailSize.Small && LooseSmallPath(library, asset.Uid, version) is var loose && IsUsable(loose))
+            {
+                // Frames of a video are the same in both revisions, and slow to get.
+                rendered = new RenderedImage(await File.ReadAllBytesAsync(loose, ct).ConfigureAwait(false), 0, 0, OutputFormat.Jpeg);
+            }
+            else if (asset.MediaType == MediaType.Video)
             {
                 if (_videoFrames is not null)
                 {
@@ -610,20 +616,26 @@ public sealed class ThumbnailService
                 return null;
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            // Unique temporary name: the interactive and background lanes may write the same thumbnail at once.
-            var temp = $"{path}.{Guid.NewGuid():N}.tmp";
-            await File.WriteAllBytesAsync(temp, rendered.Encoded).ConfigureAwait(false);
-            File.Move(temp, path, overwrite: true);
-            DeleteStaleVersions(path, asset.Uid, size);
-            if (size == ThumbnailSize.Small)
+            var made = size == ThumbnailSize.Small ? new CachedPicture { Jpeg = rendered.Encoded } : new CachedPicture { Path = path };
+            if (size != ThumbnailSize.Small)
             {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                // Unique temporary name: the interactive and background lanes may write the same thumbnail at once.
+                var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+                await File.WriteAllBytesAsync(temp, rendered.Encoded).ConfigureAwait(false);
+                File.Move(temp, path, overwrite: true);
+                DeleteFiles(library, asset.Uid, size, path);
+            }
+            else
+            {
+                await _store.SaveAsync(library, asset.Uid, new StoredThumbnail(rendered.Encoded, version, Revision)).ConfigureAwait(false);
+                DeleteFiles(library, asset.Uid, size, null);
                 var hash = background && asset is { MediaType: MediaType.Photo, HasEdits: false, PerceptualHash: null } ? await HashOfAsync(rendered.Encoded).ConfigureAwait(false) : null;
                 await _assets.SetThumbnailReadyAsync(asset.Id, hash, CancellationToken.None).ConfigureAwait(false);
             }
 
             ThumbnailReady?.Invoke(this, asset.Id);
-            return path;
+            return made;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -705,11 +717,12 @@ public sealed class ThumbnailService
         // The hash only needs a 64 px image: decode the unedited grid thumbnail (already oriented, 360 px) instead of
         // decoding the full original a second time. Falls back to the original when there is no such thumbnail.
         var asset = await _assets.GetAsync(assetId, cancellationToken).ConfigureAwait(false);
-        if (asset is { HasEdits: false } && File.Exists(PathFor(asset.Uid, ThumbnailSize.Small, 0)))
+        if (asset is { HasEdits: false } && _store.Read(library, asset.Uid) is { Version: 0, Revision: Revision } stored && await HashOfAsync(stored.Jpeg).ConfigureAwait(false) is { } hash)
         {
-            path = PathFor(asset.Uid, ThumbnailSize.Small, 0);
-            family = FormatFamily.Jpeg;
+            await _assets.SetPerceptualHashAsync(assetId, hash, cancellationToken).ConfigureAwait(false);
+            return;
         }
+
         if (!File.Exists(path) || !_renderer.CanDecode(family))
         {
             // Not decodable here: mark it so the background pass does not retry it forever.
@@ -719,7 +732,6 @@ public sealed class ThumbnailService
 
         if (_overdue.ContainsKey(path)) return;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var kind = family == FormatFamily.Jpeg && path.EndsWith(".jpg", StringComparison.Ordinal) && path.Contains("thumbs", StringComparison.Ordinal) ? "hash/from-thumb" : $"hash/original-{family}";
         try
         {
             // Same lane rules as thumbnails: the slot stays taken until the decode has really returned.
@@ -744,32 +756,30 @@ public sealed class ThumbnailService
         }
         finally
         {
-            Record(kind, sw.ElapsedMilliseconds);
+            Record($"hash/original-{family}", sw.ElapsedMilliseconds);
         }
     }
 
     /// <summary>Deletes cached thumbnails of the given assets (after permanent deletion).</summary>
-    public void DeleteFor(IEnumerable<Guid> uids)
+    public async Task DeleteForAsync(IReadOnlyCollection<Guid> uids)
     {
-        if (_context.Current is null) return;
+        if (_context.Current is not { } library || uids.Count == 0) return;
+        await _store.DeleteAsync(library, uids).ConfigureAwait(false);
         foreach (var uid in uids)
         {
-            var n = uid.ToString("N");
-            var dir = Path.Combine(_context.Current.ThumbnailsPath, n[..2]);
-            if (!Directory.Exists(dir)) continue;
-            foreach (var f in Directory.EnumerateFiles(dir, n + "_*"))
-            {
-                TryDelete(f);
-            }
+            DeleteFiles(library, uid, ThumbnailSize.Small, null);
+            DeleteFiles(library, uid, ThumbnailSize.Large, null);
         }
     }
 
-    private void DeleteStaleVersions(string current, Guid uid, ThumbnailSize size)
+    /// <summary>Deletes the files of one thumbnail: those of other edits and revisions, or all of them.</summary>
+    private void DeleteFiles(LibraryInfo library, Guid uid, ThumbnailSize size, string? except)
     {
-        var dir = Path.GetDirectoryName(current)!;
-        foreach (var f in Directory.EnumerateFiles(dir, $"{uid:N}_{(int)size}_v*.jpg"))
+        var folder = Path.Combine(library.ThumbnailsPath, uid.ToString("N")[..2]);
+        if (!Directory.Exists(folder)) return;
+        foreach (var file in Directory.EnumerateFiles(folder, $"{uid:N}_{(int)size}_v*.jpg"))
         {
-            if (!string.Equals(f, current, StringComparison.Ordinal)) TryDelete(f);
+            if (!string.Equals(file, except, StringComparison.Ordinal)) TryDelete(file);
         }
     }
 
@@ -790,8 +800,32 @@ public sealed class ThumbnailService
     }
 }
 
-/// <summary>A large picture: its pixels if it was just made, or its file in the cache. Neither when it cannot be shown.</summary>
-public readonly record struct LargePicture(RasterImage? Pixels, string? Path);
+/// <summary>A thumbnail: in memory, in a file, or as pixels when it was just made for the viewer.</summary>
+public sealed record CachedPicture
+{
+    public byte[]? Jpeg { get; init; }
+
+    public string? Path { get; init; }
+
+    public RasterImage? Pixels { get; init; }
+
+    /// <summary>Made by a previous revision of the app: good enough to show while the new one is made.</summary>
+    public bool IsOutdated { get; init; }
+
+    /// <summary>The encoded picture. Null when its file is gone or it has only pixels.</summary>
+    public async Task<byte[]?> ReadAsync(CancellationToken cancellationToken)
+    {
+        if (Jpeg is not null || Path is null) return Jpeg;
+        try
+        {
+            return await File.ReadAllBytesAsync(Path, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+}
 
 /// <summary>Thumbnail service state for diagnostics. Counts only; no paths.</summary>
 public sealed record ThumbnailStats(

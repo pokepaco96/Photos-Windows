@@ -115,9 +115,12 @@ public sealed class SqliteDb
     /// </summary>
     /// <remarks><paramref name="work"/> may run in another caller's flow, so it must not read ambient state, and twice if the catalog was busy.</remarks>
     public Task<T> WriteTogetherAsync<T>(Func<SqliteConnection, SqliteTransaction, Task<T>> work, CancellationToken cancellationToken) =>
+        WriteTogetherAsync(_context.RequireCurrent().DatabasePath, work, cancellationToken);
+
+    /// <summary>The same in another database.</summary>
+    internal Task<T> WriteTogetherAsync<T>(string path, Func<SqliteConnection, SqliteTransaction, Task<T>> work, CancellationToken cancellationToken) =>
         OffUiThread(async () =>
         {
-            var path = _context.RequireCurrent().DatabasePath;
             var queue = Writers.GetOrAdd(path, _ => new WriterQueue());
             var mine = new PendingWrite<T>(work);
             queue.Waiting.Enqueue(mine);
@@ -203,8 +206,8 @@ public sealed class SqliteDb
     {
         private readonly SemaphoreSlim _turn = new(1, 1);
 
-        /// <summary>Pages written to the log since the last checkpoint started.</summary>
-        public int LogPages;
+        /// <summary>Kilobytes written to the log since the last checkpoint started.</summary>
+        public int LogKilobytes;
 
         /// <summary>The last checkpoint started; it never fails.</summary>
         public Task Checkpoint { get; set; } = Task.CompletedTask;
@@ -249,8 +252,8 @@ public sealed class SqliteDb
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, WriterQueue> Writers = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Pages in the write-ahead log (4 KB each) that start moving them into the catalog.</summary>
-    private const int CheckpointPages = 8000;
+    /// <summary>Kilobytes in the write-ahead log that start moving them into the database.</summary>
+    private const int CheckpointKilobytes = 32_000;
 
     /// <summary>
     /// Moving the write-ahead log into the catalog waits for the physical disk. SQLite does it inside the commit that fills
@@ -262,11 +265,11 @@ public sealed class SqliteDb
         if (connection.Handle is not { } handle) return;
         // Pages this connection has written since the last question.
         if (SQLitePCL.raw.sqlite3_db_status(handle, SQLITE_DBSTATUS_CACHE_WRITE, out var pages, out _, 1) != SQLitePCL.raw.SQLITE_OK || pages <= 0) return;
-        if (Interlocked.Add(ref queue.LogPages, pages) < CheckpointPages) return;
+        if (Interlocked.Add(ref queue.LogKilobytes, pages * PageKilobytes(path)) < CheckpointKilobytes) return;
         lock (queue)
         {
             if (!queue.Checkpoint.IsCompleted) return; // it goes on counting: the next commit after this one ends starts another
-            Interlocked.Exchange(ref queue.LogPages, 0);
+            Interlocked.Exchange(ref queue.LogKilobytes, 0);
             queue.Checkpoint = Task.Run(async () =>
             {
                 try
@@ -283,6 +286,8 @@ public sealed class SqliteDb
     }
 
     private const int SQLITE_DBSTATUS_CACHE_WRITE = 9;
+
+    private static int PageKilobytes(string path) => path.EndsWith(SqliteThumbnailStore.FileName, StringComparison.OrdinalIgnoreCase) ? 16 : 4;
 
     /// <summary>Waits for the background work on a catalog that is about to be closed, copied or cleaned.</summary>
     internal static Task CheckpointsAsync(string? path = null) =>

@@ -60,7 +60,7 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
         return Thumbnail is null && _loading is null ? LoadAsync(thumbnails, tilePixels) : Task.CompletedTask;
     }
 
-    /// <summary>The bitmap comes from a thumbnail that is being made again (see ThumbnailService.IsOutdated).</summary>
+    /// <summary>The bitmap comes from a thumbnail that is being made again (see CachedPicture.IsOutdated).</summary>
     public bool IsOutdated { get; private set; }
 
     /// <summary>Loads again, keeping the current bitmap until the new one is ready.</summary>
@@ -81,17 +81,17 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 // The lookup and the read happen on the thread pool; the UI thread only creates the bitmap.
-                var (path, stream) = await ImageLoader.ReadAsync(() => thumbnails.TryGetCached(summary, ThumbnailSize.Small), cts.Token);
+                var (picture, stream) = await ImageLoader.ReadAsync(() => thumbnails.TryGetCached(summary, ThumbnailSize.Small), cts.Token);
                 if (stream is null)
                 {
-                    path = await thumbnails.GetOrCreateAsync(summary.Id, ThumbnailSize.Small, cts.Token);
-                    if (path is null)
+                    picture = await thumbnails.GetOrCreateAsync(summary.Id, ThumbnailSize.Small, cts.Token);
+                    if (picture is null)
                     {
                         ThumbnailFailed = Thumbnail is null;
                         return;
                     }
 
-                    (path, stream) = await ImageLoader.ReadAsync(() => path, cts.Token);
+                    (picture, stream) = await ImageLoader.ReadAsync(() => picture, cts.Token);
                     if (stream is null) return;
                 }
 
@@ -104,14 +104,14 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
                         cts.Token.ThrowIfCancellationRequested();
                         _decodedWidth = width;
                         ThumbnailFailed = false;
-                        IsOutdated = path is not null && ThumbnailService.IsOutdated(path);
+                        IsOutdated = picture is { IsOutdated: true };
                         Thumbnail = bitmap;
                         return;
                     }
                     catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
                     {
-                        // A damaged cache file (it left the tile empty for good): delete it and make the thumbnail again.
-                        if (path is not null) await Task.Run(() => ImageLoader.TryDelete(path));
+                        // Damaged in the cache (it left the tile empty for good): make the thumbnail again.
+                        await thumbnails.DiscardAsync(summary.Uid, ThumbnailSize.Small);
                     }
                 }
             }

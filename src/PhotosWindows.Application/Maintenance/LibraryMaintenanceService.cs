@@ -233,7 +233,7 @@ public sealed class LibraryMaintenanceService
                 }
 
                 await _assets.RefreshOriginalAsync(file, asset, ct).ConfigureAwait(false);
-                if (file.Role == FileRole.Original) _thumbnails.DeleteFor([asset.Uid]);
+                if (file.Role == FileRole.Original) await _thumbnails.DeleteForAsync([asset.Uid]).ConfigureAwait(false);
                 refreshed++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MediaDecodeException)

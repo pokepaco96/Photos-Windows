@@ -230,8 +230,8 @@ public sealed partial class ViewerViewModel(
                 var large = await largeTask;
                 timing.Mark("large");
                 var state = target <= (int)ThumbnailSize.Large ? "Ready" : "Preview";
-                if (large.Pixels is { } pixels) await ShowPixelsAsync(pixels, (int)ThumbnailSize.Large, state, cts.Token);
-                else if (large.Path is { } path) await ShowFileAsync(path, (int)ThumbnailSize.Large, state, cts.Token);
+                if (large?.Pixels is { } pixels) await ShowPixelsAsync(pixels, (int)ThumbnailSize.Large, state, cts.Token);
+                else if (large is not null) await ShowCachedAsync(large, (int)ThumbnailSize.Large, state, cts.Token);
                 else if (Image is null) throw new MediaDecodeException(Loc.Get(IsHeif(asset) ? "Viewer_HeicFailed" : "Viewer_LoadFailed"));
             }
             else if (target <= _shownLongSide)
@@ -330,8 +330,8 @@ public sealed partial class ViewerViewModel(
             _prefetching = assetId;
             var large = await thumbnails.OpenLargeAsync(assetId, ct);
             PreparedPicture? prepared = null;
-            if (large.Pixels is { } pixels) prepared = new PreparedPicture(assetId, await ImageLoader.FromPixelsAsync(pixels), (pixels.Width, pixels.Height));
-            else if (large.Path is { } path && await images.FromFileAsync(path, 0, ct) is { } bitmap) prepared = new PreparedPicture(assetId, bitmap, (bitmap.PixelWidth, bitmap.PixelHeight));
+            if (large?.Pixels is { } pixels) prepared = new PreparedPicture(assetId, await ImageLoader.FromPixelsAsync(pixels), (pixels.Width, pixels.Height));
+            else if (large is not null && await images.FromCacheAsync(large, 0, ct) is { } bitmap) prepared = new PreparedPicture(assetId, bitmap, (bitmap.PixelWidth, bitmap.PixelHeight));
             if (ct.IsCancellationRequested || _ids[Index] == assetId)
             {
                 prepared?.Release(); // the user went on, or is looking at it already
@@ -532,7 +532,7 @@ public sealed partial class ViewerViewModel(
         {
             if (await Task.WhenAny(smallTask, largeTask) != smallTask) return;
             var small = await smallTask;
-            if (small is not null && !largeTask.IsCompleted) await ShowFileAsync(small, (int)ThumbnailSize.Small, "Preview", ct);
+            if (small is not null && !largeTask.IsCompleted) await ShowCachedAsync(small, (int)ThumbnailSize.Small, "Preview", ct);
         }
         catch (Exception ex) when (ex is MediaDecodeException or IOException or System.Runtime.InteropServices.ExternalException)
         {
@@ -548,24 +548,24 @@ public sealed partial class ViewerViewModel(
     /// <summary>Shows a cached thumbnail if it exists, without generating anything. True when an image was shown.</summary>
     private async Task<bool> TryShowCachedAsync(Asset asset, ThumbnailSize size, CancellationToken ct)
     {
-        var path = await thumbnails.TryGetCachedAsync(asset.Id, size, ct);
-        if (path is null) return false;
+        var picture = await thumbnails.TryGetCachedAsync(asset.Id, size, ct);
+        if (picture is null) return false;
         try
         {
-            return await ShowFileAsync(path, (int)size, "Preview", ct);
+            return await ShowCachedAsync(picture, (int)size, "Preview", ct);
         }
         catch (Exception ex) when (ex is IOException or System.Runtime.InteropServices.ExternalException)
         {
-            // A damaged cache file: removed so the next step regenerates it once.
+            // Damaged in the cache: removed so the next step regenerates it once.
             logger.LogDebug(ex, "Cached thumbnail could not be shown");
-            TryDelete(path);
+            await thumbnails.DiscardAsync(asset.Uid, size);
             return false;
         }
     }
 
-    private async Task<bool> ShowFileAsync(string path, int longSide, string state, CancellationToken ct)
+    private async Task<bool> ShowCachedAsync(CachedPicture picture, int longSide, string state, CancellationToken ct)
     {
-        var bitmap = await images.FromFileAsync(path, 0, ct);
+        var bitmap = await images.FromCacheAsync(picture, 0, ct);
         ct.ThrowIfCancellationRequested();
         if (bitmap is null) return false;
         _shownLongSide = longSide;
@@ -591,18 +591,6 @@ public sealed partial class ViewerViewModel(
         finally
         {
             PreserveView = false;
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // regenerated later
         }
     }
 
