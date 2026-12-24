@@ -351,6 +351,52 @@ public sealed class AssetRepository : IAssetRepository
                 """, new { fileId, name = Path.GetFileName(storedPath) }, t).ConfigureAwait(false);
         }, cancellationToken);
 
+    public Task RefreshOriginalAsync(AssetFile file, Asset current, CancellationToken cancellationToken) =>
+        _db.WriteAsync(async (c, t) =>
+        {
+            await c.ExecuteAsync("""
+                UPDATE asset_files SET size_bytes = @Size, sha256 = @Sha, file_modified_utc = @Modified, is_available = 1, last_verified_utc = @Now WHERE id = @Id
+                """, new { file.Id, Size = file.SizeBytes, Sha = file.Sha256, Modified = DbFormat.Utc(file.FileModifiedUtc), Now = DbFormat.Utc(_clock.UtcNow) }, t).ConfigureAwait(false);
+            if (file.Role != FileRole.Original) return;
+            await c.ExecuteAsync("""
+                UPDATE assets SET original_available = 1, file_size = @Size, file_modified_utc = @Modified,
+                    pixel_width = @W, pixel_height = @H, orientation = @Orientation, duration_ms = @DurationMs,
+                    camera_make = @Make, camera_model = @Model, lens = @Lens, f_number = @FNumber, exposure_s = @Exposure, iso = @Iso, focal_mm = @Focal,
+                    capture_local      = CASE WHEN date_source = @Manual THEN capture_local ELSE @CaptureLocal END,
+                    capture_offset_min = CASE WHEN date_source = @Manual THEN capture_offset_min ELSE @OffsetMin END,
+                    date_source        = CASE WHEN date_source = @Manual THEN date_source ELSE @DateSource END,
+                    latitude  = CASE WHEN latitude IS NULL THEN @Lat ELSE latitude END,
+                    longitude = CASE WHEN latitude IS NULL THEN @Lon ELSE longitude END,
+                    altitude  = CASE WHEN latitude IS NULL THEN @Alt ELSE altitude END,
+                    thumb_state = 0, phash = NULL
+                WHERE id = @AssetId
+                """, new
+            {
+                file.AssetId,
+                Size = file.SizeBytes,
+                Modified = DbFormat.Utc(file.FileModifiedUtc),
+                W = current.PixelWidth,
+                H = current.PixelHeight,
+                current.Orientation,
+                DurationMs = current.Duration is { } d ? (long?)d.TotalMilliseconds : null,
+                current.Camera.Make,
+                current.Camera.Model,
+                current.Camera.Lens,
+                current.Camera.FNumber,
+                Exposure = current.Camera.ExposureTimeSeconds,
+                current.Camera.Iso,
+                Focal = current.Camera.FocalLengthMm,
+                Manual = (int)DateSource.Manual,
+                CaptureLocal = DbFormat.Local(current.CaptureDate.LocalDateTime),
+                OffsetMin = current.CaptureDate.UtcOffset is { } o ? (int?)o.TotalMinutes : null,
+                DateSource = (int)current.CaptureDate.Source,
+                Lat = current.Location?.Latitude,
+                Lon = current.Location?.Longitude,
+                Alt = current.Location?.Altitude,
+            }, t).ConfigureAwait(false);
+            await RefreshFtsAsync(c, t, [file.AssetId]).ConfigureAwait(false);
+        }, cancellationToken);
+
     public Task<IReadOnlyList<AssetFile>> GetAllFilesAsync(CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<AssetFile>>(async c =>
             (await c.QueryAsync<FileRow>("SELECT * FROM asset_files ORDER BY id").ConfigureAwait(false)).Select(r => r.ToFile()).ToList(),
@@ -368,11 +414,6 @@ public sealed class AssetRepository : IAssetRepository
                 """).ConfigureAwait(false);
             return rows.GroupBy(r => r.Sha).Select(g => (IReadOnlyList<long>)g.Select(x => x.AssetId).Distinct().ToList()).ToList();
         }, cancellationToken);
-
-    public Task<IReadOnlyList<long>> GetTrashedBeforeAsync(DateTime cutoffUtc, CancellationToken cancellationToken) =>
-        _db.ReadAsync<IReadOnlyList<long>>(async c =>
-            (await c.QueryAsync<long>("SELECT id FROM assets WHERE deleted_utc IS NOT NULL AND deleted_utc < @cutoff", new { cutoff = DbFormat.Utc(cutoffUtc) }).ConfigureAwait(false)).ToList(),
-            cancellationToken);
 
     public Task<LibraryStatistics> GetStatisticsAsync(CancellationToken cancellationToken) =>
         _db.ReadAsync(async c =>

@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\tools\crash-harness\PhotosWindows.CrashHarness.csproj" />
     <ProjectReference Include="..\..\src\PhotosWindows.Infrastructure\PhotosWindows.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\PhotosWindows.Imaging\PhotosWindows.Imaging.csproj" />
     <ProjectReference Include="..\..\src\PhotosWindows.MachineLearning\PhotosWindows.MachineLearning.csproj" />

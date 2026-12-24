@@ -99,7 +99,8 @@ public static class FileHashing
         }
     }
 
-    private static void TryDelete(string path)
+    /// <summary>Deletes a half-written file of ours; a failure is ignored (verification reports what is left).</summary>
+    internal static void TryDelete(string path)
     {
         try
         {
@@ -151,6 +152,19 @@ public static class PathSafety
         }
 
         return candidate;
+    }
+
+    /// <summary>The names <see cref="UniquePath"/> found taken before it chose <paramref name="chosen"/>.</summary>
+    internal static IEnumerable<string> NamesBefore(string chosen, string directory, string fileName)
+    {
+        var safe = SanitizeFileName(fileName);
+        var candidate = Path.Combine(directory, safe);
+        for (var i = 1; candidate != chosen; i++)
+        {
+            yield return candidate;
+            if (i > 10_000) yield break;
+            candidate = Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(safe)} ({i}){Path.GetExtension(safe)}");
+        }
     }
 
     public const string PartialSuffix = ".pwpartial";

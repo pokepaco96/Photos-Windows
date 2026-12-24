@@ -28,6 +28,8 @@ public sealed record ExportOptions
     /// <summary>Write title, description, keywords and rating as XMP (JPEG only).</summary>
     public bool IncludeDescriptive { get; init; } = true;
     public bool IncludeCompanions { get; init; } = true;
+    /// <summary>Start even if the estimated size does not fit.</summary>
+    public bool AllowLowSpace { get; init; }
 }
 
 public sealed record ExportProgress(int Total, int Done, string? Current);
@@ -43,9 +45,11 @@ public sealed class ExportService
     private readonly IEditRepository _edits;
     private readonly IImageRenderer _renderer;
     private readonly ILogger<ExportService> _logger;
+    private readonly Backup.IVolumeInspector _volumes;
 
-    public ExportService(ILibraryContext context, IAssetRepository assets, IKeywordRepository keywords, IEditRepository edits, IImageRenderer renderer, ILogger<ExportService> logger)
+    public ExportService(ILibraryContext context, IAssetRepository assets, IKeywordRepository keywords, IEditRepository edits, IImageRenderer renderer, Backup.IVolumeInspector volumes, ILogger<ExportService> logger)
     {
+        _volumes = volumes;
         _context = context;
         _assets = assets;
         _keywords = keywords;
@@ -65,6 +69,7 @@ public sealed class ExportService
             throw new ArgumentException("Choose a folder outside the library to export to.", nameof(destinationFolder));
         }
 
+        if (!options.AllowLowSpace) DiskSpace.Ensure(_volumes, destination, await EstimateAsync(library, assetIds, options, ct).ConfigureAwait(false));
         Directory.CreateDirectory(destination);
         var results = new List<ExportItemResult>();
         for (var i = 0; i < assetIds.Count; i++)
@@ -85,6 +90,10 @@ public sealed class ExportService
             {
                 throw;
             }
+            catch (Exception ex) when (DiskSpace.IsFull(ex))
+            {
+                throw new InsufficientSpaceException(0, _volumes.FreeBytes(destination) ?? 0, ex); // the rest would fail too
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MediaDecodeException or InvalidOperationException or ArgumentException)
             {
                 _logger.LogWarning(ex, "Export failed for asset {Id}", id);
@@ -94,6 +103,29 @@ public sealed class ExportService
 
         progress?.Report(new ExportProgress(assetIds.Count, assetIds.Count, null));
         return results;
+    }
+
+    /// <summary>Bytes the export will take: exact for copies, a typical size per pixel for new files.</summary>
+    private async Task<long> EstimateAsync(LibraryInfo library, IReadOnlyList<long> assetIds, ExportOptions options, CancellationToken ct)
+    {
+        var assets = await _assets.GetManyAsync(assetIds, ct).ConfigureAwait(false);
+        var copied = assets.Where(a => options.Kind == ExportKind.Original || a.MediaType == MediaType.Video).Select(a => a.Id).ToHashSet();
+        long total = 0;
+        if (copied.Count > 0)
+        {
+            var files = await _assets.GetFilesOfAsync(copied, ct).ConfigureAwait(false);
+            total = files.Where(f => f.Role == FileRole.Original || options.IncludeCompanions).Sum(f => f.SizeBytes);
+        }
+
+        var bytesPerPixel = options.Format switch { OutputFormat.Png => 2.0, OutputFormat.WebP => 0.25, _ => 0.4 };
+        foreach (var a in assets.Where(a => !copied.Contains(a.Id)))
+        {
+            double w = a.PixelWidth, h = a.PixelHeight;
+            var scale = options.MaxLongSide is { } max && Math.Max(w, h) > max ? max / Math.Max(w, h) : 1;
+            total += (long)(w * h * scale * scale * bytesPerPixel);
+        }
+
+        return total;
     }
 
     private async Task<IReadOnlyList<string>> ExportOriginalAsync(LibraryInfo library, Asset asset, string destination, bool companions, CancellationToken ct)
@@ -157,8 +189,17 @@ public sealed class ExportService
         var name = Path.GetFileNameWithoutExtension(asset.FileName) + encode.FileExtension;
         var target = PathSafety.UniquePath(destination, name);
         var partial = target + PathSafety.PartialSuffix;
-        await File.WriteAllBytesAsync(partial, bytes, ct).ConfigureAwait(false);
-        File.Move(partial, target, overwrite: false);
+        try
+        {
+            await File.WriteAllBytesAsync(partial, bytes, ct).ConfigureAwait(false);
+            File.Move(partial, target, overwrite: false);
+        }
+        catch
+        {
+            FileHashing.TryDelete(partial);
+            throw;
+        }
+
         return target;
     }
 }

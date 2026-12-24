@@ -160,7 +160,8 @@ public class RobustnessTests
 
         // The grid's lane is full (2 slots) and more tiles wait behind it when the user opens the other library.
         var requests = (await Visible(host)).Select(a => Task.Run(() => host.Thumbnails.GetOrCreateAsync(a.Id, ThumbnailSize.Small, CancellationToken.None))).ToList();
-        SpinWait.SpinUntil(() => Volatile.Read(ref gate.Waiting) >= 2, 10_000);
+        // All six must be queued before the switch: one that starts later rightly belongs to the library open by then.
+        Assert.True(SpinWait.SpinUntil(() => host.Thumbnails.Stats is { InteractiveBusy: 2, InteractiveWaiting: 4 } && Volatile.Read(ref gate.Waiting) >= 2, 20_000), host.Thumbnails.Stats.ToString());
         await host.Libs.OpenAsync(other.RootPath, CancellationToken.None);
         gate.Open.Set();
         await Task.WhenAll(requests.Select(async r => { try { await r; } catch (OperationCanceledException) { } }));

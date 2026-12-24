@@ -28,10 +28,12 @@ public sealed class ImportService
     private readonly IClock _clock;
     private readonly ISettingsStore _settings;
     private readonly ILogger<ImportService> _logger;
+    private readonly Backup.IVolumeInspector _volumes;
     private readonly SemaphoreSlim _single = new(1, 1);
 
-    public ImportService(ILibraryContext context, IAssetRepository assets, IImportJobRepository jobs, IMetadataReader metadata, IImageRenderer renderer, IClock clock, ISettingsStore settings, ILogger<ImportService> logger)
+    public ImportService(ILibraryContext context, IAssetRepository assets, IImportJobRepository jobs, IMetadataReader metadata, IImageRenderer renderer, IClock clock, ISettingsStore settings, Backup.IVolumeInspector volumes, ILogger<ImportService> logger)
     {
+        _volumes = volumes;
         _context = context;
         _assets = assets;
         _jobs = jobs;
@@ -129,6 +131,13 @@ public sealed class ImportService
         long jobId;
         using (Diagnostics.Measure(ImportPhase.Preparing))
         {
+            if (request is { Mode: ImportMode.CopyToLibrary, AllowLowSpace: false })
+            {
+                var library = _context.RequireCurrent();
+                var bytes = await Task.Run(() => DiskSpace.SizeOf(files.Where(f => !PathSafety.IsUnder(f, library.OriginalsPath))), cancellationToken).ConfigureAwait(false);
+                DiskSpace.Ensure(_volumes, library.OriginalsPath, bytes);
+            }
+
             progress?.Report(new ImportProgress(0, files.Count, 0, 0, 0, 0, 0, null, TimeSpan.Zero, null) { Phase = ImportPhase.Preparing });
             jobId = await _jobs.CreateJobAsync(request.Mode, request.ImportDuplicates, files, _clock.UtcNow, cancellationToken).ConfigureAwait(false);
         }
@@ -156,6 +165,7 @@ public sealed class ImportService
         try
         {
             var job = await _jobs.GetJobAsync(jobId, cancellationToken).ConfigureAwait(false) ?? throw new InvalidOperationException("Import job not found.");
+            if (job is { Status: ImportJobStatus.Interrupted, Mode: ImportMode.CopyToLibrary }) RemoveHalfCopies(library);
             await _jobs.SetJobStatusAsync(jobId, ImportJobStatus.Running, null, cancellationToken).ConfigureAwait(false);
 
             var all = await _jobs.GetItemsAsync(jobId, null, cancellationToken).ConfigureAwait(false);
@@ -264,7 +274,18 @@ public sealed class ImportService
         {
             // Leave it resumable: a job that stayed "running" could only be continued after restarting the app.
             _logger.LogError(ex, "Import {JobId} stopped by an unexpected error", jobId);
-            await _jobs.SetJobStatusAsync(jobId, ImportJobStatus.Interrupted, null, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await _jobs.RefreshCountersAsync(jobId, CancellationToken.None).ConfigureAwait(false);
+                await _jobs.SetJobStatusAsync(jobId, ImportJobStatus.Interrupted, null, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (System.Data.Common.DbException inner)
+            {
+                // A full disk can refuse this too: opening the library again marks the job as interrupted.
+                _logger.LogWarning(inner, "Import {JobId} could not be marked as interrupted", jobId);
+            }
+
+            if (DiskSpace.IsFull(ex) && ex is not InsufficientSpaceException) throw new InsufficientSpaceException(0, _volumes.FreeBytes(library.RootPath) ?? 0, ex);
             throw;
         }
         finally
@@ -480,6 +501,12 @@ public sealed class ImportService
             RollBack(created);
             throw;
         }
+        catch (Exception ex) when (DiskSpace.IsFull(ex))
+        {
+            // Every file after this one would fail as well: stop here, with the rest still pending.
+            RollBack(created);
+            throw;
+        }
         catch (Exception ex)
         {
             // Any error, not a list of expected ones: codecs and metadata readers throw NotSupportedException, COMException,
@@ -593,6 +620,19 @@ public sealed class ImportService
                 return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, "An identical file is already in the library.", dup.ExistingAssetId, null);
             }
 
+            // A crash between the copy and its registration left this very photo in the library's folder without a catalog
+            // entry: use that copy instead of storing it twice.
+            if (!job.ImportDuplicates)
+            {
+                foreach (var earlier in PathSafety.NamesBefore(final, folder, info.Name))
+                {
+                    if (!await IsUnregisteredCopyAsync(library, earlier, info.Length, sha, ct).ConfigureAwait(false)) continue;
+                    RollBack([partial]);
+                    created.Remove(partial);
+                    return Prepared(Path.GetRelativePath(library.RootPath, earlier), earlier);
+                }
+            }
+
             // The .pwpartial file reserved the name; only recompute it if another writer took it meanwhile.
             for (var attempt = 0; ; attempt++)
             {
@@ -628,21 +668,26 @@ public sealed class ImportService
             storedPath = storedPathIfInPlace;
         }
 
-        var file = new AssetFile
+        return Prepared(storedPath, target);
+
+        PreparedFile Prepared(string stored, string? copy) => new(new AssetFile
         {
             Role = role,
             StorageMode = managed ? StorageMode.Managed : StorageMode.Referenced,
-            StoredPath = storedPath,
+            StoredPath = stored,
             SizeBytes = info.Length,
             Sha256 = sha,
             FileModifiedUtc = info.LastWriteTimeUtc,
             Format = MediaFormats.FromExtension(path)?.Name ?? family.ToString(),
             IsAvailable = true,
             LastVerifiedUtc = _clock.UtcNow,
-        };
-
-        return new PreparedFile(file, metadata, family, null, null, null, target);
+        }, metadata, family, null, null, null, copy);
     }
+
+    private async Task<bool> IsUnregisteredCopyAsync(LibraryInfo library, string path, long length, string sha, CancellationToken ct) =>
+        new FileInfo(path) is { Exists: true } existing && existing.Length == length
+        && await _assets.FindFileByStoredPathAsync(Path.GetRelativePath(library.RootPath, path), ct).ConfigureAwait(false) is null
+        && await FileHashing.Sha256Async(path, ct).ConfigureAwait(false) == sha;
 
     /// <summary>Returns the id of an asset that already owns this content, or null. Also deduplicates within the running job.</summary>
     private async Task<(bool IsDuplicate, long? ExistingAssetId)> CheckDuplicateAsync(string sha, HashClaims claims, UnitClaims claimed, CancellationToken ct)
@@ -670,6 +715,16 @@ public sealed class ImportService
             _logger.LogDebug(ex, "Could not probe dimensions of {File}", Path.GetFileName(path));
             return (0, 0);
         }
+    }
+
+    /// <summary>
+    /// Half copies of the run that was cut short. They reserve their file name, so the photos were stored again as "(1)".
+    /// Nobody else writes them: there is one import at a time and the library is locked to this app.
+    /// </summary>
+    private void RemoveHalfCopies(LibraryInfo library)
+    {
+        if (!Directory.Exists(library.OriginalsPath)) return;
+        RollBack(Directory.EnumerateFiles(library.OriginalsPath, "*" + PathSafety.PartialSuffix, new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }));
     }
 
     private void RollBack(IEnumerable<string> created)

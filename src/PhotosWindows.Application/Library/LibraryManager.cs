@@ -15,6 +15,9 @@ public enum LibraryOpenError
     NewerVersion,
     Damaged,
     AccessDenied,
+
+    /// <summary>Another copy of the app has it open.</summary>
+    InUse,
 }
 
 public sealed class LibraryOpenException : Exception
@@ -44,13 +47,14 @@ public sealed record LibraryManifest
 public sealed record LibraryStorageReport(LibraryStatistics Catalog, long DatabaseBytes, long CacheBytes, string RootPath, string CachePath);
 
 /// <summary>Creates, opens, switches and describes libraries.</summary>
-public sealed class LibraryManager
+public sealed class LibraryManager : IDisposable
 {
     public const string LibraryExtension = ".pwlibrary";
     public const string DatabaseFileName = "catalog.db";
     public const string OriginalsFolder = "originals";
     public const string CacheFolder = "cache";
     public const string BackupsFolder = "backups";
+    public const string LockFileName = "library.lock";
 
     internal static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
@@ -62,6 +66,7 @@ public sealed class LibraryManager
     private readonly IClock _clock;
     private readonly ILogger<LibraryManager> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private LibraryLock? _lock;
 
     public LibraryManager(LibraryContext context, ICatalogStore catalog, IAssetRepository assets, IImportJobRepository imports, ISettingsStore settings, IClock clock, ILogger<LibraryManager> logger)
     {
@@ -109,6 +114,7 @@ public sealed class LibraryManager
     private async Task<LibraryInfo> OpenCoreAsync(string rootPath, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        LibraryLock? taken = null;
         try
         {
             var root = Path.GetFullPath(rootPath);
@@ -119,9 +125,17 @@ public sealed class LibraryManager
 
             var manifest = await ReadManifestAsync(root, cancellationToken).ConfigureAwait(false);
             var dbPath = Path.Combine(root, DatabaseFileName);
+            RecoverReplacedCatalog(root, dbPath);
             if (!File.Exists(dbPath))
             {
                 throw new LibraryOpenException(LibraryOpenError.CatalogMissing, "The library catalog (catalog.db) is missing. Restore it from a backup in Settings › Backup.");
+            }
+
+            // Before touching the catalog. Reopening the library we already have keeps its lock.
+            var held = _lock is { } mine && string.Equals(mine.Root, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            if (!held)
+            {
+                taken = await TakeLockAsync(root, cancellationToken).ConfigureAwait(false) ?? throw new LibraryOpenException(LibraryOpenError.InUse, "This library is already open in another window of Photos Windows.");
             }
 
             await MigrateWithBackupAsync(root, dbPath, cancellationToken).ConfigureAwait(false);
@@ -138,8 +152,15 @@ public sealed class LibraryManager
             }
 
             _context.Set(info);
+            if (taken is not null)
+            {
+                _lock?.Dispose();
+                (_lock, taken) = (taken, null);
+            }
+
             using var pin = _context.Pin(info);
-            var interrupted = await _imports.MarkRunningAsInterruptedAsync(cancellationToken).ConfigureAwait(false);
+            // Only when the lock is new: with it already ours, a running import is really running, in this same app.
+            var interrupted = held ? [] : await _imports.MarkRunningAsInterruptedAsync(cancellationToken).ConfigureAwait(false);
             if (interrupted.Count > 0)
             {
                 _logger.LogWarning("{Count} import(s) were interrupted and can be resumed.", interrupted.Count);
@@ -155,7 +176,22 @@ public sealed class LibraryManager
         }
         finally
         {
+            taken?.Dispose(); // it could not be opened
             _gate.Release();
+        }
+    }
+
+    /// <summary>How long to wait for a copy of the app that is still closing (it was closed and opened again at once).</summary>
+    internal TimeSpan LockPatience { get; set; } = TimeSpan.FromSeconds(2);
+
+    private async Task<LibraryLock?> TakeLockAsync(string root, CancellationToken cancellationToken)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            if (LibraryLock.TryTake(root) is { } taken) return taken;
+            if (waited.Elapsed >= LockPatience) return null;
+            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -164,6 +200,15 @@ public sealed class LibraryManager
         if (_context.Current is null) return;
         _context.Set(null);
         _catalog.ReleaseConnections();
+        _lock?.Dispose();
+        _lock = null;
+    }
+
+    public void Dispose()
+    {
+        _lock?.Dispose();
+        _lock = null;
+        _gate.Dispose();
     }
 
     public IReadOnlyList<string> GetRecentLibraries() => _settings.Load().RecentLibraries;
@@ -252,6 +297,26 @@ public sealed class LibraryManager
     }
 
     public static bool LooksLikeLibrary(string folder) => File.Exists(Path.Combine(folder, LibraryManifest.FileName));
+
+    /// <summary>
+    /// Restoring a catalog moves the current one aside for an instant. If the app died right there, the library had no
+    /// catalog: put it back. If the new one was already in place, what was set aside is no longer needed.
+    /// </summary>
+    private void RecoverReplacedCatalog(string root, string dbPath)
+    {
+        var aside = dbPath + Backup.BackupService.ReplacedSuffix;
+        if (!File.Exists(aside)) return;
+        if (_lock is { } mine && string.Equals(mine.Root, root, StringComparison.OrdinalIgnoreCase) && File.Exists(dbPath)) return;
+        var back = !File.Exists(dbPath);
+        foreach (var suffix in new[] { "-wal", "-shm", string.Empty }) // the catalog itself last: until then this is repeated
+        {
+            if (!File.Exists(aside + suffix)) continue;
+            if (back) File.Move(aside + suffix, dbPath + suffix, overwrite: true);
+            else File.Delete(aside + suffix);
+        }
+
+        _logger.LogWarning("A catalog restore had been interrupted; {Outcome}", back ? "the previous catalog was put back" : "the restored catalog is in use");
+    }
 
     private async Task MigrateWithBackupAsync(string root, string dbPath, CancellationToken cancellationToken)
     {

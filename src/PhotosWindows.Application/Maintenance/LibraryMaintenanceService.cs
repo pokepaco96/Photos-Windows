@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Import;
+using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.Application.Maintenance;
@@ -21,6 +22,9 @@ public sealed record VerificationReport(
 
 public sealed record VerificationProgress(int Done, int Total);
 
+/// <summary>While looking for moved files: files looked at, missing files checked, how many there are and how many were found.</summary>
+public sealed record RelinkProgress(int Examined, int Checked, int Total, int Relinked);
+
 /// <summary>
 /// Verification, reconciliation and repair. File-system watchers can miss events (sleep, network drives,
 /// offline edits), so this pass is the source of truth and can be run on demand or periodically.
@@ -33,9 +37,16 @@ public sealed class LibraryMaintenanceService
     private readonly ImportService _import;
     private readonly IClock _clock;
     private readonly ILogger<LibraryMaintenanceService> _logger;
+    private readonly IMetadataReader _metadata;
+    private readonly IImageRenderer _renderer;
+    private readonly ThumbnailService _thumbnails;
 
-    public LibraryMaintenanceService(ILibraryContext context, ICatalogStore catalog, IAssetRepository assets, ImportService import, IClock clock, ILogger<LibraryMaintenanceService> logger)
+    public LibraryMaintenanceService(ILibraryContext context, ICatalogStore catalog, IAssetRepository assets, ImportService import, IMetadataReader metadata, IImageRenderer renderer,
+        ThumbnailService thumbnails, IClock clock, ILogger<LibraryMaintenanceService> logger)
     {
+        _metadata = metadata;
+        _renderer = renderer;
+        _thumbnails = thumbnails;
         _context = context;
         _catalog = catalog;
         _assets = assets;
@@ -136,16 +147,38 @@ public sealed class LibraryMaintenanceService
     /// Looks for missing referenced files inside <paramref name="searchFolder"/> (e.g. after the user moved a folder
     /// or the drive letter changed). A candidate must have the same name and size, and the same SHA-256, to be relinked.
     /// </summary>
-    public async Task<int> RelinkMissingAsync(IReadOnlyList<AssetFile> missing, string searchFolder, CancellationToken ct)
+    public Task<int> RelinkMissingAsync(IReadOnlyList<AssetFile> missing, string searchFolder, CancellationToken ct) => RelinkMissingAsync(missing, searchFolder, null, ct);
+
+    /// <inheritdoc cref="RelinkMissingAsync(IReadOnlyList{AssetFile}, string, CancellationToken)"/>
+    /// <remarks>Reading a whole drive takes minutes: never on the caller's thread (the window froze), and it can be cancelled.</remarks>
+    public Task<int> RelinkMissingAsync(IReadOnlyList<AssetFile> missing, string searchFolder, IProgress<RelinkProgress>? progress, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(missing);
+        return Task.Run(() => RelinkCoreAsync(missing, searchFolder, progress, ct), ct);
+    }
+
+    private async Task<int> RelinkCoreAsync(IReadOnlyList<AssetFile> missing, string searchFolder, IProgress<RelinkProgress>? progress, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
-        var byName = Directory.EnumerateFiles(searchFolder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System })
-            .GroupBy(p => Path.GetFileName(p), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-        var relinked = 0;
-        foreach (var file in missing.Where(f => f.StorageMode == StorageMode.Referenced))
+        using var pin = _context.Pin(library);
+        var wanted = missing.Where(f => f.StorageMode == StorageMode.Referenced).ToList();
+        var byName = wanted.Select(f => Path.GetFileName(f.StoredPath)).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(n => n, _ => new List<string>(), StringComparer.OrdinalIgnoreCase);
+        var examined = 0;
+        var throttle = new ProgressThrottle(TimeSpan.FromMilliseconds(200));
+        foreach (var path in Directory.EnumerateFiles(searchFolder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System }))
         {
             ct.ThrowIfCancellationRequested();
+            examined++;
+            if (progress is not null && throttle.ShouldReport()) progress.Report(new RelinkProgress(examined, 0, wanted.Count, 0));
+            if (byName.TryGetValue(Path.GetFileName(path), out var same)) same.Add(path);
+        }
+
+        var relinked = 0;
+        var done = 0;
+        foreach (var file in wanted)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new RelinkProgress(examined, done++, wanted.Count, relinked));
             if (!byName.TryGetValue(Path.GetFileName(file.StoredPath), out var candidates)) continue;
             foreach (var candidate in candidates.Where(c => new FileInfo(c).Length == file.SizeBytes))
             {
@@ -158,7 +191,59 @@ public sealed class LibraryMaintenanceService
             }
         }
 
+        progress?.Report(new RelinkProgress(examined, wanted.Count, wanted.Count, relinked));
         return relinked;
+    }
+
+    /// <summary>
+    /// Reads again the originals that changed outside the app (another program saved over them): size, content hash and what
+    /// the camera wrote; the thumbnail is made again. The files are only read. Returns how many were brought up to date.
+    /// </summary>
+    public async Task<int> RefreshChangedAsync(IReadOnlyList<AssetFile> changed, IProgress<VerificationProgress>? progress, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(changed);
+        var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
+        var refreshed = 0;
+        for (var i = 0; i < changed.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new VerificationProgress(i, changed.Count));
+            var file = changed[i];
+            var path = library.Resolve(file);
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists || await _assets.GetAsync(file.AssetId, ct).ConfigureAwait(false) is not { } asset) continue;
+                file.SizeBytes = info.Length;
+                file.FileModifiedUtc = info.LastWriteTimeUtc;
+                file.Sha256 = await FileHashing.Sha256Async(path, ct).ConfigureAwait(false);
+                if (file.Role == FileRole.Original)
+                {
+                    var family = MediaFormats.FromExtension(path)?.Family ?? FormatFamily.Unknown;
+                    var metadata = _metadata.Read(path, family);
+                    var (width, height) = metadata is { Width: { } w, Height: { } h } ? (w, h) : _renderer.ProbeSize(path, family) ?? (asset.PixelWidth, asset.PixelHeight);
+                    asset.PixelWidth = width;
+                    asset.PixelHeight = height;
+                    asset.Orientation = metadata.Orientation;
+                    asset.Duration = metadata.Duration ?? asset.Duration;
+                    asset.Camera = metadata.Camera;
+                    asset.Location = metadata.Location;
+                    asset.CaptureDate = metadata.CaptureDate ?? DateParsing.Fallback(info.Name, info.LastWriteTimeUtc, _clock.LocalZone);
+                }
+
+                await _assets.RefreshOriginalAsync(file, asset, ct).ConfigureAwait(false);
+                if (file.Role == FileRole.Original) _thumbnails.DeleteFor([asset.Uid]);
+                refreshed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MediaDecodeException)
+            {
+                _logger.LogWarning(ex, "An original that changed could not be read again");
+            }
+        }
+
+        progress?.Report(new VerificationProgress(changed.Count, changed.Count));
+        return refreshed;
     }
 
     public Task RebuildSearchIndexAsync(CancellationToken ct) => _assets.RefreshSearchIndexAsync(null, ct);

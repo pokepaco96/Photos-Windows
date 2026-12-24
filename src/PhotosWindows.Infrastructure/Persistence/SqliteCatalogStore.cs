@@ -55,8 +55,22 @@ public sealed class SqliteCatalogStore : ICatalogStore
     public async Task<int> GetSchemaVersionAsync(string databasePath, CancellationToken cancellationToken)
     {
         // Not pooled: this is used on backup copies that are renamed right after.
-        await using var connection = await SqliteDb.OpenAsync(databasePath, cancellationToken, readOnly: true, pooled: false).ConfigureAwait(false);
-        return (int)await connection.ExecuteScalarAsync<long>("PRAGMA user_version;").ConfigureAwait(false);
+        try
+        {
+            return await ReadAsync(readOnly: true).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 8 or 14 && File.Exists(databasePath))
+        {
+            // READONLY or CANTOPEN: the app or the PC stopped in the middle of a transaction, and a read-only connection cannot
+            // undo it. That is not damage: a normal connection does it on its first read.
+            return await ReadAsync(readOnly: false).ConfigureAwait(false);
+        }
+
+        async Task<int> ReadAsync(bool readOnly)
+        {
+            await using var connection = await SqliteDb.OpenAsync(databasePath, cancellationToken, readOnly, pooled: false).ConfigureAwait(false);
+            return (int)await connection.ExecuteScalarAsync<long>("PRAGMA user_version;").ConfigureAwait(false);
+        }
     }
 
     public async Task<IReadOnlyList<string>> CheckIntegrityAsync(CancellationToken cancellationToken)

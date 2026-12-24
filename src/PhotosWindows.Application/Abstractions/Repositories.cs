@@ -119,9 +119,14 @@ public interface IAssetRepository
     /// <summary>The same for several files in one transaction (a disconnected drive holds thousands).</summary>
     Task UpdateFileAvailabilityAsync(IReadOnlyCollection<long> fileIds, bool available, DateTime verifiedUtc, CancellationToken cancellationToken);
     Task UpdateFileLocationAsync(long fileId, string storedPath, long size, DateTime modifiedUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores what an original that changed outside the app is now: its file data and what the camera wrote. What the user
+    /// wrote (title, rating, keywords, a corrected date, a location) is kept. The thumbnail and the visual hash are redone.
+    /// </summary>
+    Task RefreshOriginalAsync(AssetFile file, Asset current, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssetFile>> GetAllFilesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<IReadOnlyList<long>>> GetExactDuplicateGroupsAsync(CancellationToken cancellationToken);
-    Task<IReadOnlyList<long>> GetTrashedBeforeAsync(DateTime cutoffUtc, CancellationToken cancellationToken);
     Task<LibraryStatistics> GetStatisticsAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<string>> GetDistinctValuesAsync(SmartField field, CancellationToken cancellationToken);
 

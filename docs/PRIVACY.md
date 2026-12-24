@@ -39,11 +39,11 @@ Todas locales y opt-in.
 ## Dispositivos (iPhone por USB)
 - La app lee el teléfono a través de Windows (WPD) solo mientras está en la página «Dispositivos». No usa cuentas de Apple, iCloud ni red, y no guarda códigos, registros de confianza ni identificadores del teléfono.
 - «Explorar» no copia nada: las miniaturas y vistas previas se leen en memoria.
-- Al importar, los archivos pasan por una carpeta temporal privada (`%LOCALAPPDATA%\PhotosWindows\device-staging`) que se borra al terminar.
+- Al importar, los archivos pasan por tandas por una carpeta temporal que se borra al terminar: `%LOCALAPPDATA%\PhotosWindows\device-staging` si la biblioteca está en el mismo disco, o una carpeta oculta junto a la biblioteca si está en otro.
 - Borrar del teléfono está desactivado mientras no se haya verificado con un iPhone real; cuando se active, solo borrará elementos con copia verificada y tras confirmación expresa.
 ## Copia de originales
 - Se escribe solo en la carpeta que elijas; no hay red. El manifiesto no incluye rutas de tu equipo, coordenadas GPS, personas ni datos faciales (los archivos copiados conservan, como es lógico, sus propios metadatos).
 - El destino y el historial de las últimas copias se guardan en la configuración local de este equipo.
 
 ## Registros
-Los logs registran nombres de archivo y errores, no contenido de imágenes ni metadatos personales. No se incluyen miniaturas en ningún informe. El análisis de Personas solo registra recuentos y el tipo de error: nunca rostros, posiciones, descriptores ni nombres.
+Los logs registran qué falló y dónde en el programa, nunca rutas ni nombres de archivo, biblioteca o álbum: se sustituyen por un código corto que cambia cada vez que se abre la app (`<a1b2c3.jpg>`), también dentro de los mensajes de error de Windows. No contienen imágenes ni metadatos personales. No se incluyen miniaturas en ningún informe. El análisis de Personas solo registra recuentos y el tipo de error: nunca rostros, posiciones, descriptores ni nombres.
