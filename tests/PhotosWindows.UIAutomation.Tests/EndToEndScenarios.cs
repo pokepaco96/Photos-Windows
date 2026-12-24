@@ -219,6 +219,18 @@ public sealed partial class EndToEndTests
         App.Screenshot("10_viewer_zoomed");
         zoomer.DoubleClick();
         App.WaitUntil(() => !scroll.HorizontallyScrollable.Value && !scroll.VerticallyScrollable.Value, "the photo to zoom back out", TimeSpan.FromSeconds(5));
+
+        // Again: about 1 zoom out in 16 ended at 1.0000001 and the viewer went on saying that it could be scrolled.
+        for (var i = 2; i <= 6; i++)
+        {
+            Thread.Sleep(600);
+            zoomer.DoubleClick();
+            App.WaitUntil(() => scroll.HorizontallyScrollable.Value, $"the photo to zoom in (time {i})", TimeSpan.FromSeconds(5));
+            Thread.Sleep(600);
+            zoomer.DoubleClick();
+            App.WaitUntil(() => !scroll.HorizontallyScrollable.Value && !scroll.VerticallyScrollable.Value, $"the photo to zoom back out (time {i})", TimeSpan.FromSeconds(5));
+        }
+
         BackToLibrary();
     });
 

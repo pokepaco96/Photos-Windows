@@ -145,7 +145,35 @@ public sealed partial class ViewerPage : Page
 
     private void OnZoomerViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (!e.IsIntermediate && Zoomer.ZoomFactor > 1.05f) _ = ViewModel.EnsureResolutionAsync(Zoomer.ZoomFactor);
+        if (e.IsIntermediate) return;
+        SettleAtOne();
+        if (Zoomer.ZoomFactor > 1.05f) _ = ViewModel.EnsureResolutionAsync(Zoomer.ZoomFactor);
+    }
+
+    private bool _settling;
+
+    /// <summary>
+    /// The zoom-out animation sometimes ends at 1.0000001: the photo looks fitted, but the 0.0001 px left over made the
+    /// viewer tell screen readers that it can still be scrolled (measured: 13 of 212 times). ChangeView answers
+    /// true but ignores a change that small, so it goes through 1.001 (one pixel, one frame) and, when that step ends and
+    /// raises ViewChanged again, to exactly 1. Tried once per zoom, so it can never go round in circles.
+    /// </summary>
+    private void SettleAtOne()
+    {
+        var zoom = Zoomer.ZoomFactor;
+        if (zoom is <= 1f or >= 1.01f)
+        {
+            _settling = false;
+        }
+        else if (zoom >= 1.0005f)
+        {
+            Zoomer.ChangeView(0, 0, 1f, disableAnimation: true);
+        }
+        else if (!_settling)
+        {
+            _settling = true;
+            Zoomer.ChangeView(null, null, 1.001f, disableAnimation: true);
+        }
     }
 
     private void OnPhotoFailed(object sender, ExceptionRoutedEventArgs e) => ViewModel.OnImageFailed(e.ErrorMessage);

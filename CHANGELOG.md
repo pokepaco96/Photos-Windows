@@ -24,6 +24,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - En el visor, guardar los datos justo después de cambiar de foto escribía los de la anterior. «Siguiente» se desactivaba mientras cargaba. Al volver del editor se mostraba la primera foto abierta, no la editada.
 - En un álbum, mover varias fotos a la vez perdía movimientos, y con un filtro puesto las colocaba en otro sitio.
 - Las fotos exportadas o editadas a tamaño completo se suavizaban ligeramente.
+- Al reducir el zoom en el visor, a veces los lectores de pantalla seguían anunciándolo como desplazable.
 - Si la última biblioteca no se podía abrir por un error de disco, la ventana quedaba vacía sin explicación.
 
 ## [0.1.0] - 2026-12-19
