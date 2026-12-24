@@ -1,0 +1,70 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using Windows.Storage.FileProperties;
+
+namespace PhotosWindows.Platform.Windows.Tests;
+
+/// <summary>
+/// Windows sometimes never answers when asked for the thumbnail of a video (1 of 120 in the UI suite of 2026-12-24). That
+/// kept a place of the thumbnail queue for as long as the app was open, and the video without a picture.
+/// </summary>
+public sealed class StuckShellTests(MediaFoundationFrameReaderTests.Clips clips) : IClassFixture<MediaFoundationFrameReaderTests.Clips>
+{
+    private string Clip => clips.Get("stuck-shell.mp4", "-f lavfi -i testsrc=s=320x240:r=10:d=1 {H264}");
+
+    [SkippableFact]
+    public async Task A_video_whose_shell_thumbnail_never_comes_gets_a_decoded_frame()
+    {
+        var asked = 0;
+        var never = new TaskCompletionSource<StorageItemThumbnail>();
+        var extractor = new WindowsVideoFrameExtractor(NullLogger<WindowsVideoFrameExtractor>.Instance, (_, _) => { Interlocked.Increment(ref asked); return never.Task; }, TimeSpan.FromMilliseconds(300));
+        var path = Clip;
+
+        var sw = Stopwatch.StartNew();
+        for (var i = 0; i < 5; i++)
+        {
+            var frame = await extractor.ExtractPosterFrameAsync(path, 360, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.NotNull(frame);
+            Assert.Equal(320, frame.Width);
+        }
+
+        Assert.Equal(2, asked); // two are waiting for an answer: the shell is not asked again meanwhile
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(15), $"took {sw.Elapsed}");
+
+        never.SetException(new System.Runtime.InteropServices.COMException("late failure")); // it answers at last: it is asked again
+        await extractor.ExtractPosterFrameAsync(path, 360, CancellationToken.None);
+        Assert.Equal(3, asked);
+    }
+
+    [Fact]
+    public async Task What_a_late_call_returns_is_discarded_once_and_calls_go_on()
+    {
+        var guard = new NativeCallGuard(TimeSpan.FromMilliseconds(50), maxStuck: 1);
+        var late = new TaskCompletionSource<string>();
+        var discarded = new List<string>();
+        Assert.Equal((false, null), await guard.RunAsync(() => late.Task, discarded.Add));
+        Assert.False(guard.IsOpen);
+        late.SetResult("late");
+        Assert.True(SpinWait.SpinUntil(() => guard.IsOpen, 5000));
+        Assert.Equal(["late"], discarded);
+        Assert.Equal((true, "now"), await guard.RunAsync(() => Task.FromResult("now"), discarded.Add));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => guard.RunAsync<string>(() => throw new InvalidOperationException()));
+        await Assert.ThrowsAsync<TimeoutException>(() => guard.RunAsync(() => Task.FromException<string>(new TimeoutException()))); // the call's own
+        Assert.Single(discarded);
+        Assert.Equal(0, guard.Stuck);
+    }
+
+    [Fact]
+    public async Task A_call_that_ends_as_the_wait_gives_up_is_never_lost_nor_counted()
+    {
+        var guard = new NativeCallGuard(TimeSpan.FromMilliseconds(15), maxStuck: 1000);
+        var discarded = 0;
+        var answered = 0;
+        await Task.WhenAll(Enumerable.Range(0, 400).Select(async i =>
+        {
+            var (ok, value) = await guard.RunAsync(async () => { await Task.Delay(14 + (i % 4)); return i; }, _ => Interlocked.Increment(ref discarded));
+            if (ok) { Assert.Equal(i, value); Interlocked.Increment(ref answered); }
+        }));
+        Assert.True(SpinWait.SpinUntil(() => guard.Stuck == 0 && Volatile.Read(ref discarded) + answered == 400, 5000), $"{discarded} + {answered}, stuck {guard.Stuck}");
+    }
+}

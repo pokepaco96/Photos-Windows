@@ -16,7 +16,27 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
 {
     private readonly ILogger<WindowsVideoFrameExtractor> _logger;
 
-    public WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger) => _logger = logger;
+    private readonly Func<StorageFile, uint, Task<StorageItemThumbnail>> _askShell;
+    private readonly NativeCallGuard _shell;
+    private readonly NativeCallGuard _mediaFoundation;
+
+    public WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger)
+        : this(logger, AskShellAsync, TimeSpan.FromSeconds(8))
+    {
+    }
+
+    /// <summary>Tests give their own shell.</summary>
+    internal WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger, Func<StorageFile, uint, Task<StorageItemThumbnail>> askShell, TimeSpan shellTimeout)
+    {
+        _logger = logger;
+        _askShell = askShell;
+        _shell = new NativeCallGuard(shellTimeout, maxStuck: 2);
+        // Decoding a frame of a long 4K HEVC takes seconds; one that never ends must not keep every other video waiting.
+        _mediaFoundation = new NativeCallGuard(TimeSpan.FromSeconds(25), maxStuck: 1);
+    }
+
+    private static Task<StorageItemThumbnail> AskShellAsync(StorageFile file, uint size) =>
+        file.GetThumbnailAsync(ThumbnailMode.SingleItem, size, ThumbnailOptions.ResizeThumbnail).AsTask();
 
     public async Task<RasterImage?> ExtractPosterFrameAsync(string path, int maxLongSide, CancellationToken cancellationToken)
     {
@@ -31,7 +51,7 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
             return null;
         }
 
-        var shell = await FromShellAsync(file, maxLongSide, cancellationToken).ConfigureAwait(false);
+        var shell = _shell.IsOpen ? await FromShellAsync(file, maxLongSide, cancellationToken).ConfigureAwait(false) : null;
         if (shell is not null) return shell;
 
         // One in-process Media Foundation extraction at a time, and it counts against the process-wide limit on heavy
@@ -42,9 +62,10 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
         {
             using var slot = await HeavyDecodeGate.Shared.AcquireAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            if (!_mediaFoundation.IsOpen) return null;
             var reader = await FromSourceReaderAsync(path, cancellationToken).ConfigureAwait(false);
-            if (reader is not null) return reader;
-            return await FromMediaFoundationAsync(file, maxLongSide, cancellationToken).ConfigureAwait(false);
+            if (reader is not null || !_mediaFoundation.IsOpen) return reader;
+            return (await _mediaFoundation.RunAsync(() => FromMediaFoundationAsync(file, maxLongSide, cancellationToken)).ConfigureAwait(false)).Result;
         }
         finally
         {
@@ -56,18 +77,18 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
 
     /// <summary>
     /// Software decode of one frame (see <see cref="MediaFoundationFrameReader"/>); null when Media Foundation cannot
-    /// read the file. Runs off the caller's thread and is never abandoned: the slot stays taken while it works.
+    /// read the file. Runs off the caller's thread; the slot stays taken while it works, unless it never comes back.
     /// </summary>
     private async Task<RasterImage?> FromSourceReaderAsync(string path, CancellationToken cancellationToken)
     {
         try
         {
-            RasterImage frame;
-            using (DecodeActivity.Begin(DecodeKind.VideoSourceReader))
+            var (answered, frame) = await _mediaFoundation.RunAsync(() => Task.Run(() =>
             {
-                frame = await Task.Run(() => MediaFoundationFrameReader.Read(Path.GetFullPath(path)), CancellationToken.None).ConfigureAwait(false);
-            }
-
+                using var activity = DecodeActivity.Begin(DecodeKind.VideoSourceReader);
+                return MediaFoundationFrameReader.Read(Path.GetFullPath(path));
+            }, CancellationToken.None)).ConfigureAwait(false);
+            if (!answered) _logger.LogWarning("Media Foundation did not answer about a video in time; no more videos are decoded until it does");
             cancellationToken.ThrowIfCancellationRequested();
             return frame;
         }
@@ -83,11 +104,21 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
     {
         try
         {
-            // Never abandoned (see WicRasterDecoder): the caller's worker slot must stay taken while Windows works.
+            // Not abandoned when cancelled (see WicRasterDecoder): the caller's worker slot must stay taken while Windows
+            // works. But the work is done by another process, which sometimes never answers.
             cancellationToken.ThrowIfCancellationRequested();
-            using var activity = DecodeActivity.Begin(DecodeKind.VideoShell);
-            using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, (uint)Math.Clamp(maxLongSide, 64, 2048), ThumbnailOptions.ResizeThumbnail)
-                .AsTask().ConfigureAwait(false);
+            var (answered, result) = await _shell.RunAsync(async () =>
+            {
+                using var activity = DecodeActivity.Begin(DecodeKind.VideoShell);
+                return await _askShell(file, (uint)Math.Clamp(maxLongSide, 64, 2048)).ConfigureAwait(false);
+            }, late => late?.Dispose()).ConfigureAwait(false);
+            if (!answered)
+            {
+                _logger.LogWarning("Windows did not answer about the thumbnail of a video in time ({Stuck} waiting); decoding a frame instead", _shell.Stuck);
+                return null;
+            }
+
+            using var thumbnail = result;
             cancellationToken.ThrowIfCancellationRequested();
             if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
             {

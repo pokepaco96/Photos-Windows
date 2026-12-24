@@ -1,6 +1,7 @@
 <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:services="using:PhotosWindows.App.Services">
 
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
@@ -25,6 +26,17 @@
             <SolidColorBrush x:Key="SelectionBoxStrokeBrush" Color="{ThemeResource SystemColorHighlightColor}" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
+
+    <!-- Lists and menus open inside the window: in windows of their own they closed the app with a screen reader. See InnerPopups. -->
+    <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+        <Setter Property="services:InnerPopups.Enabled" Value="True" />
+    </Style>
+    <Style TargetType="CommandBar" BasedOn="{StaticResource DefaultCommandBarStyle}">
+        <Setter Property="services:InnerPopups.Enabled" Value="True" />
+    </Style>
+    <Style TargetType="AutoSuggestBox" BasedOn="{StaticResource DefaultAutoSuggestBoxStyle}">
+        <Setter Property="services:InnerPopups.Enabled" Value="True" />
+    </Style>
 
     <Style x:Key="PageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
         <Setter Property="Margin" Value="0,0,0,4" />
