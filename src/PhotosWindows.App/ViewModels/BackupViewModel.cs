@@ -247,7 +247,7 @@ public sealed partial class BackupViewModel(
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException)
         {
-            Show(Loc.Get("Backup_ResultFailedTitle"), ex.Message, Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error, null);
+            Show(Loc.Get("Backup_ResultFailedTitle"), ErrorText.For(ex), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error, null);
         }
         finally
         {

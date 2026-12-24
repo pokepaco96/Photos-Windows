@@ -17,11 +17,12 @@ public static class AppHost
     /// <summary>Environment variable that points the app to an alternate profile folder (portable use, isolated QA runs).</summary>
     public const string DataDirVariable = "PHOTOSWINDOWS_DATA_DIR";
 
+    /// <summary>Settings, recent libraries and logs: %LOCALAPPDATA%\PhotosWindows, or the portable/alternate profile folder.</summary>
+    public static DefaultAppPaths Paths { get; } = new(Environment.GetEnvironmentVariable(DataDirVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? Path.GetFullPath(dir) : null);
+
     public static IServiceProvider Build(DispatcherQueue dispatcher)
     {
-        // Optional portable/alternate profile (settings, recent libraries, logs). Default: %LOCALAPPDATA%\PhotosWindows.
-        var dataDir = Environment.GetEnvironmentVariable(DataDirVariable);
-        var paths = new DefaultAppPaths(string.IsNullOrWhiteSpace(dataDir) ? null : Path.GetFullPath(dataDir));
+        var paths = Paths;
         var services = new ServiceCollection();
         services.AddLogging(b =>
         {

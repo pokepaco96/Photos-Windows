@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Export;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Domain;
@@ -179,10 +180,27 @@ public sealed class SelectionActions(
             IncludeLocation = location.IsChecked == true,
         };
 
-        await activity.RunAsync(Loc.Get("Export_Activity"), async (progress, ct) =>
+        InsufficientSpaceException? space = null;
+        await RunAsync(options);
+        if (space is { RequiredBytes: > 0 } && await dialogs.ConfirmAsync(Loc.Get("Space_Title"), Loc.Format("Space_ExportMessage", FormatBytes(space.RequiredBytes), FormatBytes(space.AvailableBytes)), Loc.Get("Space_Continue"), destructive: true))
+        {
+            await RunAsync(options with { AllowLowSpace = true });
+        }
+
+        Task RunAsync(ExportOptions options) => activity.RunAsync(Loc.Get("Export_Activity"), async (progress, ct) =>
         {
             var exportProgress = new InlineProgress<ExportProgress>(p => progress.Report(new ActivityProgress((double)p.Done / Math.Max(1, p.Total), Loc.Format("Export_Progress", p.Done, p.Total, p.Current))));
-            var results = await export.ExportAsync(ids, folder, options, exportProgress, ct);
+            IReadOnlyList<ExportItemResult> results;
+            try
+            {
+                results = await export.ExportAsync(ids, folder, options, exportProgress, ct);
+            }
+            catch (InsufficientSpaceException ex) when (ex.RequiredBytes > 0)
+            {
+                space = ex;
+                return new ActivityOutcome(ErrorText.For(ex), InfoBarSeverity.Warning);
+            }
+
             var failed = results.Count(r => r.Error is not null);
             return new ActivityOutcome(
                 failed == 0 ? Loc.Format("Export_Done", results.Count, folder) : Loc.Format("Export_DoneWithErrors", results.Count - failed, failed, results.First(r => r.Error is not null).Error),

@@ -833,4 +833,40 @@
   <data name="Thumbs_PausedForImport" xml:space="preserve"><value>waiting for the import to finish</value></data>
   <data name="Settings_SwitchBusyTitle" xml:space="preserve"><value>A task is still running</value></data>
   <data name="Settings_SwitchBusyMessage" xml:space="preserve"><value>This library has an import or another task in progress. Wait for it to finish, or cancel it, before switching libraries.</value></data>
+  <data name="Devices_Kept_diskfull" xml:space="preserve"><value>kept on the device (the disk is full)</value></data>
+  <data name="Error_NoSpace" xml:space="preserve"><value>There is not enough space on the destination disk: {0} are needed and {1} are free.</value></data>
+  <data name="Error_DiskFull" xml:space="preserve"><value>The destination disk is full. Free some space and continue: what was already stored is complete.</value></data>
+  <data name="Error_Catalog" xml:space="preserve"><value>The library catalogue could not be read or saved. Check that the disk is still connected.</value></data>
+  <data name="LibraryError_NotFound" xml:space="preserve"><value>The library folder was not found. If it is on an external drive, connect it and try again.</value></data>
+  <data name="LibraryError_NotALibrary" xml:space="preserve"><value>This folder is not a Photos Windows library (library.json not found).</value></data>
+  <data name="LibraryError_CatalogMissing" xml:space="preserve"><value>The library catalogue (catalog.db) is missing. Restore it from a backup in Settings › Backup.</value></data>
+  <data name="LibraryError_NewerVersion" xml:space="preserve"><value>This library was last used with a newer version of Photos Windows. Update the app to open it.</value></data>
+  <data name="LibraryError_Damaged" xml:space="preserve"><value>The library catalogue could not be read. It may be damaged; restore it from a backup.</value></data>
+  <data name="LibraryError_AccessDenied" xml:space="preserve"><value>Windows denied access to the library folder.</value></data>
+  <data name="LibraryError_InUse" xml:space="preserve"><value>This library is already open in another window of Photos Windows. Close it there and try again.</value></data>
+  <data name="Space_Title" xml:space="preserve"><value>It may not fit</value></data>
+  <data name="Space_ImportMessage" xml:space="preserve"><value>The files take up to {0} and {1} are free. Those already in the library take no space. If the disk fills up, the import stops and you can continue it later; nothing is lost.</value></data>
+  <data name="Space_ExportMessage" xml:space="preserve"><value>The files will take about {0} and {1} are free. If the disk fills up, the export stops.</value></data>
+  <data name="Space_Continue" xml:space="preserve"><value>Continue anyway</value></data>
+  <data name="BackupStage_restore" xml:space="preserve"><value>Restoring…</value></data>
+  <data name="Backup_ValidShort" xml:space="preserve"><value>The backup is valid.</value></data>
+  <data name="Restore_CatalogDone" xml:space="preserve"><value>Catalogue restored.</value></data>
+  <data name="Verify_RelinkProgress" xml:space="preserve"><value>{0} files examined · {1} of {2} found</value></data>
+  <data name="Verify_RefreshChanged" xml:space="preserve"><value>Updating the changed files</value></data>
+  <data name="Verify_Refreshed" xml:space="preserve"><value>{0} of {1} changed files were updated.</value></data>
+  <data name="Settings_RefreshChanged.Content" xml:space="preserve"><value>Update changed files</value></data>
+  <data name="Devices_ResultDiskFull" xml:space="preserve"><value>Import stopped: the disk is full</value></data>
+  <data name="Albums_MoveInsideItself" xml:space="preserve"><value>A folder cannot be moved inside itself.</value></data>
+  <data name="SmartError_Name" xml:space="preserve"><value>Type a name for the album.</value></data>
+  <data name="SmartError_NoRules" xml:space="preserve"><value>Add at least one rule.</value></data>
+  <data name="SmartError_TooMany" xml:space="preserve"><value>A smart album can have at most 30 rules.</value></data>
+  <data name="SmartError_Rule" xml:space="preserve"><value>Rule {0} ({1}): {2}</value></data>
+  <data name="SmartError_MissingValue" xml:space="preserve"><value>a value is missing.</value></data>
+  <data name="SmartError_NotTrueOrFalse" xml:space="preserve"><value>type true or false.</value></data>
+  <data name="SmartError_NotAMediaType" xml:space="preserve"><value>type Photo or Video.</value></data>
+  <data name="SmartError_NotARating" xml:space="preserve"><value>type a number from 0 to 5.</value></data>
+  <data name="SmartError_NotAnAlbum" xml:space="preserve"><value>the album is not valid.</value></data>
+  <data name="SmartError_NotADayCount" xml:space="preserve"><value>type a number of days.</value></data>
+  <data name="SmartError_NotADate" xml:space="preserve"><value>dates must be YYYY-MM-DD, for example 2024-12-31.</value></data>
+  <data name="SmartError_TooLong" xml:space="preserve"><value>the value is too long.</value></data>
 </root>

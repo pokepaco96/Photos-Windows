@@ -54,6 +54,8 @@ public partial class App : Microsoft.UI.Xaml.Application
 
         Services.GetRequiredService<WindowContext>().Attach(_window);
         _window.Activate();
+        var window = _window;
+        Program.Instance?.OnAnotherStarted(() => window.DispatcherQueue.TryEnqueue(window.BringToFront));
         _ = StartAsync(_window);
     }
 

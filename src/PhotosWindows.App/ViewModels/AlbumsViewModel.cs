@@ -135,16 +135,9 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
             CloseButtonText = Loc.Get("Common_Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
+        editor.ValidateOn(dialog);
         if (await dialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return;
-        try
-        {
-            await organization.CreateSmartAlbumAsync(editor.Name, CurrentFolderId, editor.ToDefinition(), CancellationToken.None);
-        }
-        catch (ArgumentException ex)
-        {
-            await dialogs.ShowMessageAsync(Loc.Get("Albums_NewSmart"), ex.Message);
-        }
-
+        await organization.CreateSmartAlbumAsync(editor.Name, CurrentFolderId, editor.ToDefinition(), CancellationToken.None);
         await LoadAsync(CurrentFolderId);
     }
 
@@ -161,6 +154,7 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
             CloseButtonText = Loc.Get("Common_Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
+        editor.ValidateOn(dialog);
         if (await dialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return;
         await organization.UpdateSmartAlbumAsync(album.Id, editor.ToDefinition(), CancellationToken.None);
         if (editor.Name != album.Name && !string.IsNullOrWhiteSpace(editor.Name)) await organization.RenameAlbumAsync(album.Id, editor.Name, CancellationToken.None);
@@ -214,7 +208,7 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
         }
         catch (InvalidOperationException ex)
         {
-            await dialogs.ShowMessageAsync(Loc.Get("Common_Move"), ex.Message);
+            await dialogs.ShowMessageAsync(Loc.Get("Common_Move"), card.IsFolder ? Loc.Get("Albums_MoveInsideItself") : ErrorText.For(ex));
         }
 
         await LoadAsync(CurrentFolderId);
@@ -244,8 +238,35 @@ public sealed class SmartAlbumEditor(Album? existing)
     private readonly TextBox _name = new() { Header = Loc.Get("Smart_Name"), Text = existing?.Name ?? Loc.Get("Smart_DefaultName") };
     private readonly ComboBox _match = new() { Header = Loc.Get("Smart_Match"), Items = { Loc.Get("Smart_MatchAll"), Loc.Get("Smart_MatchAny") }, SelectedIndex = existing?.SmartDefinition?.Match == SmartMatch.Any ? 1 : 0 };
     private readonly StackPanel _rows = new() { Spacing = 6 };
+    private readonly InfoBar _problem = new() { IsClosable = false, Severity = InfoBarSeverity.Error };
 
     public string Name => _name.Text.Trim();
+
+    /// <summary>
+    /// The dialog stays open, with everything typed in it, until the rules are valid. A wrong date used to close it with an
+    /// "unexpected error" (editing) or lose the album (creating).
+    /// </summary>
+    public void ValidateOn(ContentDialog dialog) => dialog.PrimaryButtonClick += (_, args) =>
+    {
+        var problem = Problem();
+        _problem.Message = problem ?? string.Empty;
+        _problem.IsOpen = problem is not null;
+        args.Cancel = problem is not null;
+    };
+
+    private string? Problem()
+    {
+        if (Name.Length == 0) return Loc.Get("SmartError_Name");
+        var rules = AllRules();
+        if (rules.Count == 0) return Loc.Get("SmartError_NoRules");
+        if (rules.Count > 30) return Loc.Get("SmartError_TooMany");
+        for (var i = 0; i < rules.Count; i++)
+        {
+            if (SmartRuleValidator.Check(rules[i]) is { } problem) return Loc.Format("SmartError_Rule", i + 1, Loc.Get("SmartField_" + rules[i].Field), Loc.Get("SmartError_" + problem));
+        }
+
+        return null;
+    }
 
     public FrameworkElement Build()
     {
@@ -259,6 +280,8 @@ public sealed class SmartAlbumEditor(Album? existing)
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(add, "Smart_AddRule");
         add.Click += (_, _) => AddRow(null);
         panel.Children.Add(add);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_problem, "Smart_Problem");
+        panel.Children.Add(_problem);
         panel.Children.Add(new TextBlock { Text = Loc.Get("Smart_Help"), TextWrapping = TextWrapping.Wrap, Opacity = 0.7, FontSize = 12 });
         foreach (var rule in existing?.SmartDefinition?.Rules ?? []) AddRow(rule);
         if (_rows.Children.Count == 0) AddRow(null);
@@ -311,19 +334,22 @@ public sealed class SmartAlbumEditor(Album? existing)
         _rows.Children.Add(row);
     }
 
-    public SmartAlbumDefinition ToDefinition()
+    public SmartAlbumDefinition ToDefinition() => new(_match.SelectedIndex == 1 ? SmartMatch.Any : SmartMatch.All, AllRules());
+
+    /// <summary>Every row, also those without a value: they used to be dropped without a word.</summary>
+    private List<SmartRule> AllRules()
     {
         var rules = new List<SmartRule>();
         foreach (var child in _rows.Children.OfType<StackPanel>())
         {
             var combos = child.Children.OfType<ComboBox>().ToList();
             var text = child.Children.OfType<TextBox>().First().Text.Trim();
-            if ((combos[0].SelectedItem as ComboBoxItem)?.Tag is SmartField f && (combos[1].SelectedItem as ComboBoxItem)?.Tag is SmartOperator o && text.Length > 0)
+            if ((combos[0].SelectedItem as ComboBoxItem)?.Tag is SmartField f && (combos[1].SelectedItem as ComboBoxItem)?.Tag is SmartOperator o)
             {
                 rules.Add(new SmartRule(f, o, text));
             }
         }
 
-        return new SmartAlbumDefinition(_match.SelectedIndex == 1 ? SmartMatch.Any : SmartMatch.All, rules);
+        return rules;
     }
 }

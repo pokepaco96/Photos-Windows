@@ -19,10 +19,13 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly ILogger<ShellViewModel> _logger;
 
     private readonly PeopleCoordinator _people;
+    private readonly PhotosWindows.Application.Devices.PhoneImportCoordinator _devices;
 
     public ShellViewModel(LibraryManager libraries, ILibraryContext context, ISettingsStore settings, NavigationService navigation, DialogService dialogs,
-        ImportCoordinator import, ActivityCenter activity, ThumbnailProgress thumbnails, PeopleCoordinator people, UiThread ui, ILogger<ShellViewModel> logger)
+        ImportCoordinator import, ActivityCenter activity, ThumbnailProgress thumbnails, PeopleCoordinator people,
+        PhotosWindows.Application.Devices.PhoneImportCoordinator devices, UiThread ui, ILogger<ShellViewModel> logger)
     {
+        _devices = devices;
         _people = people;
         _libraries = libraries;
         _settings = settings;
@@ -79,6 +82,7 @@ public sealed partial class ShellViewModel : ObservableObject
         try
         {
             await _libraries.OpenAsync(last, CancellationToken.None);
+            _ = Task.Run(_devices.CleanStaging); // what a crash while importing from a phone may have left
             _navigation.ToLibrary(LibraryNavigation.AllPhotos);
             _navigation.ClearHistory();
         }
@@ -87,7 +91,7 @@ public sealed partial class ShellViewModel : ObservableObject
             // Any of them used to leave an empty window without a word: only LibraryOpenException was expected here.
             _logger.LogWarning(ex, "Last library could not be opened");
             _navigation.ToWelcome();
-            await _dialogs.ShowMessageAsync(Loc.Get("Library_Unavailable"), ex.Message);
+            await _dialogs.ShowMessageAsync(Loc.Get("Library_Unavailable"), ErrorText.For(ex));
         }
     }
 

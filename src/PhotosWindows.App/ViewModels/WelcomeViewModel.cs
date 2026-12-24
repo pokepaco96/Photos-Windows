@@ -78,7 +78,7 @@ public sealed partial class WelcomeViewModel(LibraryManager libraries, Navigatio
         }
         catch (LibraryOpenException ex)
         {
-            await dialogs.ShowMessageAsync(Loc.Get("Library_Unavailable"), ex.Message);
+            await dialogs.ShowMessageAsync(Loc.Get("Library_Unavailable"), ErrorText.For(ex));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {

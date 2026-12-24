@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Import;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Domain;
@@ -79,12 +80,20 @@ public sealed class ImportCoordinator(
         settings.Save(settings.Load() with { DefaultImportMode = mode, ImportDuplicates = duplicates.IsChecked == true });
         var request = new ImportRequest(sources, mode, duplicates.IsChecked == true, recursive.IsChecked == true);
         await RunAsync((progress, ct) => import.ImportAsync(request, progress, ct));
+        if (_space is { } space && await dialogs.ConfirmAsync(Loc.Get("Space_Title"), Loc.Format("Space_ImportMessage", SelectionActions.FormatBytes(space.RequiredBytes), SelectionActions.FormatBytes(space.AvailableBytes)), Loc.Get("Space_Continue"), destructive: true))
+        {
+            await RunAsync((progress, ct) => import.ImportAsync(request with { AllowLowSpace = true }, progress, ct));
+        }
     }
+
+    /// <summary>Set when the last run did not start because its files may not fit.</summary>
+    private InsufficientSpaceException? _space;
 
     public Task ResumeAsync(long jobId) => RunAsync((progress, ct) => import.ResumeAsync(jobId, progress, ct));
 
     private async Task RunAsync(Func<IProgress<ImportProgress>, CancellationToken, Task<ImportResult>> run)
     {
+        _space = null;
         await activity.RunAsync(Loc.Get("Import_Title"), async (progress, ct) =>
         {
             var importProgress = new InlineProgress<ImportProgress>(p => progress.Report(Describe(p)));
@@ -105,6 +114,11 @@ public sealed class ImportCoordinator(
             try
             {
                 result = await run(importProgress, ct);
+            }
+            catch (InsufficientSpaceException ex) when (ex.RequiredBytes > 0)
+            {
+                _space = ex; // many of the files may already be in the library: the user decides
+                return new ActivityOutcome(ErrorText.For(ex), InfoBarSeverity.Warning);
             }
             finally
             {

@@ -23,7 +23,8 @@ public sealed partial class SettingsViewModel(
     NavigationService navigation,
     IAppPaths paths,
     PeopleCoordinator people,
-    PhotosWindows.Application.Import.ImportService import) : ObservableObject
+    PhotosWindows.Application.Import.ImportService import,
+    BackgroundProcessing background) : ObservableObject
 {
     private VerificationReport? _lastReport;
 
@@ -36,6 +37,7 @@ public sealed partial class SettingsViewModel(
     [ObservableProperty] public partial string VerificationSummary { get; set; } = string.Empty;
     [ObservableProperty] public partial bool HasMissing { get; set; }
     [ObservableProperty] public partial bool HasOrphans { get; set; }
+    [ObservableProperty] public partial bool HasChanged { get; set; }
     [ObservableProperty] public partial bool HasPartials { get; set; }
     [ObservableProperty] public partial bool? IncludeOriginalsInBackup { get; set; } = true;
     [ObservableProperty] public partial bool? VerifyHashes { get; set; } = false;
@@ -209,18 +211,28 @@ public sealed partial class SettingsViewModel(
         var includeFaceData = IncludeFaceDataInBackup == true;
         await activity.RunAsync(Loc.Get("Backup_Activity"), async (progress, ct) =>
         {
-            var p = new InlineProgress<BackupProgress>(b => progress.Report(new ActivityProgress(b.Total > 0 && b.Stage == "originals" ? (double)b.Done / b.Total : null, Loc.Get("BackupStage_" + b.Stage))));
-            var path = await backup.CreateBackupAsync(folder, includeOriginals, p, ct, includeFaceData);
+            var path = await backup.CreateBackupAsync(folder, includeOriginals, StageProgress(progress), ct, includeFaceData);
             return new ActivityOutcome(Loc.Format("Backup_Done", path), InfoBarSeverity.Success, Loc.Get("Export_OpenFolder"), () => _ = LaunchFolderAsync(path));
         });
     }
+
+    private static InlineProgress<BackupProgress> StageProgress(IProgress<ActivityProgress> progress) => new(b =>
+        progress.Report(new ActivityProgress(b.Total > 1 ? (double)b.Done / b.Total : null,
+            Loc.Get("BackupStage_" + b.Stage) + (b.Total > 1 ? " " + Loc.Format("Verify_Progress", b.Done, b.Total) : string.Empty))));
 
     [RelayCommand]
     private async Task VerifyBackupAsync()
     {
         var folder = await window.PickFolderAsync();
         if (folder is null) return;
-        var result = await backup.VerifyAsync(folder, CancellationToken.None);
+        // In the activity bar: re-reading a whole backup takes minutes, and it can be cancelled.
+        BackupVerification? result = null;
+        await activity.RunAsync(Loc.Get("Backup_VerifyTitle"), async (progress, ct) =>
+        {
+            result = await backup.VerifyAsync(folder, StageProgress(progress), ct);
+            return new ActivityOutcome(Loc.Get(result.IsValid ? "Backup_ValidShort" : "Backup_Invalid"), result.IsValid ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+        });
+        if (result is null) return;
         await dialogs.ShowMessageAsync(Loc.Get("Backup_VerifyTitle"), result.IsValid
             ? Loc.Format("Backup_Valid", result.Manifest!.CreatedUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), result.Manifest.AssetCount, result.Manifest.Files.Count)
             : Loc.Get("Backup_Invalid") + Environment.NewLine + string.Join(Environment.NewLine, result.Problems.Take(8)));
@@ -235,12 +247,13 @@ public sealed partial class SettingsViewModel(
         await dialogs.ShowMessageAsync(Loc.Get("Restore_Title"), Loc.Get("Restore_PickDestination"));
         var destination = await window.PickFolderAsync();
         if (destination is null) return;
-        var ok = await activity.RunAsync(Loc.Get("Restore_Title"), async (_, ct) =>
+        LibraryInfo? restored = null;
+        await activity.RunAsync(Loc.Get("Restore_Title"), async (progress, ct) =>
         {
-            var info = await backup.RestoreAsNewLibraryAsync(source, destination, ct);
+            var info = restored = await backup.RestoreAsNewLibraryAsync(source, destination, StageProgress(progress), ct);
             return new ActivityOutcome(Loc.Format("Restore_Done", info.RootPath), InfoBarSeverity.Success);
         });
-        if (ok)
+        if (restored is not null)
         {
             navigation.ToLibrary(LibraryNavigation.AllPhotos);
             navigation.ClearHistory();
@@ -253,16 +266,16 @@ public sealed partial class SettingsViewModel(
         if (!await dialogs.ConfirmAsync(Loc.Get("Restore_CatalogTitle"), Loc.Get("Restore_CatalogMessage"), Loc.Get("Restore_Catalog"))) return;
         var source = await window.PickFolderAsync();
         if (source is null) return;
-        try
+        var done = false;
+        await activity.RunAsync(Loc.Get("Restore_CatalogTitle"), async (progress, ct) =>
         {
-            await backup.RestoreCatalogInPlaceAsync(source, CancellationToken.None);
-            navigation.ToLibrary(LibraryNavigation.AllPhotos);
-            navigation.ClearHistory();
-        }
-        catch (InvalidOperationException ex)
-        {
-            await dialogs.ShowMessageAsync(Loc.Get("Restore_CatalogTitle"), ex.Message);
-        }
+            await backup.RestoreCatalogInPlaceAsync(source, StageProgress(progress), ct);
+            done = true;
+            return new ActivityOutcome(Loc.Get("Restore_CatalogDone"), InfoBarSeverity.Success);
+        });
+        if (!done) return;
+        navigation.ToLibrary(LibraryNavigation.AllPhotos);
+        navigation.ClearHistory();
     }
 
     [RelayCommand]
@@ -286,6 +299,7 @@ public sealed partial class SettingsViewModel(
                 : Loc.Format("Verify_Problems", r.CheckedFiles, r.MissingFiles.Count, r.ChangedFiles.Count, r.OrphanManagedFiles.Count, r.PartialFiles.Count, r.CatalogProblems.Count);
             HasMissing = r.MissingFiles.Count > 0;
             HasOrphans = r.OrphanManagedFiles.Count > 0;
+            HasChanged = r.ChangedFiles.Count > 0;
             HasPartials = r.PartialFiles.Count > 0;
         }
     }
@@ -296,8 +310,34 @@ public sealed partial class SettingsViewModel(
         if (_lastReport is null) return;
         var folder = await window.PickFolderAsync();
         if (folder is null) return;
-        var relinked = await maintenance.RelinkMissingAsync(_lastReport.MissingFiles, folder, CancellationToken.None);
-        await dialogs.ShowMessageAsync(Loc.Get("Verify_Relink"), Loc.Format("Verify_Relinked", relinked, _lastReport.MissingFiles.Count));
+        var missing = _lastReport.MissingFiles;
+        var finished = false;
+        await activity.RunAsync(Loc.Get("Verify_Relink"), async (progress, ct) =>
+        {
+            var p = new InlineProgress<RelinkProgress>(r => progress.Report(new ActivityProgress(r.Checked == 0 ? null : (double)r.Checked / Math.Max(1, r.Total), Loc.Format("Verify_RelinkProgress", r.Examined, r.Relinked, r.Total))));
+            var relinked = await maintenance.RelinkMissingAsync(missing, folder, p, ct);
+            finished = true;
+            return new ActivityOutcome(Loc.Format("Verify_Relinked", relinked, missing.Count), relinked > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        });
+        if (finished) await VerifyLibraryAsync();
+    }
+
+    /// <summary>Originals edited with another program: read them again and make their thumbnails again.</summary>
+    [RelayCommand]
+    private async Task RefreshChangedAsync()
+    {
+        if (_lastReport is null) return;
+        var changed = _lastReport.ChangedFiles;
+        var finished = false;
+        await activity.RunAsync(Loc.Get("Verify_RefreshChanged"), async (progress, ct) =>
+        {
+            var p = new InlineProgress<VerificationProgress>(v => progress.Report(new ActivityProgress((double)v.Done / Math.Max(1, v.Total), Loc.Format("Verify_Progress", v.Done, v.Total))));
+            var refreshed = await maintenance.RefreshChangedAsync(changed, p, ct);
+            finished = true;
+            return new ActivityOutcome(Loc.Format("Verify_Refreshed", refreshed, changed.Count), refreshed == changed.Count ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        });
+        if (!finished) return;
+        background.Signal();
         await VerifyLibraryAsync();
     }
 

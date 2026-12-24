@@ -119,7 +119,7 @@ public sealed partial class MemoriesViewModel(
             Cards.Clear();
             IsEmpty = false;
             HasError = true;
-            ErrorMessage = ex.Message;
+            ErrorMessage = ErrorText.For(ex);
         }
         finally
         {

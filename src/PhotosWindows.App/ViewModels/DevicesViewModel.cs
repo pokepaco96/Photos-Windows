@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Devices;
 using PhotosWindows.Domain;
 
@@ -281,7 +282,17 @@ public sealed partial class DevicesViewModel(
         try
         {
             var token = _cts.Token;
-            var result = await Task.Run(() => coordinator.ImportAsync(session, selection, _all, mode, consent, progress, token));
+            PhoneImportResult result;
+            try
+            {
+                result = await Task.Run(() => coordinator.ImportAsync(session, selection, _all, mode, consent, progress, token));
+            }
+            catch (InsufficientSpaceException ex) when (ex.RequiredBytes > 0)
+            {
+                if (!await dialogs.ConfirmAsync(Loc.Get("Space_Title"), Loc.Format("Space_ImportMessage", SelectionActions.FormatBytes(ex.RequiredBytes), SelectionActions.FormatBytes(ex.AvailableBytes)), Loc.Get("Space_Continue"), destructive: true)) throw;
+                result = await Task.Run(() => coordinator.ImportAsync(session, selection, _all, mode, consent, progress, token, allowLowSpace: true));
+            }
+
             ShowResult(result, mode);
             if (result.DeviceLost) await DeviceLostAsync(keepResult: true);
             else if (result.Deleted > 0) await OpenDeviceAsync(SelectedDevice); // the device content changed
@@ -289,7 +300,7 @@ public sealed partial class DevicesViewModel(
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             ResultTitle = Loc.Get("Devices_ResultFailed");
-            ResultMessage = ex.Message;
+            ResultMessage = ErrorText.For(ex);
             ResultSeverity = InfoBarSeverity.Error;
             HasResult = true;
         }
@@ -303,11 +314,11 @@ public sealed partial class DevicesViewModel(
 
     private void ShowResult(PhoneImportResult r, PhoneImportMode mode)
     {
-        ResultTitle = Loc.Get(r.Cancelled ? "Devices_ResultCancelled" : r.DeviceLost ? "Devices_ResultLost" : "Devices_ResultDone");
+        ResultTitle = Loc.Get(r.DiskFull ? "Devices_ResultDiskFull" : r.Cancelled ? "Devices_ResultCancelled" : r.DeviceLost ? "Devices_ResultLost" : "Devices_ResultDone");
         ResultMessage = Loc.Format("Devices_ResultCounts", r.Imported, r.AlreadyInLibrary, r.Failed, r.Unavailable)
             + (mode == PhoneImportMode.DeleteAfterVerifiedCopy ? " " + Loc.Format("Devices_ResultDeleted", r.Deleted, r.Items.Count(i => i is { Verified: true, DeletedFromDevice: false })) : " " + Loc.Get("Devices_ResultKept"))
             + (r.Converted > 0 ? " " + Loc.Format("Devices_ResultConverted", r.Converted) : string.Empty);
-        ResultSeverity = r.Cancelled || r.DeviceLost || r.Failed > 0 || r.Unavailable > 0 || r.Converted > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
+        ResultSeverity = r.DiskFull || r.Cancelled || r.DeviceLost || r.Failed > 0 || r.Unavailable > 0 || r.Converted > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
         ResultLines.Clear();
         foreach (var i in r.Items.Where(i => i.Status is PhoneItemStatus.Failed or PhoneItemStatus.Unavailable || i.FormatMismatch || i.KeptReason is not null || i.DeletedFromDevice).Take(300))
         {

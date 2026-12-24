@@ -98,7 +98,7 @@ public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> 
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Data.Common.DbException)
         {
             logger.LogWarning(ex, "Activity {Title} failed", title);
-            outcome = new ActivityOutcome(Loc.Format("Activity_Failed", ex.Message), InfoBarSeverity.Error);
+            outcome = new ActivityOutcome(Loc.Format("Activity_Failed", ErrorText.For(ex)), InfoBarSeverity.Error);
         }
         finally
         {
