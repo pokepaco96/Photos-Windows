@@ -13,10 +13,11 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.App.ViewModels;
 
 /// <summary>A folder or album card in the albums browser.</summary>
-public sealed partial class AlbumCardViewModel : ObservableObject
+public sealed class AlbumCardViewModel
 {
-    public AlbumCardViewModel(Album album)
+    public AlbumCardViewModel(Album album, LazyPicture cover)
     {
+        Cover = cover;
         Album = album;
         Name = album.Name;
         Subtitle = album.Kind == AlbumKind.Smart ? Loc.Get("Albums_Smart") : Loc.Format("Albums_ItemCount", album.ItemCount);
@@ -25,6 +26,7 @@ public sealed partial class AlbumCardViewModel : ObservableObject
 
     public AlbumCardViewModel(AlbumFolder folder, int childCount)
     {
+        Cover = new LazyPicture(_ => Task.FromResult<ImageSource?>(null));
         Folder = folder;
         Name = folder.Name;
         Subtitle = Loc.Format("Albums_FolderCount", childCount);
@@ -38,8 +40,7 @@ public sealed partial class AlbumCardViewModel : ObservableObject
     public string Glyph { get; }
     public bool IsFolder => Folder is not null;
 
-    [ObservableProperty] public partial ImageSource? Cover { get; set; }
-    [ObservableProperty] public partial bool HasCover { get; set; }
+    public LazyPicture Cover { get; }
 }
 
 public sealed partial class AlbumsViewModel(OrganizationService organization, NavigationService navigation, DialogService dialogs, ThumbnailService thumbnails, ImageLoader images) : ObservableObject
@@ -73,9 +74,7 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
 
         foreach (var a in albums.Where(a => a.FolderId == folderId).OrderBy(a => a.Kind).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            var card = new AlbumCardViewModel(a);
-            Items.Add(card);
-            LoadCoverAsync(card, ct).Forget();
+            Items.Add(new AlbumCardViewModel(a, new LazyPicture(token => LoadCoverAsync(a, token))));
         }
 
         Breadcrumb.Clear();
@@ -95,13 +94,11 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
     /// <summary>The page was left.</summary>
     public void Leave() => _load.Cancel();
 
-    private async Task LoadCoverAsync(AlbumCardViewModel card, CancellationToken ct)
+    private async Task<ImageSource?> LoadCoverAsync(Album album, CancellationToken ct)
     {
-        if (card.Album?.CoverAssetId is not { } cover) return;
+        if (album.CoverAssetId is not { } cover) return null;
         var path = await thumbnails.GetOrCreateAsync(cover, ThumbnailSize.Small, ct);
-        if (path is null) return;
-        card.Cover = await images.FromFileAsync(path, 400, ct);
-        card.HasCover = card.Cover is not null;
+        return path is null ? null : await images.FromFileAsync(path, 400, ct);
     }
 
     public async Task OpenAsync(AlbumCardViewModel card)

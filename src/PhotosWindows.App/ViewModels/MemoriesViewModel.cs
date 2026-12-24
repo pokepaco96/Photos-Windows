@@ -14,7 +14,7 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.App.ViewModels;
 
 /// <summary>One memory card: title, dates, the explanation of why it is shown, and its cover.</summary>
-public sealed partial class MemoryCardViewModel(MemoryCandidate memory, MemoryDescriber describer) : ObservableObject
+public sealed class MemoryCardViewModel(MemoryCandidate memory, MemoryDescriber describer, LazyPicture cover)
 {
     public MemoryCandidate Memory { get; } = memory;
     public string Key => Memory.Key;
@@ -24,7 +24,7 @@ public sealed partial class MemoryCardViewModel(MemoryCandidate memory, MemoryDe
     public string KindName { get; } = describer.KindName(memory.Kind);
     public string AutomationName => $"{Title}, {Subtitle}";
 
-    [ObservableProperty] public partial ImageSource? Cover { get; set; }
+    public LazyPicture Cover { get; } = cover;
 }
 
 /// <summary>A row in Options: a kind or range the user excluded, or a memory they hid. Removing it restores it.</summary>
@@ -99,8 +99,7 @@ public sealed partial class MemoriesViewModel(
             var result = await memories.GetAsync(regenerate, CancellationToken.None);
             if (ct.IsCancellationRequested) return;
             Cards.Clear();
-            foreach (var m in result.Memories) Cards.Add(new MemoryCardViewModel(m, _describer));
-            foreach (var card in Cards) LoadCoverAsync(card, ct).Forget();
+            foreach (var m in result.Memories) Cards.Add(new MemoryCardViewModel(m, _describer, new LazyPicture(token => LoadCoverAsync(m, token))));
             IsEmpty = Cards.Count == 0;
             Summary = IsEmpty ? string.Empty : Loc.Format(result.PeopleUsed ? "Memories_SummaryPeople" : "Memories_Summary", Cards.Count, result.ItemsConsidered);
             if (IsEmpty)
@@ -155,10 +154,10 @@ public sealed partial class MemoriesViewModel(
         NoDecisions = !HasDecisions;
     }
 
-    private async Task LoadCoverAsync(MemoryCardViewModel card, CancellationToken ct)
+    private async Task<ImageSource?> LoadCoverAsync(MemoryCandidate memory, CancellationToken ct)
     {
-        var path = await thumbnails.GetOrCreateAsync(card.Memory.CoverAssetId, ThumbnailSize.Large, ct);
-        if (path is not null) card.Cover = await images.FromFileAsync(path, 720, ct);
+        var path = await thumbnails.GetOrCreateAsync(memory.CoverAssetId, ThumbnailSize.Large, ct);
+        return path is null ? null : await images.FromFileAsync(path, 720, ct);
     }
 
     [RelayCommand]

@@ -55,11 +55,14 @@ internal static class LabOperations
         if (wanted("editor"))
         {
             var small = await renderer.DecodeOrientedAsync(jpeg, FormatFamily.Jpeg, 1600, None);
-            await Measure("editor: move a control", 3, reps * 3, async () =>
+            await Measure("editor: move a control", 10, reps * 3, async () =>
             {
-                // Until 0.2.0 the preview went to the screen as a JPEG that WinUI decoded again.
-                var picture = await renderer.RenderAsync(small, Edit, 1600, EncodeOptions.PreviewJpeg, None);
-                Decode(picture.Encoded);
+#if LAB_BEFORE
+                // The preview went to the screen as a JPEG that WinUI decoded again.
+                Decode((await renderer.RenderAsync(small, Edit, 1600, EncodeOptions.PreviewJpeg, None)).Encoded);
+#else
+                Show(await renderer.RenderPixelsAsync(small, Edit, 1600, None));
+#endif
             });
         }
 
@@ -67,8 +70,11 @@ internal static class LabOperations
         {
             await Measure("viewer: open 12 MP, not cached", 2, reps, async () =>
             {
-                var picture = await renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditRecipe.Identity, 2048, EncodeOptions.ThumbnailJpeg, None);
-                Decode(picture.Encoded);
+#if LAB_BEFORE
+                Decode((await renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditRecipe.Identity, 2048, EncodeOptions.ThumbnailJpeg, None)).Encoded);
+#else
+                Show(await renderer.RenderPixelsAsync(jpeg, FormatFamily.Jpeg, EditRecipe.Identity, 2048, None)); // the copy for the cache is made later
+#endif
             });
         }
 
@@ -80,11 +86,18 @@ internal static class LabOperations
         if (wanted("thumb")) await Measure("grid thumbnail of 12 MP", 3, reps * 2, () => renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditRecipe.Identity, 360, EncodeOptions.ThumbnailJpeg, None));
     }
 
+#if LAB_BEFORE
     private static void Decode(byte[] jpeg)
     {
         using var bitmap = SKBitmap.Decode(jpeg);
         if (bitmap is null) throw new InvalidOperationException("The preview could not be read back.");
     }
+#else
+    private static readonly byte[] Screen = GC.AllocateUninitializedArray<byte>(2048 * 2048 * 4);
+
+    /// <summary>What a WriteableBitmap needs: the pixels copied into it.</summary>
+    private static void Show(RasterImage picture) => picture.Pixels.CopyTo(Screen, 0);
+#endif
 
     private static string TwelveMegapixels(string data)
     {
@@ -150,17 +163,20 @@ internal static class LabOperations
     {
         const int Count = 300;
         var photos = Copies(data, Count);
-        for (var i = 0; i < reps; i++)
+        foreach (var (name, freePc) in new[] { ("PC in use", false), ("nobody at the PC", true) })
         {
-            await using var host = await Host.CreateAsync(work);
-            await host.Get<ImportService>().ImportAsync(new ImportRequest([photos], ImportMode.AddInPlace, true), null, None);
-            var thumbnails = host.Get<ThumbnailService>();
-            var start = Stopwatch.GetTimestamp();
-            while (await thumbnails.ProcessPendingAsync(200, None) > 0)
+            for (var i = 0; i < reps; i++)
             {
-            }
+                await using var host = await Host.CreateAsync(work, freePc);
+                await host.Get<ImportService>().ImportAsync(new ImportRequest([photos], ImportMode.AddInPlace, true), null, None);
+                var thumbnails = host.Get<ThumbnailService>();
+                var start = Stopwatch.GetTimestamp();
+                while (await thumbnails.ProcessPendingAsync(200, None) > 0)
+                {
+                }
 
-            Add($"{Count} background thumbnails of 12 MP", start);
+                Add($"{Count} background thumbnails of 12 MP, {name}", start);
+            }
         }
     }
 
@@ -201,13 +217,20 @@ internal static class LabOperations
     }
 
     /// <summary>The app's services on a new, empty library.</summary>
+#if !LAB_BEFORE
+    private sealed class FreePc : IPcActivity
+    {
+        public bool IsFree => true;
+    }
+#endif
+
     private sealed class Host(ServiceProvider services, LibraryInfo library) : IAsyncDisposable
     {
         public LibraryInfo Library { get; } = library;
 
         public T Get<T>() where T : notnull => services.GetRequiredService<T>();
 
-        public static async Task<Host> CreateAsync(string work)
+        public static async Task<Host> CreateAsync(string work, bool freePc = false)
         {
             var root = Path.Combine(work, "lab-" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(root);
@@ -215,6 +238,9 @@ internal static class LabOperations
             s.AddLogging(b => b.SetMinimumLevel(LogLevel.Error));
             s.AddPhotosWindowsCore(new DefaultAppPaths(Path.Combine(root, "appdata")));
             s.AddPhotosWindowsImaging();
+#if !LAB_BEFORE
+            if (freePc) s.AddSingleton<IPcActivity, FreePc>();
+#endif
             var provider = s.BuildServiceProvider();
             return new Host(provider, await provider.GetRequiredService<LibraryManager>().CreateAsync(root, "Lab", None));
         }

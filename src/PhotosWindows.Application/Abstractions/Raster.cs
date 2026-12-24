@@ -31,6 +31,9 @@ public sealed class RasterImage
 
     /// <summary>Colour space of <see cref="Pixels"/> when it is not sRGB: the renderer converts them.</summary>
     public ColorProfile? Profile { get; init; }
+
+    /// <summary>Known to have no transparency at all; false when nobody has looked.</summary>
+    public bool IsOpaque { get; init; }
 }
 
 /// <summary>A rectangle of whole pixels.</summary>

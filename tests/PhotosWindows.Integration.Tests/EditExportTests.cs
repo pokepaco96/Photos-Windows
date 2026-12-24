@@ -68,7 +68,7 @@ public class EditExportTests
     {
         var (host, id, _) = await SeedAsync();
         await using var __ = host;
-        Assert.Equal(1, await host.Thumbnails.ProcessPendingAsync(10, CancellationToken.None) - 1); // thumb + perceptual hash
+        Assert.Equal(1, await host.Thumbnails.ProcessPendingAsync(10, CancellationToken.None)); // the thumbnail and its perceptual hash, in one step
         var summary = (await host.AllAsync()).Single();
         Assert.Equal(ThumbnailState.Ready, summary.ThumbnailState);
         var path = host.Thumbnails.TryGetCached(summary, ThumbnailSize.Small);

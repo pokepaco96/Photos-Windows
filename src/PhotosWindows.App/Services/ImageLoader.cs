@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PhotosWindows.Application.Abstractions;
 using Windows.Graphics.Imaging;
@@ -78,6 +79,8 @@ public sealed class ImageLoader(UiThread ui)
     {
         using var bitmap = await Task.Run(() =>
         {
+            // Without transparency both ways of storing it are the same bytes.
+            if (image.IsOpaque) return SoftwareBitmap.CreateCopyFromBuffer(image.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, image.Width, image.Height, BitmapAlphaMode.Premultiplied);
             var straight = SoftwareBitmap.CreateCopyFromBuffer(image.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, image.Width, image.Height, BitmapAlphaMode.Straight);
             try
             {
@@ -91,6 +94,19 @@ public sealed class ImageLoader(UiThread ui)
         var source = new SoftwareBitmapSource();
         await source.SetBitmapAsync(bitmap);
         return source;
+    }
+
+    /// <summary>
+    /// The same for a picture that changes many times a second (the editor): the pixels go into the bitmap that is already on
+    /// screen when it has the same size, so nothing is created for each change. Call it on the UI thread.
+    /// </summary>
+    public static async Task<ImageSource> UpdateAsync(ImageSource? shown, RasterImage image)
+    {
+        if (!image.IsOpaque) return await FromPixelsAsync(image);
+        var bitmap = shown is WriteableBitmap same && (same.PixelWidth, same.PixelHeight) == (image.Width, image.Height) ? same : new WriteableBitmap(image.Width, image.Height);
+        image.Pixels.CopyTo(bitmap.PixelBuffer);
+        bitmap.Invalidate();
+        return bitmap;
     }
 
     public static void TryDelete(string path)

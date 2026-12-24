@@ -139,6 +139,7 @@ public sealed partial class ViewerViewModel(
         var forward = index >= Index;
         // The photo being prepared in advance is the one to show: let it go on. Any other is no longer wanted.
         if (_prefetching != _ids[index]) _prefetch?.Cancel();
+        var prepared = TakePrepared(_ids[index]);
         var loadId = ++_loadId;
         var timing = new LoadTiming(loadId);
         Index = index;
@@ -181,7 +182,14 @@ public sealed partial class ViewerViewModel(
             // 1. Whatever is already cached, best first: no decoding at all.
             if (IsPhoto)
             {
-                if (await TryShowCachedAsync(asset, ThumbnailSize.Large, cts.Token)) timing.Mark("large-cached");
+                if (prepared is not null)
+                {
+                    _shownLongSide = (int)ThumbnailSize.Large;
+                    SetImage(prepared.Source, "Preview", prepared.Size);
+                    prepared = null; // on screen: no longer ours to release
+                    timing.Mark("prepared");
+                }
+                else if (await TryShowCachedAsync(asset, ThumbnailSize.Large, cts.Token)) timing.Mark("large-cached");
                 else if (await TryShowCachedAsync(asset, ThumbnailSize.Small, cts.Token)) timing.Mark("small-cached");
             }
 
@@ -209,7 +217,7 @@ public sealed partial class ViewerViewModel(
             if (_shownLongSide < (int)ThumbnailSize.Large)
             {
                 LoadingMessage = Loc.Get(IsHeif(asset) ? "Viewer_DecodingHeic" : "Viewer_LoadingPreview");
-                var largeTask = thumbnails.GetOrCreateAsync(asset.Id, ThumbnailSize.Large, ThumbnailPriority.Viewer, cts.Token);
+                var largeTask = thumbnails.OpenLargeAsync(asset.Id, cts.Token);
                 if (Image is null)
                 {
                     // Nothing cached at all: ask for the grid-size thumbnail on the viewer's second slot at the same time.
@@ -219,9 +227,11 @@ public sealed partial class ViewerViewModel(
                     if (Image is not null) timing.Mark("small");
                 }
 
-                var path = await largeTask;
+                var large = await largeTask;
                 timing.Mark("large");
-                if (path is not null) await ShowFileAsync(path, (int)ThumbnailSize.Large, target <= (int)ThumbnailSize.Large ? "Ready" : "Preview", cts.Token);
+                var state = target <= (int)ThumbnailSize.Large ? "Ready" : "Preview";
+                if (large.Pixels is { } pixels) await ShowPixelsAsync(pixels, (int)ThumbnailSize.Large, state, cts.Token);
+                else if (large.Path is { } path) await ShowFileAsync(path, (int)ThumbnailSize.Large, state, cts.Token);
                 else if (Image is null) throw new MediaDecodeException(Loc.Get(IsHeif(asset) ? "Viewer_HeicFailed" : "Viewer_LoadFailed"));
             }
             else if (target <= _shownLongSide)
@@ -261,6 +271,7 @@ public sealed partial class ViewerViewModel(
         }
         finally
         {
+            prepared?.Release();
             if (_cts == cts)
             {
                 IsLoading = false;
@@ -276,6 +287,23 @@ public sealed partial class ViewerViewModel(
 
     private CancellationTokenSource? _prefetch;
     private long? _prefetching;
+    private PreparedPicture? _prepared;
+
+    /// <summary>The next photo, decoded and ready to be put on screen.</summary>
+    private sealed record PreparedPicture(long AssetId, ImageSource Source, (int Width, int Height) Size)
+    {
+        public void Release() => (Source as IDisposable)?.Dispose();
+    }
+
+    /// <summary>The prepared picture if it is of this photo. One of another photo is released.</summary>
+    private PreparedPicture? TakePrepared(long assetId)
+    {
+        var prepared = _prepared;
+        _prepared = null;
+        if (prepared?.AssetId == assetId) return prepared;
+        prepared?.Release();
+        return null;
+    }
 
     /// <summary>
     /// Prepares the photo the user will probably see next (the following one in the direction they are going) once they
@@ -300,7 +328,18 @@ public sealed partial class ViewerViewModel(
             var asset = await assets.GetAsync(assetId, ct);
             if (asset is not { MediaType: MediaType.Photo, IsInTrash: false }) return;
             _prefetching = assetId;
-            await thumbnails.GetOrCreateAsync(assetId, ThumbnailSize.Large, ThumbnailPriority.Viewer, ct);
+            var large = await thumbnails.OpenLargeAsync(assetId, ct);
+            PreparedPicture? prepared = null;
+            if (large.Pixels is { } pixels) prepared = new PreparedPicture(assetId, await ImageLoader.FromPixelsAsync(pixels), (pixels.Width, pixels.Height));
+            else if (large.Path is { } path && await images.FromFileAsync(path, 0, ct) is { } bitmap) prepared = new PreparedPicture(assetId, bitmap, (bitmap.PixelWidth, bitmap.PixelHeight));
+            if (ct.IsCancellationRequested || _ids[Index] == assetId)
+            {
+                prepared?.Release(); // the user went on, or is looking at it already
+                return;
+            }
+
+            TakePrepared(assetId)?.Release();
+            _prepared = prepared;
         }
         catch (OperationCanceledException)
         {
@@ -462,7 +501,7 @@ public sealed partial class ViewerViewModel(
     /// Generates the small thumbnail and shows it, unless the large preview is ready first. Failures are ignored: the
     /// large preview (or its error) decides what the viewer ends with.
     /// </summary>
-    private async Task ShowQuickPreviewAsync(Asset asset, Task<string?> largeTask, CancellationToken ct)
+    private async Task ShowQuickPreviewAsync(Asset asset, Task largeTask, CancellationToken ct)
     {
         if (IsHeif(asset))
         {
@@ -534,6 +573,27 @@ public sealed partial class ViewerViewModel(
         return true;
     }
 
+    private async Task ShowPixelsAsync(RasterImage pixels, int longSide, string state, CancellationToken ct, bool preserveView = false)
+    {
+        var bitmap = await ImageLoader.FromPixelsAsync(pixels);
+        if (ct.IsCancellationRequested)
+        {
+            bitmap.Dispose();
+            ct.ThrowIfCancellationRequested();
+        }
+
+        _shownLongSide = longSide;
+        PreserveView = preserveView;
+        try
+        {
+            SetImage(bitmap, state, (pixels.Width, pixels.Height));
+        }
+        finally
+        {
+            PreserveView = false;
+        }
+    }
+
     private static void TryDelete(string path)
     {
         try
@@ -548,15 +608,22 @@ public sealed partial class ViewerViewModel(
 
     /// <summary>
     /// The state applies only once WinUI has decoded the image: a bitmap that already has pixels (SetSourceAsync has
-    /// finished) counts at once — WinUI does not raise ImageOpened for those (UI run #56) — otherwise ImageOpened does.
-    /// A source that is set but not decoded never counts as shown.
+    /// finished, or it was made from pixels, and then <paramref name="size"/> says how many) counts at once — WinUI does not
+    /// raise ImageOpened for those (UI run #56) — otherwise ImageOpened does. A source that is set but not decoded never
+    /// counts as shown.
     /// </summary>
-    private void SetImage(ImageSource? image, string stateWhenOpened)
+    private void SetImage(ImageSource? image, string stateWhenOpened, (int Width, int Height)? size = null)
     {
         _stateWhenOpened = stateWhenOpened;
+        ImageSize = size ?? (image is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: > 0, PixelHeight: > 0 } bitmap ? (bitmap.PixelWidth, bitmap.PixelHeight) : null);
+        var old = Image;
         Image = image;
-        if (image is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }) ApplyOpenedState();
+        if (old != image) (old as IDisposable)?.Dispose(); // its pixels are not freed until much later otherwise
+        if (ImageSize is not null) ApplyOpenedState();
     }
+
+    /// <summary>Pixels of <see cref="Image"/>; null when there is none or it is not decoded yet.</summary>
+    public (int Width, int Height)? ImageSize { get; private set; }
 
     private void ApplyOpenedState()
     {
@@ -569,14 +636,14 @@ public sealed partial class ViewerViewModel(
 
         // Wait for the app-wide render slot; the slot is given back only when the render has really finished.
         await RenderSlot.WaitAsync(ct);
-        Task<RenderedImage?> running;
+        Task<RasterImage?> running;
         try
         {
             // Off the UI thread: the catalog lookups and the WIC StorageFile call must not run (and pump) on it.
             // Viewer priority at the process-wide limit on heavy (HEIF/AVIF) decodes.
             running = Task.Run(() =>
             {
-                using (HeavyDecodeGate.Use(DecodePriority.Viewer)) return editing.RenderFromOriginalAsync(asset.Id, recipe, longSide, EncodeOptions.PreviewJpeg, ct);
+                using (HeavyDecodeGate.Use(DecodePriority.Viewer)) return editing.RenderFromOriginalAsync(asset.Id, recipe, longSide, ct);
             }, CancellationToken.None);
         }
         catch
@@ -595,18 +662,7 @@ public sealed partial class ViewerViewModel(
             return;
         }
 
-        var bitmap = await ImageLoader.FromBytesAsync(rendered.Encoded, 0);
-        ct.ThrowIfCancellationRequested();
-        _shownLongSide = longSide;
-        PreserveView = preserveView;
-        try
-        {
-            SetImage(bitmap, "Ready");
-        }
-        finally
-        {
-            PreserveView = false;
-        }
+        await ShowPixelsAsync(rendered, longSide, "Ready", ct, preserveView);
     }
 
     /// <summary>Background thumbnail work yields while the viewer loads and for a few seconds after (the user may go on).</summary>
@@ -914,6 +970,7 @@ public sealed partial class ViewerViewModel(
         _cts?.Cancel();
         ClearDetail();
         _prefetch?.Cancel();
+        TakePrepared(0);
         _idle?.Cancel();
         _foreground?.Dispose();
         _foreground = null;

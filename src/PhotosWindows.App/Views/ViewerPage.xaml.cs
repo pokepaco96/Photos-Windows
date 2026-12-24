@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
@@ -256,9 +255,7 @@ public sealed partial class ViewerPage : Page
         var rotated = ViewModel.ViewRotation % 2 == 1;
         // Read the view model, not Photo.Source: x:Bind may not have pushed the new image yet when this runs from
         // PropertyChanged, which sized the next photo with the previous one's dimensions (UI run #14).
-        var (iw, ih) = ViewModel.Image is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 } bitmap
-            ? (bitmap.PixelWidth, (double)bitmap.PixelHeight)
-            : (rotated ? h : w, rotated ? w : h);
+        var (iw, ih) = ViewModel.ImageSize is { } size ? (size.Width, (double)size.Height) : (rotated ? h : w, rotated ? w : h);
         var (visualW, visualH) = rotated ? (ih, iw) : (iw, ih);
         var scale = Math.Min(w / visualW, h / visualH);
         var pw = iw * scale;

@@ -27,6 +27,8 @@ public sealed partial class MemoriesPage : Page
     private void OnCardContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not MemoryCardViewModel card) return;
+        if (args.InRecycleQueue) card.Cover.Hide();
+        else card.Cover.Show();
         AutomationProperties.SetName(args.ItemContainer, card.AutomationName);
         AutomationProperties.SetAutomationId(args.ItemContainer, "Memory_" + card.Key);
     }

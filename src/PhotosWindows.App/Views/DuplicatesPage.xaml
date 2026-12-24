@@ -27,17 +27,20 @@
                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                 <Button HorizontalAlignment="Right" x:Uid="Duplicates_NotDuplicates" AutomationProperties.AutomationId="Duplicates_NotDuplicates" Content="Not duplicates" Click="OnDismiss" Tag="{x:Bind}" />
                             </Grid>
-                            <ItemsRepeater ItemsSource="{x:Bind Candidates}">
-                                <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="12" /></ItemsRepeater.Layout>
+                            <!-- In rows: on one line, the photos that did not fit in the window could not be reached. -->
+                            <ItemsRepeater ItemsSource="{x:Bind Candidates}" ElementPrepared="OnCandidatePrepared" ElementClearing="OnCandidateClearing">
+                                <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="232" MinColumnSpacing="12" MinRowSpacing="12" /></ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="vm:DuplicateCandidateViewModel">
-                                        <StackPanel Width="220" Spacing="4">
+                                        <!-- Every text takes one line: the layout gives all the photos the height of the first. -->
+                                        <StackPanel Width="232" Spacing="4">
                                             <Grid Height="160" CornerRadius="6" Background="{ThemeResource TilePlaceholderBrush}">
-                                                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="Uniform" />
+                                                <Image Source="{x:Bind Picture.Source, Mode=OneWay}" Stretch="Uniform" />
                                             </Grid>
-                                            <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind Details}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.75" TextWrapping="Wrap" />
-                                            <TextBlock Text="{x:Bind Path}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.6" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                            <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <TextBlock Text="{x:Bind Details}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.75" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <TextBlock Text="{x:Bind Date}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.75" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <TextBlock Text="{x:Bind Path}" ToolTipService.ToolTip="{x:Bind Path}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.75" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" IsTextSelectionEnabled="True" />
                                             <Button x:Uid="Duplicates_KeepThis" AutomationProperties.AutomationId="Duplicates_KeepThis" Content="Keep this one" Click="OnKeep" Tag="{x:Bind}" />
                                         </StackPanel>
                                     </DataTemplate>

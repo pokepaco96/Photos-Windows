@@ -12,27 +12,24 @@ using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.ViewModels;
 
-public sealed partial class DuplicateCandidateViewModel(Asset asset, string path, DuplicateGroupViewModel group) : ObservableObject
+public sealed class DuplicateCandidateViewModel(Asset asset, string path, DuplicateGroupViewModel group, LazyPicture picture)
 {
     public Asset Asset { get; } = asset;
     public DuplicateGroupViewModel Group { get; } = group;
     public string Title => Asset.FileName;
-    public string Details => string.Join(" · ",
-        Asset.PixelWidth > 0 ? $"{Asset.DisplaySize.Width} × {Asset.DisplaySize.Height}" : "—",
-        SelectionActions.FormatBytes(Asset.FileSize),
-        Asset.CaptureDate.LocalDateTime.ToString("g", CultureInfo.CurrentCulture));
+    public string Details => $"{(Asset.PixelWidth > 0 ? $"{Asset.DisplaySize.Width} × {Asset.DisplaySize.Height}" : "—")} · {SelectionActions.FormatBytes(Asset.FileSize)}";
+    public string Date => Asset.CaptureDate.LocalDateTime.ToString("g", CultureInfo.CurrentCulture);
     public string Path { get; } = path;
-
-    [ObservableProperty] public partial ImageSource? Thumbnail { get; set; }
+    public LazyPicture Picture { get; } = picture;
 }
 
 public sealed class DuplicateGroupViewModel
 {
-    public DuplicateGroupViewModel(DuplicateGroup group, Func<AssetFile?, string> resolve, IReadOnlyDictionary<long, AssetFile?> files)
+    public DuplicateGroupViewModel(DuplicateGroup group, Func<AssetFile?, string> resolve, IReadOnlyDictionary<long, AssetFile?> files, Func<long, LazyPicture> picture)
     {
         Group = group;
         Title = group.Kind == DuplicateKind.Exact ? Loc.Get("Duplicates_Exact") : Loc.Format("Duplicates_Similar", group.MaxDistance);
-        foreach (var a in group.Assets) Candidates.Add(new DuplicateCandidateViewModel(a, resolve(files[a.Id]), this));
+        foreach (var a in group.Assets) Candidates.Add(new DuplicateCandidateViewModel(a, resolve(files[a.Id]), this, picture(a.Id)));
     }
 
     public DuplicateGroup Group { get; }
@@ -71,9 +68,7 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
             Groups.Clear();
             foreach (var g in found)
             {
-                var vm = new DuplicateGroupViewModel(g, f => f is null || context.Current is null ? string.Empty : context.Current.Resolve(f), files);
-                Groups.Add(vm);
-                foreach (var c in vm.Candidates) LoadThumbAsync(c, ct).Forget();
+                Groups.Add(new DuplicateGroupViewModel(g, f => f is null || context.Current is null ? string.Empty : context.Current.Resolve(f), files, id => new LazyPicture(token => LoadThumbAsync(id, token))));
             }
 
             IsEmpty = Groups.Count == 0;
@@ -87,10 +82,10 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
     /// <summary>The page was left: the search and its thumbnails stop.</summary>
     public void Leave() => _load.Cancel();
 
-    private async Task LoadThumbAsync(DuplicateCandidateViewModel c, CancellationToken ct)
+    private async Task<ImageSource?> LoadThumbAsync(long id, CancellationToken ct)
     {
-        var path = await thumbnails.GetOrCreateAsync(c.Asset.Id, ThumbnailSize.Small, ct);
-        if (path is not null) c.Thumbnail = await images.FromFileAsync(path, 360, ct);
+        var path = await thumbnails.GetOrCreateAsync(id, ThumbnailSize.Small, ct);
+        return path is null ? null : await images.FromFileAsync(path, 360, ct);
     }
 
     [RelayCommand]

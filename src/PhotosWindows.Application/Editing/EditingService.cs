@@ -56,16 +56,16 @@ public sealed class EditingService
         return await _renderer.DecodeOrientedAsync(path, family, maxLongSide, ct).ConfigureAwait(false);
     }
 
-    public Task<RenderedImage> RenderPreviewAsync(RasterImage source, EditRecipe recipe, int maxLongSide, CancellationToken ct) =>
-        _renderer.RenderAsync(source, recipe, maxLongSide, EncodeOptions.PreviewJpeg, ct);
+    public Task<RasterImage> RenderPreviewAsync(RasterImage source, EditRecipe recipe, int maxLongSide, CancellationToken ct) =>
+        _renderer.RenderPixelsAsync(source, recipe, maxLongSide, ct);
 
-    /// <summary>Full-quality render from the original (viewer at large sizes and export).</summary>
-    public async Task<RenderedImage?> RenderFromOriginalAsync(long assetId, EditRecipe recipe, int? maxLongSide, EncodeOptions encode, CancellationToken ct)
+    /// <summary>Full-quality render from the original (viewer at large sizes).</summary>
+    public async Task<RasterImage?> RenderFromOriginalAsync(long assetId, EditRecipe recipe, int? maxLongSide, CancellationToken ct)
     {
         var path = await ResolveOriginalAsync(assetId, ct).ConfigureAwait(false);
         if (path is null) return null;
         var family = MediaFormats.FromExtension(path)?.Family ?? FormatFamily.Unknown;
-        return await _renderer.RenderAsync(path, family, recipe, maxLongSide, encode, ct).ConfigureAwait(false);
+        return await _renderer.RenderPixelsAsync(path, family, recipe, maxLongSide, ct).ConfigureAwait(false);
     }
 
     /// <summary>Part of the finished picture at the detail it would have with <paramref name="wholeLongSide"/> pixels. Null if the file is unavailable.</summary>

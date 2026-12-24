@@ -39,8 +39,8 @@
                             </MenuFlyout>
                         </StackPanel.ContextFlyout>
                         <Grid Height="190" CornerRadius="8" Background="{ThemeResource TilePlaceholderBrush}">
-                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="40" Opacity="0.5" Visibility="{x:Bind conv:Bind.Collapsed(HasCover), Mode=OneWay}" />
-                            <Image Source="{x:Bind Cover, Mode=OneWay}" Stretch="UniformToFill" />
+                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="40" Opacity="0.5" Visibility="{x:Bind conv:Bind.Collapsed(Cover.IsLoaded), Mode=OneWay}" />
+                            <Image Source="{x:Bind Cover.Source, Mode=OneWay}" Stretch="UniformToFill" />
                         </Grid>
                         <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" />

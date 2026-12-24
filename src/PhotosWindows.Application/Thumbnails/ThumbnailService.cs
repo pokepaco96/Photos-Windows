@@ -48,6 +48,8 @@ public sealed class ThumbnailService
     private readonly Lane _interactive;
     private readonly Lane _background;
     private readonly int _parallelism;
+    private readonly IPcActivity? _pc;
+    private readonly SemaphoreSlim _backgroundVideos;
     private readonly Lock _gate = new();
     private readonly Dictionary<(string Path, ThumbnailPriority Lane), Generation> _inFlight = [];
     private readonly ConcurrentDictionary<string, byte> _overdue = new(StringComparer.Ordinal);
@@ -68,7 +70,7 @@ public sealed class ThumbnailService
     internal TimeSpan SlotWriteOff { get; set; } = TimeSpan.FromMinutes(5);
 
     public ThumbnailService(ILibraryContext context, IAssetRepository assets, IEditRepository edits, IImageRenderer renderer, IPerceptualHasher hasher,
-        IEnumerable<IVideoFrameExtractor> videoFrames, ISettingsStore settings, ILogger<ThumbnailService> logger)
+        IEnumerable<IVideoFrameExtractor> videoFrames, ISettingsStore settings, ILogger<ThumbnailService> logger, IPcActivity? pc = null)
     {
         _context = context;
         _assets = assets;
@@ -77,10 +79,14 @@ public sealed class ThumbnailService
         _hasher = hasher;
         _videoFrames = videoFrames.FirstOrDefault();
         _logger = logger;
-        _parallelism = Math.Clamp(settings.Load().MaxBackgroundWorkers, 1, 8);
+        var workers = settings.Load().MaxBackgroundWorkers;
+        _parallelism = Math.Clamp(workers, 1, 8);
+        // Someone who asked for fewer workers than usual always has those.
+        _pc = workers >= new AppSettings().MaxBackgroundWorkers ? pc : null;
+        _backgroundVideos = new SemaphoreSlim(_parallelism);
         _viewer = new Lane(2, DecodePriority.Viewer);
         _interactive = new Lane(Math.Max(2, _parallelism), DecodePriority.Interactive);
-        _background = new Lane(_parallelism, DecodePriority.Background);
+        _background = new Lane(_pc is null ? _parallelism : Math.Max(_parallelism, Environment.ProcessorCount), DecodePriority.Background);
     }
 
     private sealed class Lane(int capacity, DecodePriority priority)
@@ -102,6 +108,9 @@ public sealed class ThumbnailService
     private sealed class Generation
     {
         public TaskCompletionSource<string?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>The finished picture, before the copy for the cache is written. Only when the first caller asked for it.</summary>
+        public TaskCompletionSource<RasterImage> Pixels { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationTokenSource Cancel { get; } = new();
         public int Waiters;
     }
@@ -252,6 +261,13 @@ public sealed class ThumbnailService
     public Task<string?> GetOrCreateAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken) =>
         GetOrCreateCoreAsync(assetId, size, priority, cancellationToken);
 
+    /// <summary>
+    /// The large picture for the viewer. When it has to be made, its pixels are given as soon as they exist: writing the copy
+    /// for the cache, reading it and decoding it again took a third of the wait. That copy is always finished afterwards.
+    /// </summary>
+    public Task<LargePicture> OpenLargeAsync(long assetId, CancellationToken cancellationToken) =>
+        Task.Run(() => FindOrMakeAsync(assetId, ThumbnailSize.Large, ThumbnailPriority.Viewer, true, cancellationToken), CancellationToken.None);
+
     /// <summary>Slots currently taken in the interactive and background lanes (diagnostics and tests).</summary>
     public (int Interactive, int Background) BusyWorkers => (_interactive.Busy, _background.Busy);
 
@@ -280,14 +296,17 @@ public sealed class ThumbnailService
             : Task.Run(() => GetOrCreateOffUiAsync(assetId, size, priority, cancellationToken), CancellationToken.None);
     }
 
-    private async Task<string?> GetOrCreateOffUiAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken)
+    private async Task<string?> GetOrCreateOffUiAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken) =>
+        (await FindOrMakeAsync(assetId, size, priority, false, cancellationToken).ConfigureAwait(false)).Path;
+
+    private async Task<LargePicture> FindOrMakeAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, bool pixels, CancellationToken cancellationToken)
     {
         // The request can wait a long time in its lane. Asset ids repeat between libraries: if the user opened another
         // one meanwhile, it went on with that library's photo of the same id and cached it as this one's thumbnail.
-        if (_context.Current is not { } library) return null;
+        if (_context.Current is not { } library) return default;
         using var pin = _context.Pin(library);
         var asset = await _assets.GetAsync(assetId, cancellationToken).ConfigureAwait(false);
-        if (asset is null) return null;
+        if (asset is null) return default;
         var recipe = asset.HasEdits ? (await _edits.GetAsync(assetId, cancellationToken).ConfigureAwait(false)) : null;
         var version = recipe?.Version ?? 0;
         var path = PathFor(asset.Uid, size, version);
@@ -298,11 +317,11 @@ public sealed class ThumbnailService
             // Already made, but the catalog does not know (it was restored from an older copy): without this the background
             // pass found it pending again and again and never finished.
             if (size == ThumbnailSize.Small && asset.ThumbnailState != ThumbnailState.Ready) await _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Ready, CancellationToken.None).ConfigureAwait(false);
-            return path;
+            return new LargePicture(null, path);
         }
 
         // A decode of this file is still running past the timeout: do not start a second one.
-        if (_overdue.ContainsKey(path)) return null;
+        if (_overdue.ContainsKey(path)) return default;
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = (path, priority);
@@ -320,11 +339,16 @@ public sealed class ThumbnailService
             generation.Waiters++;
         }
 
-        if (start) _ = RunGenerationAsync(generation, key, asset, recipe?.Recipe ?? EditRecipe.Identity, size, path, LaneFor(priority));
+        if (start) _ = RunGenerationAsync(generation, key, asset, recipe?.Recipe ?? EditRecipe.Identity, size, path, LaneFor(priority), pixels);
 
         try
         {
-            return await generation.Result.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (pixels && await Task.WhenAny(generation.Pixels.Task, generation.Result.Task).WaitAsync(cancellationToken).ConfigureAwait(false) == generation.Pixels.Task)
+            {
+                return new LargePicture(await generation.Pixels.Task.ConfigureAwait(false), null);
+            }
+
+            return new LargePicture(null, await generation.Result.Task.WaitAsync(cancellationToken).ConfigureAwait(false));
         }
         finally
         {
@@ -340,7 +364,8 @@ public sealed class ThumbnailService
     {
         lock (_gate)
         {
-            if (--generation.Waiters > 0 || generation.Result.Task.IsCompleted) return;
+            // Once the picture is made, writing its copy takes less than making it again another day.
+            if (--generation.Waiters > 0 || generation.Result.Task.IsCompleted || generation.Pixels.Task.IsCompleted) return;
             if (_inFlight.TryGetValue(key, out var current) && ReferenceEquals(current, generation)) _inFlight.Remove(key);
         }
 
@@ -354,12 +379,21 @@ public sealed class ThumbnailService
         }
     }
 
-    private async Task RunGenerationAsync(Generation generation, (string Path, ThumbnailPriority) key, Asset asset, EditRecipe recipe, ThumbnailSize size, string path, Lane lane)
+    private async Task RunGenerationAsync(Generation generation, (string Path, ThumbnailPriority) key, Asset asset, EditRecipe recipe, ThumbnailSize size, string path, Lane lane, bool pixels)
     {
         var token = generation.Cancel.Token;
+        // Frames of videos come from Windows, which handles few at a time: a free PC does not ask for more of them at once.
+        var video = lane == _background && asset.MediaType == MediaType.Video;
+        var waited = false;
         try
         {
-            var result = await RunInLaneAsync(lane, ct => GenerateInSlotAsync(asset, recipe, size, path, lane == _background, ct), token, () =>
+            if (video)
+            {
+                await _backgroundVideos.WaitAsync(token).ConfigureAwait(false);
+                waited = true;
+            }
+
+            var result = await RunInLaneAsync(lane, ct => GenerateInSlotAsync(asset, recipe, size, path, lane == _background, pixels ? generation.Pixels : null, ct), token, () =>
             {
                 _logger.LogWarning("Thumbnail for asset {Id} still running after {Timeout} s; it keeps its worker slot and is not started again", asset.Id, GenerationTimeout.TotalSeconds);
                 if (size == ThumbnailSize.Small) _ = _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Failed, CancellationToken.None);
@@ -381,6 +415,7 @@ public sealed class ThumbnailService
         }
         finally
         {
+            if (waited) _backgroundVideos.Release();
             lock (_gate)
             {
                 if (_inFlight.TryGetValue(key, out var current) && ReferenceEquals(current, generation)) _inFlight.Remove(key);
@@ -514,12 +549,12 @@ public sealed class ThumbnailService
 
     private void Record(string kind, long ms) => _workStats.AddOrUpdate(kind, (1, ms), (_, v) => (v.Count + 1, v.Ms + ms));
 
-    private async Task<string?> GenerateInSlotAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, string path, bool background, CancellationToken ct)
+    private async Task<string?> GenerateInSlotAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, string path, bool background, TaskCompletionSource<RasterImage>? pixels, CancellationToken ct)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            return await GenerateInSlotCoreAsync(asset, recipe, size, path, background, ct).ConfigureAwait(false);
+            return await GenerateInSlotCoreAsync(asset, recipe, size, path, background, pixels, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -527,7 +562,7 @@ public sealed class ThumbnailService
         }
     }
 
-    private async Task<string?> GenerateInSlotCoreAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, string path, bool background, CancellationToken ct)
+    private async Task<string?> GenerateInSlotCoreAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, string path, bool background, TaskCompletionSource<RasterImage>? pixels, CancellationToken ct)
     {
         try
         {
@@ -558,6 +593,12 @@ public sealed class ThumbnailService
             {
                 rendered = await RenderHeavyInBackgroundAsync(source, family, size, ct).ConfigureAwait(false);
             }
+            else if (pixels is not null)
+            {
+                var picture = await _renderer.RenderPixelsAsync(source, family, recipe, (int)size, ct).ConfigureAwait(false);
+                pixels.TrySetResult(picture);
+                rendered = await _renderer.EncodeAsync(picture, EncodeOptions.ThumbnailJpeg, CancellationToken.None).ConfigureAwait(false);
+            }
             else
             {
                 rendered = await _renderer.RenderAsync(source, family, recipe, (int)size, EncodeOptions.ThumbnailJpeg, ct).ConfigureAwait(false);
@@ -577,7 +618,8 @@ public sealed class ThumbnailService
             DeleteStaleVersions(path, asset.Uid, size);
             if (size == ThumbnailSize.Small)
             {
-                await _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Ready, CancellationToken.None).ConfigureAwait(false);
+                var hash = background && asset is { MediaType: MediaType.Photo, HasEdits: false, PerceptualHash: null } ? await HashOfAsync(rendered.Encoded).ConfigureAwait(false) : null;
+                await _assets.SetThumbnailReadyAsync(asset.Id, hash, CancellationToken.None).ConfigureAwait(false);
             }
 
             ThumbnailReady?.Invoke(this, asset.Id);
@@ -594,16 +636,38 @@ public sealed class ThumbnailService
     }
 
     /// <summary>
+    /// The hash of a thumbnail that was just made, to store it with its state: before, each photo went through the catalog and
+    /// the disk a second time only for this. Null leaves it for <see cref="ComputePerceptualHashAsync"/>.
+    /// </summary>
+    private async Task<ulong?> HashOfAsync(byte[] thumbnail)
+    {
+        try
+        {
+            return _hasher.Compute(await _renderer.DecodeOrientedAsync(thumbnail, 64, CancellationToken.None).ConfigureAwait(false));
+        }
+        catch (MediaDecodeException ex)
+        {
+            _logger.LogDebug(ex, "The visual hash is left for later");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Background pass: generates small thumbnails for pending assets and perceptual hashes for photos.
     /// Returns the number of assets processed. Safe to call repeatedly.
     /// </summary>
+    /// <remarks>
+    /// With nobody at the PC it uses every processor and takes five times as many; at the first movement of the mouse the
+    /// batch ends after the photos already started, and the next one is a usual one.
+    /// </remarks>
     public async Task<int> ProcessPendingAsync(int batchSize, CancellationToken cancellationToken)
     {
         if (_context.Current is not { } library) return 0;
         using var pin = _context.Pin(library);
         // The batch runs on the background lane. Items are skipped (left pending for the next pass) while the user is
         // waiting for something on screen, so the viewer and the visible grid get the CPU.
-        var options = new ParallelOptions { MaxDegreeOfParallelism = _parallelism, CancellationToken = cancellationToken };
+        var everything = _pc is { IsFree: true };
+        if (everything) batchSize *= 5;
         if (_background.Stalled)
         {
             _logger.LogWarning("Background thumbnails paused: all {Count} background slots are held by decodes that did not return", _background.Capacity);
@@ -612,22 +676,22 @@ public sealed class ThumbnailService
 
         var processed = 0;
         var pending = await _assets.GetIdsWithThumbnailStateAsync(ThumbnailState.Pending, batchSize, cancellationToken).ConfigureAwait(false);
-        await Parallel.ForEachAsync(pending, options, async (id, ct) =>
-        {
-            if (ForegroundBusy) return;
-            if (_background.Stalled) return;
-            await GetOrCreateAsync(id, ThumbnailSize.Small, ThumbnailPriority.Background, ct).ConfigureAwait(false);
-            Interlocked.Increment(ref processed);
-        }).ConfigureAwait(false);
+        await ForEachAsync(pending, (id, ct) => GetOrCreateAsync(id, ThumbnailSize.Small, ThumbnailPriority.Background, ct)).ConfigureAwait(false);
 
         var unhashed = await _assets.GetPhotosWithoutPerceptualHashAsync(batchSize, cancellationToken).ConfigureAwait(false);
-        await Parallel.ForEachAsync(unhashed, options, async (id, ct) =>
-        {
-            if (ForegroundBusy || _background.Stalled) return;
-            await ComputePerceptualHashAsync(id, ct).ConfigureAwait(false);
-            Interlocked.Increment(ref processed);
-        }).ConfigureAwait(false);
+        await ForEachAsync(unhashed, ComputePerceptualHashAsync).ConfigureAwait(false);
         return processed;
+
+        Task ForEachAsync(IReadOnlyList<long> ids, Func<long, CancellationToken, Task> work)
+        {
+            var options = new ParallelOptions { MaxDegreeOfParallelism = everything ? _background.Capacity : _parallelism, CancellationToken = cancellationToken };
+            return Parallel.ForEachAsync(ids, options, async (id, ct) =>
+            {
+                if (ForegroundBusy || _background.Stalled || (everything && !_pc!.IsFree)) return;
+                await work(id, ct).ConfigureAwait(false);
+                Interlocked.Increment(ref processed);
+            });
+        }
     }
 
     private async Task ComputePerceptualHashAsync(long assetId, CancellationToken cancellationToken)
@@ -725,6 +789,9 @@ public sealed class ThumbnailService
         }
     }
 }
+
+/// <summary>A large picture: its pixels if it was just made, or its file in the cache. Neither when it cannot be shown.</summary>
+public readonly record struct LargePicture(RasterImage? Pixels, string? Path);
 
 /// <summary>Thumbnail service state for diagnostics. Counts only; no paths.</summary>
 public sealed record ThumbnailStats(

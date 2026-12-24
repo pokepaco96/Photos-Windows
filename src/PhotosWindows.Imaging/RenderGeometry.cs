@@ -91,16 +91,26 @@ internal sealed class RenderGeometry
             Math.Clamp((int)Math.Ceiling(bottom - 1e-6) + margin - y, 1, _sourceHeight - y));
     }
 
+    /// <summary>How the output of <see cref="Draw(SKBitmap, PixelArea)"/> is stored.</summary>
+    public SKImageInfo OutputInfo(SKBitmap source) =>
+        new(Width, Height, SKColorType.Bgra8888, source.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Premul);
+
     /// <summary>Draws the output from the stored pixels of <paramref name="area"/>.</summary>
     public SKBitmap Draw(SKBitmap source, PixelArea area)
     {
-        var total = _total.After(Affine.Translate(area.X, area.Y));
-        var isOpaque = source.AlphaType == SKAlphaType.Opaque;
-        var output = new SKBitmap(new SKImageInfo(Width, Height, SKColorType.Bgra8888, isOpaque ? SKAlphaType.Opaque : SKAlphaType.Premul));
-        using var canvas = new SKCanvas(output);
-        canvas.Clear(isOpaque ? SKColors.Black : SKColors.Transparent);
-        canvas.SetMatrix(new SKMatrix((float)total.M11, (float)total.M12, (float)total.Dx, (float)total.M21, (float)total.M22, (float)total.Dy, 0, 0, 1));
+        var output = new SKBitmap(OutputInfo(source));
+        Draw(source, area, output);
+        return output;
+    }
 
+    /// <summary>
+    /// The same into a bitmap of the right size. Resampling was the slowest part of opening a photo and used one thread. Each
+    /// pixel is worked out from its own position, so drawing the picture in strips at the same time gives the same bytes.
+    /// </summary>
+    public void Draw(SKBitmap source, PixelArea area, SKBitmap output)
+    {
+        var total = _total.After(Affine.Translate(area.X, area.Y));
+        var matrix = new SKMatrix((float)total.M11, (float)total.M12, (float)total.Dx, (float)total.M21, (float)total.M22, (float)total.Dy, 0, 0, 1);
         var sampling = _exact
             ? new SKSamplingOptions(SKFilterMode.Nearest)
             : _effectiveScale < 0.5
@@ -109,11 +119,33 @@ internal sealed class RenderGeometry
         // FromPixels, not FromBitmap: that one first copies the whole decoded photo.
         using var pixels = source.PeekPixels();
         using var image = SKImage.FromPixels(pixels);
-        using var paint = new SKPaint { IsAntialias = !_exact };
-        canvas.DrawImage(image, new SKRect(0, 0, source.Width, source.Height), new SKRect(0, 0, source.Width, source.Height), sampling, paint);
-        canvas.Flush();
-        return output;
+        // One photo of many made at once in the background: their threads are already using the PC.
+        var strips = HeavyDecodeGate.CurrentPriority == DecodePriority.Background ? 1 : Math.Clamp((int)((long)Width * Height / MinStripPixels), 1, Environment.ProcessorCount);
+        if (strips == 1)
+        {
+            DrawStrip(0, Height);
+            return;
+        }
+
+        // The smaller copies of the source that a big reduction reads are made by the first strip and kept by Skia for the rest.
+        var first = _effectiveScale < 0.5 && !_exact ? 1 : 0;
+        if (first == 1) DrawStrip(0, Height / strips);
+        Parallel.For(first, strips, strip => DrawStrip((int)((long)Height * strip / strips), (int)((long)Height * (strip + 1) / strips)));
+
+        void DrawStrip(int top, int bottom)
+        {
+            using var canvas = new SKCanvas(output);
+            if (strips > 1) canvas.ClipRect(new SKRect(0, top, Width, bottom), SKClipOperation.Intersect, false);
+            canvas.Clear(output.AlphaType == SKAlphaType.Opaque ? SKColors.Black : SKColors.Transparent);
+            canvas.SetMatrix(matrix);
+            using var paint = new SKPaint { IsAntialias = !_exact };
+            canvas.DrawImage(image, new SKRect(0, 0, source.Width, source.Height), new SKRect(0, 0, source.Width, source.Height), sampling, paint);
+            canvas.Flush();
+        }
     }
+
+    /// <summary>For tests: smaller strips.</summary>
+    internal static int MinStripPixels { get; set; } = 64 * 1024;
 }
 
 /// <summary>Position of some rendered pixels inside the finished picture, and the size of that picture.</summary>

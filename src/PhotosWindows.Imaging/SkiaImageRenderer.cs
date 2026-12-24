@@ -25,16 +25,35 @@ public sealed class SkiaImageRenderer : IImageRenderer
         _logger = logger ?? NullLogger<SkiaImageRenderer>.Instance;
     }
 
+    /// <summary>
+    /// On the thread pool. Work nobody is waiting for gives way to everything else on the PC, which it may be using whole.
+    /// </summary>
+    private static Task<T> RunAsync<T>(Func<T> work, CancellationToken cancellationToken) => HeavyDecodeGate.CurrentPriority != DecodePriority.Background
+        ? Task.Run(work, cancellationToken)
+        : Task.Run(() =>
+        {
+            var usual = Thread.CurrentThread.Priority;
+            Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+            try
+            {
+                return work();
+            }
+            finally
+            {
+                Thread.CurrentThread.Priority = usual;
+            }
+        }, cancellationToken);
+
     public bool CanDecode(FormatFamily family) => SkiaFamilies.Contains(family) || _decoders.Any(d => d.CanDecode(family));
 
     public async Task<RenderedImage> RenderAsync(string sourcePath, FormatFamily family, EditRecipe recipe, int? maxLongSide, EncodeOptions encode, CancellationToken cancellationToken)
     {
         using var decoded = await DecodeAsync(sourcePath, family, recipe, maxLongSide, cancellationToken).ConfigureAwait(false);
-        return await Task.Run(() => RenderDecoded(decoded.Bitmap, decoded.Orientation, recipe, maxLongSide, encode, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return await RunAsync(() => RenderDecoded(decoded.Bitmap, decoded.Orientation, recipe, maxLongSide, encode, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     public Task<RenderedImage> RenderAsync(RasterImage source, EditRecipe recipe, int? maxLongSide, EncodeOptions encode, CancellationToken cancellationToken) =>
-        Task.Run(() =>
+        RunAsync(() =>
         {
             using var bitmap = ToBitmap(source);
             return RenderDecoded(bitmap, source.Orientation, recipe, maxLongSide, encode, cancellationToken);
@@ -43,11 +62,62 @@ public sealed class SkiaImageRenderer : IImageRenderer
     public async Task<RasterImage> DecodeOrientedAsync(string sourcePath, FormatFamily family, int maxLongSide, CancellationToken cancellationToken)
     {
         using var decoded = await DecodeAsync(sourcePath, family, EditRecipe.Identity, maxLongSide, cancellationToken).ConfigureAwait(false);
-        return await Task.Run(() =>
+        return await RunAsync(() => PixelsOf(decoded.Bitmap, decoded.Orientation, EditRecipe.Identity, maxLongSide), cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<RasterImage> DecodeOrientedAsync(byte[] encoded, int maxLongSide, CancellationToken cancellationToken) => RunAsync(() =>
+    {
+        using var stream = new MemoryStream(encoded, false);
+        using var decoded = DecodeWithSkia(stream, EditRecipe.Identity, maxLongSide);
+        return PixelsOf(decoded.Bitmap, decoded.Orientation, EditRecipe.Identity, maxLongSide);
+    }, cancellationToken);
+
+    public async Task<RasterImage> RenderPixelsAsync(string sourcePath, FormatFamily family, EditRecipe recipe, int? maxLongSide, CancellationToken cancellationToken)
+    {
+        using var decoded = await DecodeAsync(sourcePath, family, recipe, maxLongSide, cancellationToken).ConfigureAwait(false);
+        return await RunAsync(() => PixelsOf(decoded.Bitmap, decoded.Orientation, recipe, maxLongSide, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<RasterImage> RenderPixelsAsync(RasterImage source, EditRecipe recipe, int? maxLongSide, CancellationToken cancellationToken) => RunAsync(() =>
+    {
+        using var bitmap = ToBitmap(source);
+        return PixelsOf(bitmap, source.Orientation, recipe, maxLongSide, cancellationToken);
+    }, cancellationToken);
+
+    /// <summary>The finished picture, drawn straight into the array that is given back when nothing is transparent.</summary>
+    private static RasterImage PixelsOf(SKBitmap source, int orientation, EditRecipe recipe, int? maxLongSide, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var normalized = recipe.Normalize();
+        var geometry = new RenderGeometry(source.Width, source.Height, orientation, normalized, maxLongSide);
+        return PixelsOf(source, new PixelArea(0, 0, source.Width, source.Height), geometry, normalized, cancellationToken);
+    }
+
+    private static RasterImage PixelsOf(SKBitmap source, PixelArea area, RenderGeometry geometry, EditRecipe recipe, CancellationToken cancellationToken)
+    {
+        var info = geometry.OutputInfo(source);
+        if (info.AlphaType != SKAlphaType.Opaque)
         {
-            using var output = Transform(decoded.Bitmap, decoded.Orientation, EditRecipe.Identity, maxLongSide);
+            using var output = geometry.Draw(source, area);
+            if (!recipe.IsIdentity) ToneProcessor.Apply(GetPixelSpan(output), output.Width, output.Height, recipe, geometry.Placement);
             return ToRaster(output);
-        }, cancellationToken).ConfigureAwait(false);
+        }
+
+        var pixels = GC.AllocateUninitializedArray<byte>(info.BytesSize);
+        var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        try
+        {
+            using var view = new SKBitmap();
+            if (!view.InstallPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes)) throw new MediaDecodeException("There is not enough memory for the picture.");
+            geometry.Draw(source, area, view);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!recipe.IsIdentity) ToneProcessor.Apply(pixels, info.Width, info.Height, recipe, geometry.Placement);
+            return new RasterImage(info.Width, info.Height, pixels) { IsOpaque = true };
+        }
+        finally
+        {
+            pinned.Free();
+        }
     }
 
     public async Task<RasterImage> RenderRegionAsync(string sourcePath, FormatFamily family, EditRecipe recipe, NormalizedRect region, int wholeLongSide, CancellationToken cancellationToken)
@@ -55,7 +125,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
         cancellationToken.ThrowIfCancellationRequested();
         if (new FileInfo(sourcePath).Length > DecodeLimits.MaxStillFileBytes) throw new MediaDecodeException("The file is too large to decode safely.");
         var normalized = recipe.Normalize();
-        if (SkiaFamilies.Contains(family)) return await Task.Run(() => RegionWithSkia(sourcePath, normalized, region, wholeLongSide, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (SkiaFamilies.Contains(family)) return await RunAsync(() => RegionWithSkia(sourcePath, normalized, region, wholeLongSide, cancellationToken), cancellationToken).ConfigureAwait(false);
         foreach (var decoder in _decoders.Where(d => d.CanDecode(family)))
         {
             try
@@ -65,7 +135,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
                 var area = geometry.SourceArea();
                 var raster = await decoder.TryDecodeAreaAsync(sourcePath, family, area, cancellationToken).ConfigureAwait(false);
                 if (raster is null) continue;
-                return await Task.Run(() =>
+                return await RunAsync(() =>
                 {
                     using var bitmap = ToBitmap(raster);
                     return FinishRegion(bitmap, area, geometry, normalized);
@@ -138,12 +208,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
         return part;
     }
 
-    private static RasterImage FinishRegion(SKBitmap part, PixelArea area, RenderGeometry geometry, EditRecipe recipe)
-    {
-        using var output = geometry.Draw(part, area);
-        if (!recipe.IsIdentity) ToneProcessor.Apply(GetPixelSpan(output), output.Width, output.Height, recipe, geometry.Placement);
-        return ToRaster(output);
-    }
+    private static RasterImage FinishRegion(SKBitmap part, PixelArea area, RenderGeometry geometry, EditRecipe recipe) => PixelsOf(part, area, geometry, recipe, CancellationToken.None);
 
     public async Task<RenderedImage?> TryRenderEmbeddedThumbnailAsync(string sourcePath, FormatFamily family, int maxLongSide, EncodeOptions encode, CancellationToken cancellationToken)
     {
@@ -235,7 +300,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
 
         if (SkiaFamilies.Contains(family))
         {
-            return await Task.Run(() => DecodeWithSkia(path, recipe, maxLongSide), cancellationToken).ConfigureAwait(false);
+            return await RunAsync(() => DecodeWithSkia(path, recipe, maxLongSide), cancellationToken).ConfigureAwait(false);
         }
 
         var minLongSide = RequiredDecodeSize(recipe, maxLongSide);
@@ -295,6 +360,11 @@ public sealed class SkiaImageRenderer : IImageRenderer
     private static DecodedImage DecodeWithSkia(string path, EditRecipe recipe, int? maxLongSide)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return DecodeWithSkia(stream, recipe, maxLongSide);
+    }
+
+    private static DecodedImage DecodeWithSkia(Stream stream, EditRecipe recipe, int? maxLongSide)
+    {
         using var codec = OpenCodec(stream);
         var size = codec.Info.Size;
         var orientation = OriginToExif(codec.EncodedOrigin);

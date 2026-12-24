@@ -20,12 +20,13 @@ public sealed record AspectItem(string Key, string DisplayName, double? Ratio);
 /// Non-destructive editor. The original is decoded once at preview resolution; every change re-runs only the
 /// recipe on that buffer. Saving stores the recipe in the catalog; the original file is never written.
 /// </summary>
-public sealed partial class EditorViewModel(EditingService editing, IAssetRepository assets, NavigationService navigation, DialogService dialogs, UiThread ui) : ObservableObject
+public sealed partial class EditorViewModel(EditingService editing, IAssetRepository assets, NavigationService navigation, DialogService dialogs) : ObservableObject
 {
     private const int PreviewSize = 1600;
     private EditSession? _session;
     private RasterImage? _source;
-    private CancellationTokenSource? _renderCts;
+    private Task _rendering = Task.CompletedTask;
+    private bool _renderWanted;
     private bool _syncing;
     private readonly LatestLoad _load = new();
 
@@ -135,9 +136,8 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
     public void Leave()
     {
         _load.Cancel();
-        _renderCts?.Cancel();
         _source = null;
-        Preview = null;
+        ShowPreview(null);
     }
 
     private void SyncFromRecipe()
@@ -236,36 +236,54 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
         return new NormalizedRect(cx - nw / 2, cy - h / 2, nw, h).Clamp();
     }
 
-    private async Task RenderAsync()
+    /// <summary>
+    /// Shows the current recipe. Changes that arrive while one is being shown are joined into the next one. Before, each
+    /// change waited 25 ms and cancelled the previous one, so the picture stood still while a slider kept moving.
+    /// </summary>
+    private Task RenderAsync()
     {
-        if (_source is not { } source) return;
-        _renderCts?.Cancel();
-        var cts = _renderCts = new CancellationTokenSource();
-        try
+        _renderWanted = true;
+        return _rendering.IsCompleted ? _rendering = RenderLatestAsync() : _rendering;
+    }
+
+    /// <summary>Everything but the rendering itself runs on the UI thread, one change after another.</summary>
+    private async Task RenderLatestAsync()
+    {
+        while (_renderWanted && _source is { } source)
         {
-            await Task.Delay(25, cts.Token); // coalesce rapid slider events
+            _renderWanted = false;
             var recipe = IsComparing ? EditRecipe.Identity : Current;
             if (IsCropMode && !IsComparing) recipe = recipe with { Crop = NormalizedRect.Full }; // show the whole frame while cropping
-            var rendered = await editing.RenderPreviewAsync(source, recipe, PreviewSize, cts.Token);
-            if (cts.IsCancellationRequested) return;
-            await ui.RunAsync(async () =>
+            try
             {
-                Preview = await ImageLoader.FromBytesAsync(rendered.Encoded, 0);
-                PreviewPixelWidth = rendered.Width;
-                PreviewPixelHeight = rendered.Height;
+                var picture = await editing.RenderPreviewAsync(source, recipe, PreviewSize, CancellationToken.None);
+                if (_source != source) continue; // the page was left
+                var preview = await ImageLoader.UpdateAsync(Preview, picture);
+                if (_source != source)
+                {
+                    (preview as IDisposable)?.Dispose();
+                    continue;
+                }
+
+                ShowPreview(preview);
+                PreviewPixelWidth = picture.Width;
+                PreviewPixelHeight = picture.Height;
                 HasError = false;
                 CropChanged?.Invoke(this, EventArgs.Empty);
-            });
+            }
+            catch (Exception ex) when (IsImageError(ex))
+            {
+                // On the page, not in a dialog: a slider asks for many renders in a row.
+                if (_source == source) ShowError(ex);
+            }
         }
-        catch (OperationCanceledException)
-        {
-            // superseded by a newer render
-        }
-        catch (Exception ex) when (IsImageError(ex))
-        {
-            // On the page, not in a dialog: a slider asks for many renders in a row.
-            if (!cts.IsCancellationRequested) ShowError(ex);
-        }
+    }
+
+    private void ShowPreview(ImageSource? preview)
+    {
+        var old = Preview;
+        Preview = preview;
+        if (old != preview) (old as IDisposable)?.Dispose();
     }
 
     public void SetComparing(bool comparing)
