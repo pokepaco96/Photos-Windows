@@ -76,6 +76,9 @@ public interface IAssetRepository
     Task<Asset?> GetAsync(long id, CancellationToken cancellationToken);
     Task<IReadOnlyList<Asset>> GetManyAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssetFile>> GetFilesAsync(long assetId, CancellationToken cancellationToken);
+
+    /// <summary>Files of several assets in one query, ordered by asset and role.</summary>
+    Task<IReadOnlyList<AssetFile>> GetFilesOfAsync(IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
     Task<AssetFile?> GetOriginalFileAsync(long assetId, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssetSummary>> QueryAsync(AssetQuery query, CancellationToken cancellationToken);
     Task<int> CountAsync(AssetQuery query, CancellationToken cancellationToken);
@@ -100,12 +103,21 @@ public interface IAssetRepository
     Task UpdateDetailsAsync(long id, AssetDetailsUpdate update, CancellationToken cancellationToken);
     Task UpdateCaptureDateAsync(long id, CaptureDate date, CancellationToken cancellationToken);
     Task SetThumbnailStateAsync(long id, ThumbnailState state, CancellationToken cancellationToken);
+
+    /// <summary>Marks every thumbnail as pending (the cache was emptied or moved). Returns how many changed.</summary>
+    Task<int> ResetThumbnailStatesAsync(CancellationToken cancellationToken);
+
+    /// <summary>Thumbnails still to be made; answered from an index, cheap enough to poll.</summary>
+    Task<int> CountPendingThumbnailsAsync(CancellationToken cancellationToken);
     Task SetPerceptualHashAsync(long id, ulong hash, CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> GetIdsWithThumbnailStateAsync(ThumbnailState state, int limit, CancellationToken cancellationToken);
     Task<IReadOnlyList<(long Id, ulong Hash)>> GetPerceptualHashesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> GetPhotosWithoutPerceptualHashAsync(int limit, CancellationToken cancellationToken);
 
     Task UpdateFileAvailabilityAsync(long fileId, bool available, DateTime verifiedUtc, CancellationToken cancellationToken);
+
+    /// <summary>The same for several files in one transaction (a disconnected drive holds thousands).</summary>
+    Task UpdateFileAvailabilityAsync(IReadOnlyCollection<long> fileIds, bool available, DateTime verifiedUtc, CancellationToken cancellationToken);
     Task UpdateFileLocationAsync(long fileId, string storedPath, long size, DateTime modifiedUtc, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssetFile>> GetAllFilesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<IReadOnlyList<long>>> GetExactDuplicateGroupsAsync(CancellationToken cancellationToken);
@@ -147,6 +159,12 @@ public interface IAlbumRepository
     Task RemoveAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
     /// <summary>Moves the given asset to <paramref name="newIndex"/> within the manual order.</summary>
     Task MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves the order the user sees. <paramref name="assetIds"/> may be only part of the album (a filter is on, or some
+    /// photos are hidden or deleted): the others keep their place.
+    /// </summary>
+    Task SetOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> GetAlbumAssetIdsAsync(long albumId, CancellationToken cancellationToken);
     Task<IReadOnlyList<Album>> GetAlbumsContainingAsync(long assetId, CancellationToken cancellationToken);
 }

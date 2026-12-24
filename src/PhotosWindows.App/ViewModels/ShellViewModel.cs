@@ -82,8 +82,9 @@ public sealed partial class ShellViewModel : ObservableObject
             _navigation.ToLibrary(LibraryNavigation.AllPhotos);
             _navigation.ClearHistory();
         }
-        catch (LibraryOpenException ex)
+        catch (Exception ex) when (ex is LibraryOpenException or IOException or UnauthorizedAccessException or System.Data.Common.DbException)
         {
+            // Any of them used to leave an empty window without a word: only LibraryOpenException was expected here.
             _logger.LogWarning(ex, "Last library could not be opened");
             _navigation.ToWelcome();
             await _dialogs.ShowMessageAsync(Loc.Get("Library_Unavailable"), ex.Message);

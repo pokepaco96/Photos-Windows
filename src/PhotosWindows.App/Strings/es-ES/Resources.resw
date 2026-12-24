@@ -831,4 +831,6 @@
   <data name="Thumbs_ProgressBar.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progreso de las miniaturas</value></data>
   <data name="Thumbs_Progress" xml:space="preserve"><value>{0} de {1}</value></data>
   <data name="Thumbs_PausedForImport" xml:space="preserve"><value>esperando a que termine la importación</value></data>
+  <data name="Settings_SwitchBusyTitle" xml:space="preserve"><value>Hay una tarea en curso</value></data>
+  <data name="Settings_SwitchBusyMessage" xml:space="preserve"><value>Esta biblioteca tiene una importación u otra tarea en marcha. Espera a que termine o cancélala antes de cambiar de biblioteca.</value></data>
 </root>

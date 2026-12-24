@@ -165,9 +165,13 @@ public sealed class ThumbnailService
     /// <summary>Returns the cached thumbnail path if it already exists (no generation).</summary>
     public string? TryGetCached(AssetSummary asset, ThumbnailSize size)
     {
+        if (_context.Current is null) return null;
         var path = PathFor(asset.Uid, size, asset.EditVersion);
-        return File.Exists(path) ? path : null;
+        return IsUsable(path) ? path : null;
     }
+
+    /// <summary>An empty file is what a power cut leaves behind: it counts as missing, so the thumbnail is made again.</summary>
+    private static bool IsUsable(string path) => new FileInfo(path) is { Exists: true, Length: > 0 };
 
     /// <summary>Returns the cached thumbnail of the asset's current version if it exists, without generating anything.</summary>
     public async Task<string?> TryGetCachedAsync(long assetId, ThumbnailSize size, CancellationToken cancellationToken)
@@ -176,7 +180,7 @@ public sealed class ThumbnailService
         if (asset is null) return null;
         var version = asset.HasEdits ? (await _edits.GetAsync(assetId, cancellationToken).ConfigureAwait(false))?.Version ?? 0 : 0;
         var path = PathFor(asset.Uid, size, version);
-        return File.Exists(path) && new FileInfo(path).Length > 0 ? path : null;
+        return IsUsable(path) ? path : null;
     }
 
     /// <summary>
@@ -253,12 +257,16 @@ public sealed class ThumbnailService
 
     private async Task<string?> GetOrCreateOffUiAsync(long assetId, ThumbnailSize size, ThumbnailPriority priority, CancellationToken cancellationToken)
     {
+        // The request can wait a long time in its lane. Asset ids repeat between libraries: if the user opened another
+        // one meanwhile, it went on with that library's photo of the same id and cached it as this one's thumbnail.
+        if (_context.Current is not { } library) return null;
+        using var pin = _context.Pin(library);
         var asset = await _assets.GetAsync(assetId, cancellationToken).ConfigureAwait(false);
         if (asset is null) return null;
         var recipe = asset.HasEdits ? (await _edits.GetAsync(assetId, cancellationToken).ConfigureAwait(false)) : null;
         var version = recipe?.Version ?? 0;
         var path = PathFor(asset.Uid, size, version);
-        if (File.Exists(path)) return path;
+        if (IsUsable(path)) return path;
 
         // A decode of this file is still running past the timeout: do not start a second one.
         if (_overdue.ContainsKey(path)) return null;
@@ -546,7 +554,8 @@ public sealed class ThumbnailService
     /// </summary>
     public async Task<int> ProcessPendingAsync(int batchSize, CancellationToken cancellationToken)
     {
-        if (_context.Current is null) return 0;
+        if (_context.Current is not { } library) return 0;
+        using var pin = _context.Pin(library);
         // The batch runs on the background lane. Items are skipped (left pending for the next pass) while the user is
         // waiting for something on screen, so the viewer and the visible grid get the CPU.
         var options = new ParallelOptions { MaxDegreeOfParallelism = _parallelism, CancellationToken = cancellationToken };

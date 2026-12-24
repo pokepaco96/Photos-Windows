@@ -71,6 +71,7 @@ public sealed class BackupService
     public async Task<string> CreateBackupAsync(string destinationFolder, bool includeManagedOriginals, IProgress<BackupProgress>? progress, CancellationToken ct, bool includeFaceData = false)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         var destination = Path.GetFullPath(destinationFolder);
         if (includeManagedOriginals && PathSafety.IsUnder(destination, library.OriginalsPath))
         {
@@ -95,6 +96,10 @@ public sealed class BackupService
 
             File.Copy(Path.Combine(library.RootPath, LibraryManifest.FileName), Path.Combine(workDir, LibraryManifest.FileName));
 
+            // Checksums of the originals as they were read from the library. They used to be computed from the copies, so a
+            // copy damaged on its way to the backup drive got a matching checksum and passed the verification; and every
+            // original was read once more than needed.
+            var copied = new Dictionary<string, string>(StringComparer.Ordinal);
             if (includeManagedOriginals && Directory.Exists(library.OriginalsPath))
             {
                 var originals = Directory.EnumerateFiles(library.OriginalsPath, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false })
@@ -107,7 +112,7 @@ public sealed class BackupService
                     var relative = Path.GetRelativePath(library.RootPath, originals[i]);
                     var target = Path.Combine(workDir, relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    await FileHashing.CopyWithHashAsync(originals[i], target, ct).ConfigureAwait(false);
+                    copied[target] = await FileHashing.CopyWithHashAsync(originals[i], target, ct).ConfigureAwait(false);
                 }
             }
 
@@ -116,7 +121,8 @@ public sealed class BackupService
             foreach (var file in Directory.EnumerateFiles(workDir, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 ct.ThrowIfCancellationRequested();
-                entries.Add(new BackupFileEntry(Path.GetRelativePath(workDir, file).Replace('\\', '/'), new FileInfo(file).Length, await FileHashing.Sha256Async(file, ct).ConfigureAwait(false)));
+                var sha = copied.TryGetValue(file, out var read) ? read : await FileHashing.Sha256Async(file, ct).ConfigureAwait(false);
+                entries.Add(new BackupFileEntry(Path.GetRelativePath(workDir, file).Replace('\\', '/'), new FileInfo(file).Length, sha));
             }
 
             var stats = await _assets.GetStatisticsAsync(ct).ConfigureAwait(false);
@@ -273,14 +279,63 @@ public sealed class BackupService
         var safety = Path.Combine(library.BackupsPath, $"replaced-{_clock.UtcNow:yyyyMMdd-HHmmss}.db");
         await _catalog.BackupToAsync(safety, ct).ConfigureAwait(false);
         var root = library.RootPath;
-        _libraries.Close();
-
         var db = Path.Combine(root, LibraryManager.DatabaseFileName);
         var incoming = db + ".restore";
+        // Copied while the library is still open, so a full or disconnected disk is noticed before anything changes.
+        File.Delete(incoming); // left by an attempt that was interrupted
         await FileHashing.CopyWithHashAsync(Path.Combine(backupFolder, LibraryManager.DatabaseFileName), incoming, ct).ConfigureAwait(false);
-        foreach (var sidecar in new[] { db + "-wal", db + "-shm" }.Where(File.Exists)) File.Delete(sidecar);
-        File.Move(incoming, db, overwrite: true);
+
+        _libraries.Close();
+        try
+        {
+            await ReplaceCatalogAsync(incoming, db).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Whatever happened, the user gets the library back as it was.
+            await _libraries.OpenAsync(root, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+
         return await _libraries.OpenAsync(root, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The background thumbnail pass may still be finishing a query when the library closes: Windows does not replace a
+    /// file that is open, so wait for it for a few seconds. The write-ahead log goes only once the catalog is replaced:
+    /// deleting it first would lose the latest changes if the replacement then failed.
+    /// </summary>
+    private async Task ReplaceCatalogAsync(string incoming, string db)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                _catalog.ReleaseConnections();
+                var old = db + ".replaced";
+                File.Delete(old);
+                File.Move(db, old);
+                try
+                {
+                    foreach (var sidecar in new[] { "-wal", "-shm" }.Where(s => File.Exists(db + s))) File.Move(db + sidecar, old + sidecar, overwrite: true);
+                    File.Move(incoming, db);
+                }
+                catch
+                {
+                    File.Move(old, db, overwrite: true);
+                    foreach (var sidecar in new[] { "-wal", "-shm" }.Where(s => File.Exists(old + s))) File.Move(old + sidecar, db + sidecar, overwrite: true);
+                    throw;
+                }
+
+                foreach (var leftover in new[] { old, old + "-wal", old + "-shm" }) File.Delete(leftover);
+                return;
+            }
+            catch (Exception ex) when (attempt < 20 && ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogDebug(ex, "Catalog still in use; attempt {Attempt}", attempt);
+                await Task.Delay(150).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>Lists complete backups found in a folder (newest first).</summary>

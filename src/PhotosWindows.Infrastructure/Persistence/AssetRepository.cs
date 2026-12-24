@@ -139,6 +139,11 @@ public sealed class AssetRepository : IAssetRepository
             (await c.QueryAsync<FileRow>("SELECT * FROM asset_files WHERE asset_id = @assetId ORDER BY role, id", new { assetId }).ConfigureAwait(false))
             .Select(r => r.ToFile()).ToList(), cancellationToken);
 
+    public Task<IReadOnlyList<AssetFile>> GetFilesOfAsync(IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken) =>
+        _db.ReadAsync<IReadOnlyList<AssetFile>>(async c =>
+            (await c.QueryAsync<FileRow>("SELECT * FROM asset_files WHERE asset_id IN (SELECT value FROM json_each(@ids)) ORDER BY asset_id, role, id", new { ids = Json(assetIds) }).ConfigureAwait(false))
+            .Select(r => r.ToFile()).ToList(), cancellationToken);
+
     public Task<AssetFile?> GetOriginalFileAsync(long assetId, CancellationToken cancellationToken) =>
         _db.ReadAsync(async c =>
             (await c.QueryFirstOrDefaultAsync<FileRow>("SELECT * FROM asset_files WHERE asset_id = @assetId AND role = 0 ORDER BY id LIMIT 1", new { assetId }).ConfigureAwait(false))?.ToFile(),
@@ -150,10 +155,34 @@ public sealed class AssetRepository : IAssetRepository
             var sql = AssetQuerySql.Build(query, _clock.UtcNow);
             var limit = query.Limit is { } l ? $" LIMIT {Math.Max(0, l)}" : string.Empty;
             var text = $"SELECT {SummaryColumns} FROM assets a {sql.Joins} {sql.WhereClause} {AssetQuerySql.OrderBy(query.Sort, sql.Joins.Length > 0)}{limit}";
-            var command = new CommandDefinition(text, sql.Parameters, cancellationToken: cancellationToken);
-            var rows = await c.QueryAsync<SummaryRow>(command).ConfigureAwait(false);
-            return rows.Select(r => r.ToSummary()).ToList();
+            // Read by position instead of through Dapper: this is the grid's query and returns one row per photo.
+            await using var command = c.CreateCommand();
+            command.CommandText = text;
+            foreach (var name in sql.Parameters.ParameterNames) command.Parameters.AddWithValue("@" + name, sql.Parameters.Get<object>(name));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            var result = new List<AssetSummary>();
+            while (reader.Read())
+            {
+                if ((result.Count & 0x3FF) == 0) cancellationToken.ThrowIfCancellationRequested();
+                result.Add(ReadSummary(reader));
+            }
+
+            return result;
         }, cancellationToken);
+
+    /// <summary>Column order of <see cref="SummaryColumns"/>.</summary>
+    private static AssetSummary ReadSummary(SqliteDataReader r)
+    {
+        var width = r.GetInt32(4);
+        var height = r.GetInt32(5);
+        if (r.GetInt32(6) is >= 5 and <= 8) (width, height) = (height, width);
+        var version = r.GetInt32(9);
+        return new AssetSummary(r.GetInt64(0), Guid.ParseExact(r.GetString(1), "D"), (MediaType)r.GetInt32(2), DbFormat.ParseLocal(r.GetString(3)),
+            width, height,
+            r.IsDBNull(7) ? null : TimeSpan.FromMilliseconds(r.GetInt64(7)),
+            r.GetInt32(8) != 0, version > 0, version, r.GetInt32(10) != 0, r.GetInt32(11) != 0, r.GetInt32(12) != 0,
+            (ThumbnailState)r.GetInt32(13), r.GetString(14), r.IsDBNull(15) ? null : DbFormat.ParseUtc(r.GetString(15)));
+    }
 
     public Task<int> CountAsync(AssetQuery query, CancellationToken cancellationToken) =>
         _db.ReadAsync(async c =>
@@ -267,6 +296,12 @@ public sealed class AssetRepository : IAssetRepository
     public Task SetThumbnailStateAsync(long id, ThumbnailState state, CancellationToken cancellationToken) =>
         _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @s WHERE id = @id", new { id, s = (int)state }, t), cancellationToken);
 
+    public Task<int> ResetThumbnailStatesAsync(CancellationToken cancellationToken) =>
+        _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @pending WHERE thumb_state <> @pending", new { pending = (int)ThumbnailState.Pending }, t), cancellationToken);
+
+    public Task<int> CountPendingThumbnailsAsync(CancellationToken cancellationToken) =>
+        _db.ReadAsync(async c => (int)await c.ExecuteScalarAsync<long>("SELECT count(*) FROM assets WHERE thumb_state = 0").ConfigureAwait(false), cancellationToken);
+
     public Task SetPerceptualHashAsync(long id, ulong hash, CancellationToken cancellationToken) =>
         _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET phash = @h WHERE id = @id", new { id, h = unchecked((long)hash) }, t), cancellationToken);
 
@@ -293,6 +328,14 @@ public sealed class AssetRepository : IAssetRepository
         {
             await c.ExecuteAsync("UPDATE asset_files SET is_available = @a, last_verified_utc = @v WHERE id = @fileId", new { fileId, a = available ? 1 : 0, v = DbFormat.Utc(verifiedUtc) }, t).ConfigureAwait(false);
             await c.ExecuteAsync("UPDATE assets SET original_available = @a WHERE id = (SELECT asset_id FROM asset_files WHERE id = @fileId AND role = 0)", new { fileId, a = available ? 1 : 0 }, t).ConfigureAwait(false);
+        }, cancellationToken);
+
+    public Task UpdateFileAvailabilityAsync(IReadOnlyCollection<long> fileIds, bool available, DateTime verifiedUtc, CancellationToken cancellationToken) =>
+        fileIds.Count == 0 ? Task.CompletedTask : _db.WriteAsync(async (c, t) =>
+        {
+            var p = new { ids = Json(fileIds), a = available ? 1 : 0, v = DbFormat.Utc(verifiedUtc) };
+            await c.ExecuteAsync("UPDATE asset_files SET is_available = @a, last_verified_utc = @v WHERE id IN (SELECT value FROM json_each(@ids))", p, t).ConfigureAwait(false);
+            await c.ExecuteAsync("UPDATE assets SET original_available = @a WHERE id IN (SELECT asset_id FROM asset_files WHERE role = 0 AND id IN (SELECT value FROM json_each(@ids)))", p, t).ConfigureAwait(false);
         }, cancellationToken);
 
     public Task UpdateFileLocationAsync(long fileId, string storedPath, long size, DateTime modifiedUtc, CancellationToken cancellationToken) =>
@@ -407,36 +450,6 @@ public sealed class AssetRepository : IAssetRepository
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
         public string CaptureLocal { get; set; } = "";
-    }
-
-    private sealed class SummaryRow
-    {
-        public long Id { get; set; }
-        public string Uid { get; set; } = "";
-        public long MediaType { get; set; }
-        public string CaptureLocal { get; set; } = "";
-        public long PixelWidth { get; set; }
-        public long PixelHeight { get; set; }
-        public long Orientation { get; set; }
-        public long? DurationMs { get; set; }
-        public long IsFavorite { get; set; }
-        public long EditVersion { get; set; }
-        public long HasLiveVideo { get; set; }
-        public long HasRawPair { get; set; }
-        public long OriginalAvailable { get; set; }
-        public long ThumbState { get; set; }
-        public string FileName { get; set; } = "";
-        public string? DeletedUtc { get; set; }
-
-        public AssetSummary ToSummary()
-        {
-            var rotated = Orientation is >= 5 and <= 8;
-            return new AssetSummary(Id, Guid.Parse(Uid), (MediaType)MediaType, DbFormat.ParseLocal(CaptureLocal),
-                (int)(rotated ? PixelHeight : PixelWidth), (int)(rotated ? PixelWidth : PixelHeight),
-                DurationMs is { } d ? TimeSpan.FromMilliseconds(d) : null,
-                IsFavorite != 0, EditVersion > 0, (int)EditVersion, HasLiveVideo != 0, HasRawPair != 0, OriginalAvailable != 0,
-                (ThumbnailState)ThumbState, FileName, DbFormat.ParseUtcOrNull(DeletedUtc));
-        }
     }
 
     internal sealed class AssetRow

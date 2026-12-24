@@ -59,7 +59,7 @@ public sealed class BackgroundProcessing : IDisposable
             {
                 try
                 {
-                    var pending = (await _assets.GetStatisticsAsync(token).ConfigureAwait(false)).PendingThumbnails;
+                    var pending = await _assets.CountPendingThumbnailsAsync(token).ConfigureAwait(false);
                     var state = estimator.Update(DateTime.UtcNow, pending, paused: _import.IsRunning);
                     _ui.Post(() => _progress.Apply(state));
                 }
@@ -86,25 +86,30 @@ public sealed class BackgroundProcessing : IDisposable
     private async Task HeartbeatAsync(CancellationToken token)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
-        var process = System.Diagnostics.Process.GetCurrentProcess();
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        var idleTicks = 0;
         try
         {
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
             {
                 try
                 {
-                    var stats = await _assets.GetStatisticsAsync(token).ConfigureAwait(false);
+                    var pending = await _assets.CountPendingThumbnailsAsync(token).ConfigureAwait(false);
+                    // Nothing going on: one line a minute is enough, and an open but idle app stays idle.
+                    var work = _thumbnails.TakeWorkStats();
+                    idleTicks = pending > 0 || _import.IsRunning || _thumbnails.ForegroundBusy || work != "no work" ? 0 : idleTicks + 1;
+                    if (idleTicks % 6 != 0) continue;
                     var unhashed = (await _assets.GetPhotosWithoutPerceptualHashAsync(100_000, token).ConfigureAwait(false)).Count;
                     process.Refresh();
                     ThreadPool.GetAvailableThreads(out var freeWorkers, out _);
                     ThreadPool.GetMaxThreads(out var maxWorkers, out _);
                     _logger.LogInformation(
                         "Heartbeat: pendingThumbs={Pending} unhashed={Unhashed} import={Import} | {Stats} | decodes {Decodes} | cpuMs={Cpu} wsMiB={Ws} privateMiB={Private} gcHeapMiB={Heap} threads={Threads} handles={Handles} gen2={Gen2} allocMiB={Alloc} poolBusy={PoolBusy} pending={PoolPending}",
-                        stats.PendingThumbnails, unhashed, _import.IsRunning, _thumbnails.Stats, DecodeActivity.Snapshot(),
+                        pending, unhashed, _import.IsRunning, _thumbnails.Stats, DecodeActivity.Snapshot(),
                         (long)process.TotalProcessorTime.TotalMilliseconds, process.WorkingSet64 >> 20, process.PrivateMemorySize64 >> 20,
                         GC.GetTotalMemory(false) >> 20, process.Threads.Count, process.HandleCount, GC.CollectionCount(2), GC.GetTotalAllocatedBytes() >> 20,
                         maxWorkers - freeWorkers, ThreadPool.PendingWorkItemCount);
-                    _logger.LogInformation("Work: {Work}", _thumbnails.TakeWorkStats());
+                    _logger.LogInformation("Work: {Work}", work);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

@@ -102,15 +102,23 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
             SyncFromRecipe();
             await RenderAsync();
         }
-        catch (MediaDecodeException ex)
+        catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException)
         {
             HasError = true;
-            ErrorMessage = ex.Message;
+            ErrorMessage = ex is MediaDecodeException ? ex.Message : Loc.Get("Viewer_LoadFailed");
         }
         finally
         {
             IsLoading = false;
         }
+    }
+
+    /// <summary>The page was left: stop rendering and release the decoded photo.</summary>
+    public void Leave()
+    {
+        _renderCts?.Cancel();
+        _source = null;
+        Preview = null;
     }
 
     private void SyncFromRecipe()
@@ -211,7 +219,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
 
     private async Task RenderAsync()
     {
-        if (_source is null) return;
+        if (_source is not { } source) return;
         _renderCts?.Cancel();
         var cts = _renderCts = new CancellationTokenSource();
         try
@@ -219,7 +227,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
             await Task.Delay(25, cts.Token); // coalesce rapid slider events
             var recipe = IsComparing ? EditRecipe.Identity : Current;
             if (IsCropMode && !IsComparing) recipe = recipe with { Crop = NormalizedRect.Full }; // show the whole frame while cropping
-            var rendered = await editing.RenderPreviewAsync(_source, recipe, PreviewSize, cts.Token);
+            var rendered = await editing.RenderPreviewAsync(source, recipe, PreviewSize, cts.Token);
             if (cts.IsCancellationRequested) return;
             await ui.RunAsync(async () =>
             {

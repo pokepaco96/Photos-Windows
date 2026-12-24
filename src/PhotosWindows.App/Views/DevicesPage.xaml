@@ -83,6 +83,9 @@
                 </Style>
             </GridView.ItemContainerStyle>
         </GridView>
+        <Grid Grid.Row="3" IsHitTestVisible="False">
+            <Rectangle x:Name="SelectionBox" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" Style="{StaticResource SelectionBoxStyle}" />
+        </Grid>
         <ProgressRing Grid.Row="3" AutomationProperties.AutomationId="Devices_Loading" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
 
         <!-- Preview of the single selected item, read from the device; nothing is stored. -->

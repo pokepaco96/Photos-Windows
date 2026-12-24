@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
+using PhotosWindows.Domain;
 using Windows.System;
 
 namespace PhotosWindows.App.Views;
@@ -26,7 +27,11 @@ public sealed partial class LibraryPage : Page
         _source.Source = ViewModel.Groups;
         AssetsGrid.ItemsSource = _source.View;
         _groupStyles = [.. AssetsGrid.GroupStyle];
+        _marquee = new MarqueeSelector(AssetsGrid, SelectionBox, () => ViewModel.Groups.Select(g => g.Count).ToList());
+        _marquee.SelectionUpdated += (_, _) => PublishSelection();
         ViewModel.Groups.CollectionChanged += (_, _) => ConfigureReorder();
+        ViewModel.GridChanging += (_, replaced) => OnGridChanging(replaced);
+        ViewModel.GridChanged += (_, replaced) => OnGridChanged(replaced);
         ViewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(LibraryViewModel.ItemSize)) ApplyItemSize();
@@ -34,6 +39,11 @@ public sealed partial class LibraryPage : Page
         };
         AssetsGrid.Loaded += (_, _) => ApplyItemSize();
     }
+
+    private readonly MarqueeSelector _marquee;
+
+    /// <summary>Photos from the first visible one on, while the grid is being replaced.</summary>
+    private IReadOnlyList<long> _visibleBefore = [];
 
     public LibraryViewModel ViewModel { get; }
 
@@ -81,7 +91,7 @@ public sealed partial class LibraryPage : Page
             if (AssetsGrid.ContainerFromItem(item) is GridViewItem container)
             {
                 // Leading puts the row at the top; move it to the middle of the visible area.
-                var scroller = FindScrollViewer(AssetsGrid);
+                var scroller = MarqueeSelector.Descendant<ScrollViewer>(AssetsGrid);
                 if (scroller is not null)
                 {
                     var top = container.TransformToVisual(scroller).TransformPoint(default).Y;
@@ -94,15 +104,36 @@ public sealed partial class LibraryPage : Page
         });
     }
 
-    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    private void OnGridChanging(bool replaced)
     {
-        if (root is ScrollViewer sv) return sv;
-        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        _marquee.Stop();
+        _visibleBefore = replaced && AssetsGrid.ItemsPanelRoot is ItemsWrapGrid { FirstVisibleIndex: > 0 and var first } ? ViewModel.IdsFrom(first) : [];
+    }
+
+    private void OnGridChanged(bool replaced)
+    {
+        if (!replaced)
         {
-            if (FindScrollViewer(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i)) is { } found) return found;
+            RefreshTileNames();
+            PublishSelection(); // removed photos leave the selection without the grid saying so
+            return;
         }
 
-        return null;
+        // Everything was replaced (hundreds of photos deleted at once, another grouping): stay where the user was instead
+        // of going back to the top.
+        var item = _visibleBefore.Select(ViewModel.Find).FirstOrDefault(i => i is not null);
+        _visibleBefore = [];
+        if (item is not null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => AssetsGrid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading));
+    }
+
+    /// <summary>The accessible names of the tiles on screen say whether a photo is a favourite or edited.</summary>
+    private void RefreshTileNames()
+    {
+        if (AssetsGrid.ItemsPanelRoot is not { } panel) return;
+        foreach (var container in panel.Children.OfType<GridViewItem>())
+        {
+            if (container.Content is AssetItemViewModel item) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, item.AutomationName);
+        }
     }
 
     /// <summary>Pages below this one in the back stack when it was shown: the key of its saved view options.</summary>
@@ -115,6 +146,7 @@ public sealed partial class LibraryPage : Page
             App.Services.GetRequiredService<NavigationService>().LibraryViewStates[_depth] = ViewModel.ViewState;
         }
 
+        _marquee.Stop();
         ViewModel.Dispose();
     }
 
@@ -125,6 +157,8 @@ public sealed partial class LibraryPage : Page
             panel.ItemWidth = ViewModel.ItemSize;
             panel.ItemHeight = ViewModel.ItemSize;
         }
+
+        ViewModel.DisplayScale = XamlRoot?.RasterizationScale ?? 1;
     }
 
     /// <summary>
@@ -154,28 +188,25 @@ public sealed partial class LibraryPage : Page
 
     private async void OnDragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
-        if (!ViewModel.IsManualAlbum || ViewModel.Groups.Count != 1) return;
-        foreach (var item in args.Items.OfType<AssetItemViewModel>())
-        {
-            var index = ViewModel.Groups[0].IndexOf(item);
-            if (index >= 0) await ViewModel.MoveInAlbumAsync(item.Id, index);
-        }
+        // The grid has already moved the tiles: save the whole order as shown. Moving one photo at a time lost the rest of
+        // a group when the first save refreshed the grid, and used positions of the filtered view for the whole album.
+        if (ViewModel.IsManualAlbum && ViewModel.Groups.Count == 1) await ViewModel.SaveAlbumOrderAsync();
     }
 
     private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not AssetItemViewModel item) return;
-        // Accessible name/id on the container itself, so screen readers and UI automation can identify each tile.
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(args.ItemContainer, item.AutomationName);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "Tile_" + item.Summary.FileName);
         if (args.InRecycleQueue)
         {
-            item.Unload();
+            item.Recycle();
             return;
         }
 
         if (args.Phase == 0)
         {
+            // Accessible name/id on the container itself, so screen readers and UI automation can identify each tile.
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(args.ItemContainer, item.AutomationName);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "Tile_" + item.Summary.FileName);
             // Phase 1 runs after the layout pass, so fast scrolling does not start loads for tiles that are only passing by.
             args.RegisterUpdateCallback(1, OnContainerContentChanging);
         }
@@ -185,8 +216,18 @@ public sealed partial class LibraryPage : Page
         }
     }
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        ViewModel.UpdateSelection(AssetsGrid.SelectedItems.OfType<AssetItemViewModel>().Select(i => i.Id).ToList());
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // While a rectangle is dragged the grid raises this for every run of photos; the selector reports once per frame.
+        if (!_marquee.IsActive) PublishSelection();
+    }
+
+    /// <summary>
+    /// Only the number of photos is needed while selecting. Their ids are read from the selected ranges when a command
+    /// asks for them: listing every selected photo on each change made selecting n photos cost n².
+    /// </summary>
+    private void PublishSelection() =>
+        ViewModel.UpdateSelection(IndexRanges.Count(MarqueeSelector.Ranges(AssetsGrid.SelectedRanges)), () => MarqueeSelector.Ranges(AssetsGrid.SelectedRanges));
 
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -196,7 +237,7 @@ public sealed partial class LibraryPage : Page
     private void OnRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         // Right-clicking an unselected tile acts on that tile only.
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is AssetItemViewModel item && !AssetsGrid.SelectedItems.Contains(item))
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is AssetItemViewModel item && AssetsGrid.ContainerFromItem(item) is not GridViewItem { IsSelected: true })
         {
             AssetsGrid.SelectedItems.Clear();
             AssetsGrid.SelectedItems.Add(item);

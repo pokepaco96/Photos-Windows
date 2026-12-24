@@ -22,7 +22,8 @@ public sealed partial class SettingsViewModel(
     WindowContext window,
     NavigationService navigation,
     IAppPaths paths,
-    PeopleCoordinator people) : ObservableObject
+    PeopleCoordinator people,
+    PhotosWindows.Application.Import.ImportService import) : ObservableObject
 {
     private VerificationReport? _lastReport;
 
@@ -75,8 +76,15 @@ public sealed partial class SettingsViewModel(
     }
 
     [RelayCommand]
-    private void SwitchLibrary()
+    private async Task SwitchLibraryAsync()
     {
+        if (activity.IsBusy || import.IsRunning)
+        {
+            // An import or a backup is using this library: it is finished or cancelled first.
+            await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Get("Settings_SwitchBusyMessage"));
+            return;
+        }
+
         libraries.Close();
         navigation.ToWelcome();
     }

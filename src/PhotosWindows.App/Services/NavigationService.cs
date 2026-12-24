@@ -39,6 +39,12 @@ public sealed class NavigationService
     /// </summary>
     public Dictionary<int, ViewModels.LibraryViewState> LibraryViewStates { get; } = [];
 
+    /// <summary>
+    /// Where viewers left for another page (the editor) were, by back-stack depth. The page is rebuilt when the user comes
+    /// back and its navigation parameter still says the photo it was opened with, not the one being edited.
+    /// </summary>
+    public Dictionary<int, ViewerNavigation> ViewerPositions { get; } = [];
+
     public Type? CurrentPage => _frame?.Content?.GetType();
 
     public void Attach(Frame frame)

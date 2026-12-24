@@ -102,7 +102,11 @@ public sealed class LibraryManager
         return await OpenAsync(root, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<LibraryInfo> OpenAsync(string rootPath, CancellationToken cancellationToken)
+    public Task<LibraryInfo> OpenAsync(string rootPath, CancellationToken cancellationToken) =>
+        // Migrations, their backup and the integrity of a cold disk take time: never on the UI thread.
+        SynchronizationContext.Current is null ? OpenCoreAsync(rootPath, cancellationToken) : Task.Run(() => OpenCoreAsync(rootPath, cancellationToken), cancellationToken);
+
+    private async Task<LibraryInfo> OpenCoreAsync(string rootPath, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -134,6 +138,7 @@ public sealed class LibraryManager
             }
 
             _context.Set(info);
+            using var pin = _context.Pin(info);
             var interrupted = await _imports.MarkRunningAsInterruptedAsync(cancellationToken).ConfigureAwait(false);
             if (interrupted.Count > 0)
             {
@@ -198,6 +203,8 @@ public sealed class LibraryManager
         var reopened = await OpenAsync(library.RootPath, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(oldCache, reopened.CachePath, StringComparison.OrdinalIgnoreCase))
         {
+            // The new folder starts empty: queue every thumbnail, or it would only refill as each photo is looked at.
+            await _assets.ResetThumbnailStatesAsync(cancellationToken).ConfigureAwait(false);
             DeleteCacheFolder(oldCache, library);
         }
 
@@ -211,12 +218,36 @@ public sealed class LibraryManager
         var thumbs = library.ThumbnailsPath;
         if (Directory.Exists(thumbs))
         {
-            await Task.Run(() => Directory.Delete(thumbs, recursive: true), cancellationToken).ConfigureAwait(false);
+            await Task.Run(() => DeleteThumbnails(thumbs), cancellationToken).ConfigureAwait(false);
         }
 
-        foreach (var id in await _assets.GetIdsWithThumbnailStateAsync(ThumbnailState.Ready, int.MaxValue, cancellationToken).ConfigureAwait(false))
+        await _assets.ResetThumbnailStatesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The background pass may be writing a thumbnail at this moment: a file in use is left (it is a valid thumbnail)
+    /// instead of failing half way with the catalog still saying that everything is cached.
+    /// </summary>
+    private void DeleteThumbnails(string folder)
+    {
+        try
         {
-            await _assets.SetThumbnailStateAsync(id, ThumbnailState.Pending, cancellationToken).ConfigureAwait(false);
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogInformation(ex, "Some cached thumbnails were in use; deleting the rest one by one");
+            foreach (var file in Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception inUse) when (inUse is IOException or UnauthorizedAccessException)
+                {
+                    // Kept: it is being written or shown.
+                }
+            }
         }
     }
 

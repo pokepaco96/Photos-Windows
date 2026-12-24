@@ -8,7 +8,7 @@
 
     <Page.Resources>
         <DataTemplate x:Key="TileTemplate" x:DataType="vm:AssetItemViewModel">
-            <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName}">
+            <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                 <FontIcon Glyph="&#xEB9F;" FontSize="28" Opacity="0.35" Visibility="{x:Bind ThumbnailFailed, Mode=OneWay}" />
                 <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="4"
@@ -18,8 +18,8 @@
                     <TextBlock Text="{x:Bind DurationText}" Foreground="White" FontSize="11" Margin="4,0,0,0" Visibility="{x:Bind IsVideo}" />
                     <FontIcon Glyph="&#xE8B8;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsLive}" />
                     <TextBlock Text="RAW" Foreground="White" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,0" Visibility="{x:Bind IsRaw}" />
-                    <FontIcon Glyph="&#xE70F;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsEdited}" />
-                    <FontIcon Glyph="&#xE7BA;" Style="{StaticResource BadgeIconStyle}" Foreground="Orange" Visibility="{x:Bind IsUnavailable}" />
+                    <FontIcon Glyph="&#xE70F;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsEdited, Mode=OneWay}" />
+                    <FontIcon Glyph="&#xE7BA;" Style="{StaticResource BadgeIconStyle}" Foreground="Orange" Visibility="{x:Bind IsUnavailable, Mode=OneWay}" />
                 </StackPanel>
             </Grid>
         </DataTemplate>
@@ -146,7 +146,7 @@
                         <DataTemplate x:DataType="vm:AssetGroup">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="{x:Bind CountText}" Opacity="0.6" VerticalAlignment="Bottom" Margin="0,0,0,3" />
+                                <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" VerticalAlignment="Bottom" Margin="0,0,0,3" />
                             </StackPanel>
                         </DataTemplate>
                     </GroupStyle.HeaderTemplate>
@@ -167,6 +167,12 @@
                 </MenuFlyout>
             </GridView.ContextFlyout>
         </GridView>
+
+        <!-- Selection rectangle drawn while dragging with the mouse (MarqueeSelector); it overlaps the grid exactly. -->
+        <Grid Grid.Row="2" Margin="-4,0,-24,0" IsHitTestVisible="False">
+            <Rectangle x:Name="SelectionBox" AutomationProperties.AutomationId="SelectionBox" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed"
+                       Style="{StaticResource SelectionBoxStyle}" />
+        </Grid>
 
         <ProgressRing Grid.Row="2" AutomationProperties.AutomationId="LibraryLoading" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" />
 

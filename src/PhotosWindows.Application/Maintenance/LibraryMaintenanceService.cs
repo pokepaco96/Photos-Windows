@@ -52,6 +52,7 @@ public sealed class LibraryMaintenanceService
     {
         var started = DateTime.UtcNow;
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         var problems = await _catalog.CheckIntegrityAsync(ct).ConfigureAwait(false);
         var files = await _assets.GetAllFilesAsync(ct).ConfigureAwait(false);
         var missing = new List<AssetFile>();
@@ -59,6 +60,9 @@ public sealed class LibraryMaintenanceService
         var changed = new List<AssetFile>();
         var managedKnown = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
+        // Written together at the end: with a drive disconnected there are thousands, and one transaction each took half a
+        // minute for 50,000 photos.
+        var nowMissing = new List<long>();
         for (var i = 0; i < files.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -70,14 +74,13 @@ public sealed class LibraryMaintenanceService
             if (!info.Exists)
             {
                 missing.Add(file);
-                if (file.IsAvailable) await _assets.UpdateFileAvailabilityAsync(file.Id, false, _clock.UtcNow, ct).ConfigureAwait(false);
+                if (file.IsAvailable) nowMissing.Add(file.Id);
                 continue;
             }
 
             if (!file.IsAvailable)
             {
                 reappeared.Add(file);
-                await _assets.UpdateFileAvailabilityAsync(file.Id, true, _clock.UtcNow, ct).ConfigureAwait(false);
             }
 
             var sizeChanged = info.Length != file.SizeBytes;
@@ -85,6 +88,8 @@ public sealed class LibraryMaintenanceService
             if (sizeChanged || hashChanged) changed.Add(file);
         }
 
+        await _assets.UpdateFileAvailabilityAsync(nowMissing, false, _clock.UtcNow, ct).ConfigureAwait(false);
+        await _assets.UpdateFileAvailabilityAsync(reappeared.Select(f => f.Id).ToList(), true, _clock.UtcNow, ct).ConfigureAwait(false);
         progress?.Report(new VerificationProgress(files.Count, files.Count));
 
         var orphans = new List<string>();

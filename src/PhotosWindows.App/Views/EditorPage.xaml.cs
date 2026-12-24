@@ -26,6 +26,8 @@ public sealed partial class EditorPage : Page
         if (e.Parameter is long id) await ViewModel.LoadAsync(id);
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => ViewModel.Leave();
+
     private void OnPreviewSizeChanged(object sender, SizeChangedEventArgs e) => UpdateCropLayout();
 
     private void UpdateCropLayout()

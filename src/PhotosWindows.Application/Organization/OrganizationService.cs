@@ -80,13 +80,10 @@ public sealed class OrganizationService
     {
         var library = _context.RequireCurrent();
         var files = new List<PlannedFileDeletion>();
-        foreach (var id in ids)
+        foreach (var f in await _assets.GetFilesOfAsync(ids, ct).ConfigureAwait(false))
         {
-            foreach (var f in await _assets.GetFilesAsync(id, ct).ConfigureAwait(false))
-            {
-                var willDelete = f.StorageMode == StorageMode.Managed || includeReferencedFiles;
-                files.Add(new PlannedFileDeletion(id, library.Resolve(f), f.StorageMode, f.Role, f.SizeBytes, willDelete));
-            }
+            var willDelete = f.StorageMode == StorageMode.Managed || includeReferencedFiles;
+            files.Add(new PlannedFileDeletion(f.AssetId, library.Resolve(f), f.StorageMode, f.Role, f.SizeBytes, willDelete));
         }
 
         return new DeletionPlan(ids.ToList(), files, includeReferencedFiles, _deleter.IsRecoverable);
@@ -107,11 +104,12 @@ public sealed class OrganizationService
         var removedFiles = await _assets.RemoveFromCatalogAsync(trashed.Select(a => a.Id).ToList(), ct).ConfigureAwait(false);
         var errors = new List<string>();
         var deleted = 0;
+        // Looked up by asset: searching the whole plan for every file was quadratic when emptying a big trash.
+        var plannedByAsset = plan.Files.Where(p => p.WillDelete).ToLookup(p => p.AssetId);
         foreach (var file in removedFiles)
         {
-            var planned = plan.Files.FirstOrDefault(p => p.AssetId == file.AssetId && string.Equals(p.AbsolutePath, library.Resolve(file), StringComparison.OrdinalIgnoreCase));
-            if (planned is not { WillDelete: true }) continue;
             var path = library.Resolve(file);
+            if (!plannedByAsset[file.AssetId].Any(p => string.Equals(p.AbsolutePath, path, StringComparison.OrdinalIgnoreCase))) continue;
             // Defence in depth: managed deletions must stay inside the library's originals folder.
             if (file.StorageMode == StorageMode.Managed && !Common.PathSafety.IsUnder(path, library.OriginalsPath))
             {
@@ -259,6 +257,13 @@ public sealed class OrganizationService
     public async Task RemoveFromAlbumAsync(long albumId, IReadOnlyCollection<long> ids, CancellationToken ct)
     {
         await _albums.RemoveAssetsAsync(albumId, ids, ct).ConfigureAwait(false);
+        Changed();
+    }
+
+    /// <summary>Saves the order shown on screen, which may be only part of the album (see <see cref="IAlbumRepository.SetOrderAsync"/>).</summary>
+    public async Task SetAlbumOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken ct)
+    {
+        await _albums.SetOrderAsync(albumId, assetIds, ct).ConfigureAwait(false);
         Changed();
     }
 

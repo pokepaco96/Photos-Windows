@@ -59,9 +59,10 @@ public sealed class DuplicateService
         }
 
         var result = new List<DuplicateGroup>();
+        var byId = (await _assets.GetManyAsync(groups.SelectMany(g => g.Ids).ToHashSet(), ct).ConfigureAwait(false)).ToDictionary(a => a.Id);
         foreach (var g in groups)
         {
-            var assets = await _assets.GetManyAsync(g.Ids, ct).ConfigureAwait(false);
+            var assets = g.Ids.Where(byId.ContainsKey).Select(id => byId[id]);
             var visible = assets.Where(a => !a.IsInTrash).OrderBy(a => a.CaptureDate.LocalDateTime).ThenBy(a => a.Id).ToList();
             if (visible.Count >= 2) result.Add(new DuplicateGroup(g.Kind, visible, g.Distance));
         }
@@ -76,51 +77,74 @@ public sealed class DuplicateService
     /// </summary>
     internal static IReadOnlyList<(List<long> Ids, int MaxDistance)> FindSimilarClusters(IReadOnlyList<(long Id, ulong Hash)> hashes, int threshold, IReadOnlySet<(long, long)> dismissed, CancellationToken ct)
     {
-        var parent = hashes.ToDictionary(h => h.Id, h => h.Id);
-        long Find(long x)
-        {
-            while (parent[x] != x)
-            {
-                parent[x] = parent[parent[x]];
-                x = parent[x];
-            }
+        // Everything below works on positions in id order (the smaller position is the smaller id). Comparing the same
+        // pair again in another band changes nothing, so pairs are not remembered: that set held every pair compared,
+        // 2.6 GB for 50,000 photos.
+        var items = hashes.OrderBy(h => h.Id).ToArray();
+        var parent = new int[items.Length];
+        for (var i = 0; i < parent.Length; i++) parent[i] = i;
+        var maxDistance = new int[items.Length];
 
+        int Find(int x)
+        {
+            while (parent[x] != x) x = parent[x] = parent[parent[x]];
             return x;
         }
 
-        var maxDistance = new Dictionary<long, int>();
-        var seen = new HashSet<(long, long)>();
-        for (var band = 0; band < 8; band++)
+        var start = new int[257];
+        var bucketHash = new ulong[items.Length];
+        var bucketItem = new int[items.Length];
+        for (var shift = 0; shift < 64; shift += 8)
         {
             ct.ThrowIfCancellationRequested();
-            var buckets = hashes.GroupBy(h => (byte)(h.Hash >> (band * 8)));
-            foreach (var bucket in buckets)
+            // Counting sort by this band: each bucket ends up contiguous, so the comparison below runs over plain arrays.
+            Array.Clear(start);
+            foreach (var item in items) start[(byte)(item.Hash >> shift) + 1]++;
+            for (var b = 0; b < 256; b++) start[b + 1] += start[b];
+            var next = (int[])start.Clone();
+            for (var i = 0; i < items.Length; i++)
             {
-                var items = bucket.ToList();
-                if (items.Count < 2 || items.Count > 5000) continue; // degenerate buckets (e.g. blank images) are skipped
-                for (var i = 0; i < items.Count; i++)
+                var slot = next[(byte)(items[i].Hash >> shift)]++;
+                bucketHash[slot] = items[i].Hash;
+                bucketItem[slot] = i;
+            }
+
+            for (var bucket = 0; bucket < 256; bucket++)
+            {
+                var (from, to) = (start[bucket], start[bucket + 1]);
+                if (to - from > 5000) continue; // degenerate buckets (e.g. blank images) are skipped
+                ct.ThrowIfCancellationRequested();
+                for (var i = from; i < to; i++)
                 {
-                    for (var j = i + 1; j < items.Count; j++)
+                    var hash = bucketHash[i];
+                    for (var j = i + 1; j < to; j++)
                     {
-                        var a = Math.Min(items[i].Id, items[j].Id);
-                        var b = Math.Max(items[i].Id, items[j].Id);
-                        if (!seen.Add((a, b)) || dismissed.Contains((a, b))) continue;
-                        var d = BitOperations.PopCount(items[i].Hash ^ items[j].Hash);
+                        var d = BitOperations.PopCount(hash ^ bucketHash[j]);
                         if (d > threshold) continue;
+                        var (a, b) = (bucketItem[i], bucketItem[j]);
+                        if (dismissed.Count > 0 && dismissed.Contains((items[a].Id, items[b].Id))) continue;
                         var ra = Find(a);
                         var rb = Find(b);
-                        var md = Math.Max(d, Math.Max(maxDistance.GetValueOrDefault(ra), maxDistance.GetValueOrDefault(rb)));
+                        var md = Math.Max(d, Math.Max(maxDistance[ra], maxDistance[rb]));
                         if (ra != rb) parent[rb] = ra;
-                        maxDistance[Find(a)] = md;
+                        maxDistance[ra] = md;
                     }
                 }
             }
         }
 
-        return hashes.GroupBy(h => Find(h.Id))
-            .Where(g => g.Count() > 1)
-            .Select(g => (g.Select(x => x.Id).OrderBy(x => x).ToList(), maxDistance.GetValueOrDefault(g.Key)))
-            .ToList();
+        var clusters = new Dictionary<int, List<long>>();
+        var sizes = new int[items.Length];
+        for (var i = 0; i < items.Length; i++) sizes[Find(i)]++;
+        for (var i = 0; i < items.Length; i++)
+        {
+            var root = Find(i);
+            if (sizes[root] < 2) continue;
+            if (!clusters.TryGetValue(root, out var ids)) clusters[root] = ids = new List<long>(sizes[root]);
+            ids.Add(items[i].Id);
+        }
+
+        return clusters.Select(c => (c.Value, maxDistance[c.Key])).ToList();
     }
 
     /// <summary>Keeps <paramref name="keepId"/> and moves the other members to Recently Deleted.</summary>

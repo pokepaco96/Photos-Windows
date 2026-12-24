@@ -150,9 +150,11 @@ public sealed class ImportService
             throw new InvalidOperationException("Another import is already running.");
         }
 
+        // Set before any work: the whole job reads and writes this library, whatever the user opens meanwhile.
+        var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         try
         {
-            var library = _context.RequireCurrent();
             var job = await _jobs.GetJobAsync(jobId, cancellationToken).ConfigureAwait(false) ?? throw new InvalidOperationException("Import job not found.");
             await _jobs.SetJobStatusAsync(jobId, ImportJobStatus.Running, null, cancellationToken).ConfigureAwait(false);
 
@@ -169,7 +171,7 @@ public sealed class ImportService
             var counters = new Counters(all);
             var stopwatch = Stopwatch.StartNew();
             var newIds = new ConcurrentBag<long>();
-            var claimedHashes = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            var claims = new HashClaims();
             var settings = _settings.Load();
 
             // Files that ended up in no unit (e.g. a sidecar without its image).
@@ -210,7 +212,7 @@ public sealed class ImportService
                 await Parallel.ForEachAsync(units, parallel, async (unit, ct) =>
                 {
                     Report(Path.GetFileName(unit.Primary));
-                    var outcome = await ImportUnitAsync(library, job, unit, claimedHashes, ct).ConfigureAwait(false);
+                    var outcome = await ImportUnitAsync(library, job, unit, claims, ct).ConfigureAwait(false);
                     foreach (var (path, itemStatus, assetId, message, target) in outcome)
                     {
                         if (!itemByPath.TryGetValue(path, out var item)) continue;
@@ -258,28 +260,100 @@ public sealed class ImportService
                 jobId, status, counters.Imported, counters.Duplicates, counters.Skipped, counters.Failed, stopwatch.Elapsed);
             return new ImportResult(jobId, status, counters.Imported, counters.Duplicates, counters.Skipped, counters.Failed, newIds.ToList());
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Leave it resumable: a job that stayed "running" could only be continued after restarting the app.
+            _logger.LogError(ex, "Import {JobId} stopped by an unexpected error", jobId);
+            await _jobs.SetJobStatusAsync(jobId, ImportJobStatus.Interrupted, null, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
         finally
         {
             _single.Release();
         }
     }
 
+    /// <summary>
+    /// Contents being imported by this job. Of two identical files only the first is kept, but only once it is really in
+    /// the catalog: if it fails, the second one takes its place instead of being dismissed as a duplicate.
+    /// </summary>
+    private sealed class HashClaims
+    {
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _claims = new(StringComparer.Ordinal);
+
+        /// <summary>True when the content now belongs to <paramref name="unit"/>; false when another file has it.</summary>
+        public async Task<bool> TryClaimAsync(string sha, UnitClaims unit, CancellationToken ct)
+        {
+            while (true)
+            {
+                var mine = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var owner = _claims.GetOrAdd(sha, mine);
+                if (ReferenceEquals(owner, mine))
+                {
+                    unit.Owned.Add(sha);
+                    return true;
+                }
+
+                if (unit.Owned.Contains(sha)) return false;
+                try
+                {
+                    if (await owner.Task.WaitAsync(TimeSpan.FromMinutes(5), ct).ConfigureAwait(false)) return false;
+                }
+                catch (TimeoutException)
+                {
+                    return false;
+                }
+            }
+        }
+
+        public void Finish(UnitClaims unit, bool imported)
+        {
+            foreach (var sha in unit.Owned)
+            {
+                if (!_claims.TryGetValue(sha, out var claim)) continue;
+                if (!imported) _claims.TryRemove(sha, out _);
+                claim.TrySetResult(imported);
+            }
+
+            unit.Owned.Clear();
+        }
+    }
+
+    private sealed class UnitClaims
+    {
+        public HashSet<string> Owned { get; } = new(StringComparer.Ordinal);
+    }
+
     private sealed record ItemOutcome(string Path, ImportItemStatus Status, long? AssetId, string? Message, string? Target);
 
-    private async Task<List<ItemOutcome>> ImportUnitAsync(LibraryInfo library, ImportJob job, ImportUnit unit, ConcurrentDictionary<string, byte> claimedHashes, CancellationToken ct)
+    private async Task<List<ItemOutcome>> ImportUnitAsync(LibraryInfo library, ImportJob job, ImportUnit unit, HashClaims claims, CancellationToken ct)
+    {
+        var claimed = new UnitClaims();
+        try
+        {
+            return await ImportUnitCoreAsync(library, job, unit, claims, claimed, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Anything still held here was not imported (the core hands over what it committed).
+            claims.Finish(claimed, imported: false);
+        }
+    }
+
+    private async Task<List<ItemOutcome>> ImportUnitCoreAsync(LibraryInfo library, ImportJob job, ImportUnit unit, HashClaims claims, UnitClaims claimed, CancellationToken ct)
     {
         var outcomes = new List<ItemOutcome>();
         var created = new List<string>(); // managed copies to roll back if the catalog insert fails
         try
         {
-            var primary = await PrepareFileAsync(library, job, unit.Primary, FileRole.Original, claimedHashes, created, ct).ConfigureAwait(false);
+            var primary = await PrepareFileAsync(library, job, unit.Primary, FileRole.Original, claims, claimed, created, ct).ConfigureAwait(false);
             if (primary.Status is not null)
             {
                 outcomes.Add(new ItemOutcome(unit.Primary, primary.Status.Value, primary.ExistingAssetId, primary.Message, null));
                 // Companions of a skipped primary are imported on their own.
                 foreach (var companion in new[] { unit.RawPair, unit.LiveVideoCandidate }.OfType<string>())
                 {
-                    outcomes.AddRange(await ImportUnitAsync(library, job, new ImportUnit(companion, null, null, null), claimedHashes, ct).ConfigureAwait(false));
+                    outcomes.AddRange(await ImportUnitAsync(library, job, new ImportUnit(companion, null, null, null), claims, ct).ConfigureAwait(false));
                 }
 
                 if (unit.Sidecar is not null)
@@ -297,7 +371,7 @@ public sealed class ImportService
 
             if (unit.RawPair is not null)
             {
-                var raw = await PrepareFileAsync(library, job, unit.RawPair, FileRole.RawPair, claimedHashes, created, ct, folderHint: folderHint).ConfigureAwait(false);
+                var raw = await PrepareFileAsync(library, job, unit.RawPair, FileRole.RawPair, claims, claimed, created, ct, folderHint: folderHint).ConfigureAwait(false);
                 if (raw.File is not null)
                 {
                     files.Add(raw.File);
@@ -317,7 +391,7 @@ public sealed class ImportService
                 var isShort = videoMeta.Duration is { } d && d <= MaxLiveClipDuration;
                 if (idsMatch || isShort)
                 {
-                    var live = await PrepareFileAsync(library, job, unit.LiveVideoCandidate, FileRole.LiveVideo, claimedHashes, created, ct, folderHint: folderHint).ConfigureAwait(false);
+                    var live = await PrepareFileAsync(library, job, unit.LiveVideoCandidate, FileRole.LiveVideo, claims, claimed, created, ct, folderHint: folderHint).ConfigureAwait(false);
                     if (live.File is not null)
                     {
                         files.Add(live.File);
@@ -347,7 +421,7 @@ public sealed class ImportService
                 rating = side.Rating ?? rating;
                 capture ??= side.CaptureDate;
                 foreach (var k in side.Keywords.Where(k => !keywords.Contains(k, StringComparer.OrdinalIgnoreCase))) keywords.Add(k);
-                var sidecar = await PrepareFileAsync(library, job, unit.Sidecar, FileRole.Sidecar, claimedHashes, created, ct, sidecar: true, folderHint: folderHint).ConfigureAwait(false);
+                var sidecar = await PrepareFileAsync(library, job, unit.Sidecar, FileRole.Sidecar, claims, claimed, created, ct, sidecar: true, folderHint: folderHint).ConfigureAwait(false);
                 if (sidecar.File is not null)
                 {
                     files.Add(sidecar.File);
@@ -391,11 +465,12 @@ public sealed class ImportService
             using (Diagnostics.Measure(ImportPhase.CatalogInsert))
             id = await _assets.InsertAsync(new NewAssetRecord(asset, files, keywords), ct).ConfigureAwait(false);
             created.Clear(); // committed: copies now belong to the catalog
+            claims.Finish(claimed, imported: true);
             outcomes.Insert(0, new ItemOutcome(unit.Primary, ImportItemStatus.Imported, id, meta.Warnings.Count > 0 ? string.Join("; ", meta.Warnings.Take(3)) : null, primary.Target));
 
             foreach (var separate in companionsToImportSeparately)
             {
-                outcomes.AddRange(await ImportUnitAsync(library, job, new ImportUnit(separate, null, null, null), claimedHashes, ct).ConfigureAwait(false));
+                outcomes.AddRange(await ImportUnitAsync(library, job, new ImportUnit(separate, null, null, null), claims, ct).ConfigureAwait(false));
             }
 
             return outcomes;
@@ -405,8 +480,10 @@ public sealed class ImportService
             RollBack(created);
             throw;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or MediaDecodeException or ArgumentException or System.Data.Common.DbException)
+        catch (Exception ex)
         {
+            // Any error, not a list of expected ones: codecs and metadata readers throw NotSupportedException, COMException,
+            // IndexOutOfRangeException... on damaged files, and one of those ended the whole import.
             RollBack(created);
             _logger.LogWarning(ex, "Import failed for {File}", Path.GetFileName(unit.Primary));
             var failed = outcomes.Select(o => o.Path).ToHashSet(StringComparer.Ordinal);
@@ -431,7 +508,7 @@ public sealed class ImportService
             date.ToString("MM", System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    private async Task<PreparedFile> PrepareFileAsync(LibraryInfo library, ImportJob job, string path, FileRole role, ConcurrentDictionary<string, byte> claimedHashes, List<string> created, CancellationToken ct, bool sidecar = false, string? folderHint = null)
+    private async Task<PreparedFile> PrepareFileAsync(LibraryInfo library, ImportJob job, string path, FileRole role, HashClaims claims, UnitClaims claimed, List<string> created, CancellationToken ct, bool sidecar = false, string? folderHint = null)
     {
         var info = new FileInfo(path);
         if (!info.Exists)
@@ -487,16 +564,29 @@ public sealed class ImportService
         {
             var folder = folderHint ?? ManagedFolder(library, path, metadata, info);
             Directory.CreateDirectory(folder);
-            var final = PathSafety.UniquePath(folder, info.Name);
-            var partial = final + PathSafety.PartialSuffix;
+            string final, partial;
             using (diag.Measure(ImportPhase.CopyAndHash))
             {
-                sha = await FileHashing.CopyWithHashAsync(path, partial, ct).ConfigureAwait(false);
+                for (var attempt = 0; ; attempt++)
+                {
+                    final = PathSafety.UniquePath(folder, info.Name);
+                    partial = final + PathSafety.PartialSuffix;
+                    try
+                    {
+                        sha = await FileHashing.CopyWithHashAsync(path, partial, ct).ConfigureAwait(false);
+                        break;
+                    }
+                    catch (IOException) when (attempt < 1000 && (File.Exists(partial) || File.Exists(final)))
+                    {
+                        // Another worker took the same name between the check and the creation (IMG_0001.JPG exists in every
+                        // folder of a card): nothing was copied yet, try the next free name.
+                    }
+                }
             }
 
             diag.AddBytes(info.Length);
             created.Add(partial);
-            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(sha, claimedHashes, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
+            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(sha, claims, claimed, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
             {
                 RollBack([partial]);
                 created.Remove(partial);
@@ -530,7 +620,7 @@ public sealed class ImportService
             }
 
             diag.AddBytes(info.Length);
-            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(sha, claimedHashes, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
+            if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(sha, claims, claimed, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
             {
                 return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, "An identical file is already in the library.", dup.ExistingAssetId, null);
             }
@@ -555,7 +645,7 @@ public sealed class ImportService
     }
 
     /// <summary>Returns the id of an asset that already owns this content, or null. Also deduplicates within the running job.</summary>
-    private async Task<(bool IsDuplicate, long? ExistingAssetId)> CheckDuplicateAsync(string sha, ConcurrentDictionary<string, byte> claimedHashes, CancellationToken ct)
+    private async Task<(bool IsDuplicate, long? ExistingAssetId)> CheckDuplicateAsync(string sha, HashClaims claims, UnitClaims claimed, CancellationToken ct)
     {
         IReadOnlyList<AssetFile> existing;
         using (Diagnostics.Measure(ImportPhase.DuplicateLookup))
@@ -565,7 +655,7 @@ public sealed class ImportService
 
         if (existing.Count > 0) return (true, existing[0].AssetId);
         // Two identical files in the same batch: only the first one wins.
-        return claimedHashes.TryAdd(sha, 0) ? (false, null) : (true, null);
+        return await claims.TryClaimAsync(sha, claimed, ct).ConfigureAwait(false) ? (false, null) : (true, null);
     }
 
     private (int Width, int Height) ProbeDimensions(string path, FormatFamily family)
@@ -575,7 +665,7 @@ public sealed class ImportService
             using var _ = Diagnostics.Measure(ImportPhase.Dimensions);
             return _renderer.ProbeSize(path, family) ?? (0, 0);
         }
-        catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
             _logger.LogDebug(ex, "Could not probe dimensions of {File}", Path.GetFileName(path));
             return (0, 0);

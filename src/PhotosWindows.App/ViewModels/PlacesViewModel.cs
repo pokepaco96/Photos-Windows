@@ -421,7 +421,7 @@ public sealed partial class PlacesViewModel(
         foreach (var s in summaries) Tray.Add(new AssetItemViewModel(s));
     }
 
-    public Task LoadTrayThumbnailAsync(AssetItemViewModel item) => item.LoadThumbnailAsync(thumbnails, images, 240);
+    public Task LoadTrayThumbnailAsync(AssetItemViewModel item) => item.LoadThumbnailAsync(thumbnails, 240);
 
     private async Task LoadCoverAsync(PlaceGroupViewModel group)
     {

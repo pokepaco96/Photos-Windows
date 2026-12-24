@@ -13,6 +13,7 @@ namespace PhotosWindows.App.ViewModels;
 public sealed partial class AssetItemViewModel(AssetSummary summary) : ObservableObject
 {
     private CancellationTokenSource? _loading;
+    private int _decodedWidth;
 
     public AssetSummary Summary { get; private set; } = summary;
 
@@ -46,28 +47,115 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
         }
     }
 
-    public async Task LoadThumbnailAsync(ThumbnailService thumbnails, ImageLoader images, int decodeWidth)
+    /// <summary>The grid has a tile for this photo (on screen or just outside it).</summary>
+    public bool IsRealized { get; private set; }
+
+    /// <summary>
+    /// Loads the bitmap unless it is already there. <paramref name="tilePixels"/> is the side of the square tile in
+    /// physical pixels: the thumbnail is decoded no larger than what the tile shows.
+    /// </summary>
+    public Task LoadThumbnailAsync(ThumbnailService thumbnails, double tilePixels)
     {
-        if (Thumbnail is not null) return;
+        IsRealized = true;
+        return Thumbnail is null && _loading is null ? LoadAsync(thumbnails, tilePixels) : Task.CompletedTask;
+    }
+
+    /// <summary>Loads again, keeping the current bitmap until the new one is ready.</summary>
+    public Task ReloadThumbnailAsync(ThumbnailService thumbnails, double tilePixels) => LoadAsync(thumbnails, tilePixels);
+
+    /// <summary>True when the bitmap was decoded for smaller tiles than these (the user made them bigger).</summary>
+    public bool IsTooSmallFor(double tilePixels) =>
+        Thumbnail is not null && _decodedWidth > 0 && DecodeWidth(Summary, tilePixels) is var needed && (needed == 0 || needed > _decodedWidth * 1.15);
+
+    private async Task LoadAsync(ThumbnailService thumbnails, double tilePixels)
+    {
         _loading?.Cancel();
         var cts = _loading = new CancellationTokenSource();
+        var summary = Summary;
+        var width = DecodeWidth(summary, tilePixels);
         try
         {
-            var path = thumbnails.TryGetCached(Summary, ThumbnailSize.Small)
-                ?? await thumbnails.GetOrCreateAsync(Summary.Id, ThumbnailSize.Small, cts.Token);
-            if (path is null)
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                ThumbnailFailed = true;
-                return;
+                // The lookup and the read happen on the thread pool; the UI thread only creates the bitmap.
+                var (path, stream) = await ImageLoader.ReadAsync(() => thumbnails.TryGetCached(summary, ThumbnailSize.Small), cts.Token);
+                if (stream is null)
+                {
+                    path = await thumbnails.GetOrCreateAsync(summary.Id, ThumbnailSize.Small, cts.Token);
+                    if (path is null)
+                    {
+                        ThumbnailFailed = Thumbnail is null;
+                        return;
+                    }
+
+                    (path, stream) = await ImageLoader.ReadAsync(() => path, cts.Token);
+                    if (stream is null) return;
+                }
+
+                using (stream)
+                {
+                    cts.Token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var bitmap = await ImageLoader.DecodeAsync(stream, width);
+                        cts.Token.ThrowIfCancellationRequested();
+                        _decodedWidth = width;
+                        ThumbnailFailed = false;
+                        Thumbnail = bitmap;
+                        return;
+                    }
+                    catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
+                    {
+                        // A damaged cache file (it left the tile empty for good): delete it and make the thumbnail again.
+                        if (path is not null) await Task.Run(() => ImageLoader.TryDelete(path));
+                    }
+                }
             }
 
-            var bitmap = await images.FromFileAsync(path, decodeWidth, cts.Token);
-            if (!cts.IsCancellationRequested && bitmap is not null) Thumbnail = bitmap;
+            ThumbnailFailed = Thumbnail is null;
         }
         catch (OperationCanceledException)
         {
             // Tile was recycled while loading.
         }
+        finally
+        {
+            if (_loading == cts) _loading = null;
+        }
+    }
+
+    /// <summary>
+    /// Width to decode so that the short side covers the tile, or 0 for the thumbnail's own size (360 px on its long
+    /// side). At 100 % scale a 180 px tile needs less than half the memory of the whole thumbnail, and hundreds are alive.
+    /// </summary>
+    internal static int DecodeWidth(AssetSummary summary, double tilePixels)
+    {
+        if (summary.HasEdits || summary.DisplayWidth <= 0 || summary.DisplayHeight <= 0 || !(tilePixels > 0)) return 0; // an edit may crop it
+        var aspect = summary.DisplayWidth / (double)summary.DisplayHeight;
+        var full = aspect >= 1 ? (int)ThumbnailSize.Small : (int)ThumbnailSize.Small * aspect;
+        var needed = aspect >= 1 ? tilePixels * aspect : tilePixels;
+        return needed >= full * 0.9 ? 0 : (int)Math.Ceiling(needed);
+    }
+
+    /// <summary>
+    /// Takes the photo's new data after a change in the library. True when its picture changed (an edit was saved) and
+    /// the thumbnail has to be loaded again.
+    /// </summary>
+    public bool Update(AssetSummary summary)
+    {
+        var old = Summary;
+        if (old == summary) return false;
+        Summary = summary;
+        IsFavorite = summary.IsFavorite;
+        if (old with { ThumbnailState = summary.ThumbnailState } != summary) OnPropertyChanged((string?)null); // badges and names
+        return old.EditVersion != summary.EditVersion;
+    }
+
+    /// <summary>The tile left the screen: its bitmap is released.</summary>
+    public void Recycle()
+    {
+        IsRealized = false;
+        Unload();
     }
 
     public void Unload()
@@ -76,12 +164,6 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
         _loading = null;
         Thumbnail = null;
     }
-
-    public void Reset()
-    {
-        Unload();
-        ThumbnailFailed = false;
-    }
 }
 
 public sealed class AssetGroup(string title, IEnumerable<AssetItemViewModel> items) : ObservableCollection<AssetItemViewModel>(items)
@@ -89,12 +171,10 @@ public sealed class AssetGroup(string title, IEnumerable<AssetItemViewModel> ite
     public string Title { get; } = title;
 
     public string CountText => Loc.Format("Group_Count", Count);
-}
 
-public enum GroupingMode
-{
-    Days = 0,
-    Months = 1,
-    Years = 2,
-    None = 3,
+    protected override void OnCollectionChanged(System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        base.OnCollectionChanged(e);
+        OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(CountText)));
+    }
 }

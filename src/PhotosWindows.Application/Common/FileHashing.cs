@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 
 namespace PhotosWindows.Application.Common;
@@ -9,33 +10,82 @@ public static class FileHashing
     /// <summary>Streams the file through SHA-256 (lower-case hex). The file is opened read-only.</summary>
     public static async Task<string> Sha256Async(string path, CancellationToken cancellationToken)
     {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
-        return Convert.ToHexStringLower(hash);
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await ReadAheadAsync(path, chunk =>
+        {
+            sha.AppendData(chunk.Span);
+            return ValueTask.CompletedTask;
+        }, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexStringLower(sha.GetHashAndReset());
+    }
+
+    /// <summary>
+    /// Reads the file in order, asking the disk for the next megabyte while <paramref name="use"/> works on the previous
+    /// one. Buffers are pooled: one megabyte allocated per file filled the large object heap during an import.
+    /// </summary>
+    private static async Task ReadAheadAsync(string path, Func<ReadOnlyMemory<byte>, ValueTask> use, CancellationToken cancellationToken)
+    {
+        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var current = ArrayPool<byte>.Shared.Rent(BufferSize);
+        var next = ArrayPool<byte>.Shared.Rent(BufferSize);
+        var reading = ValueTask.FromResult(0);
+        var pending = false;
+        try
+        {
+            var read = await input.ReadAsync(current, cancellationToken).ConfigureAwait(false);
+            while (read > 0)
+            {
+                reading = input.ReadAsync(next, cancellationToken);
+                pending = true;
+                await use(current.AsMemory(0, read)).ConfigureAwait(false);
+                pending = false;
+                read = await reading.ConfigureAwait(false);
+                (current, next) = (next, current);
+            }
+        }
+        finally
+        {
+            if (pending)
+            {
+                // Something failed while the disk was still filling the other buffer: it must finish before the pool
+                // gives that buffer to someone else.
+                try
+                {
+                    await reading.ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException or UnauthorizedAccessException)
+                {
+                    // The first error is the one to report.
+                }
+            }
+
+            ArrayPool<byte>.Shared.Return(current);
+            ArrayPool<byte>.Shared.Return(next);
+        }
     }
 
     /// <summary>
     /// Copies <paramref name="source"/> to a NEW file <paramref name="destination"/> (never overwrites) while hashing
     /// the bytes read, so the source is read exactly once. The destination is flushed to disk before returning.
-    /// On failure or cancellation the partial destination is deleted.
+    /// On failure or cancellation the partial destination is deleted; a file that already had that name is left alone.
     /// </summary>
     public static async Task<string> CopyWithHashAsync(string source, string destination, CancellationToken cancellationToken)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[BufferSize];
+        // Outside the try: when the name is taken this throws, and the file there belongs to someone else (deleting it
+        // destroyed the finished copy of another import worker with a photo of the same name).
+        var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0, FileOptions.Asynchronous);
         try
         {
-            await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
-            await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous))
+            await using (output.ConfigureAwait(false))
             {
-                int read;
-                while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                await ReadAheadAsync(source, async chunk =>
                 {
-                    sha.AppendData(buffer, 0, read);
-                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                }
-
-                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    // Written and hashed at the same time: both only read the buffer.
+                    var writing = output.WriteAsync(chunk, cancellationToken);
+                    sha.AppendData(chunk.Span);
+                    await writing.ConfigureAwait(false);
+                }, cancellationToken).ConfigureAwait(false);
                 output.Flush(flushToDisk: true);
             }
 

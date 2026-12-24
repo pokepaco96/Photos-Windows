@@ -13,7 +13,13 @@ public sealed partial class DevicesPage : Page
     {
         ViewModel = App.Services.GetRequiredService<DevicesViewModel>();
         InitializeComponent();
+        _marquee = new MarqueeSelector(ItemsGrid, SelectionBox, () => [ViewModel.Items.Count]);
+        ViewModel.Items.CollectionChanged += (_, _) => _marquee.Stop();
+        // Only once the drag ends: one selected photo opens the preview pane, which would resize the grid under the pointer.
+        _marquee.SelectionUpdated += (_, _) => PublishSelection();
     }
+
+    private readonly MarqueeSelector _marquee;
 
     public DevicesViewModel ViewModel { get; }
 
@@ -29,6 +35,10 @@ public sealed partial class DevicesPage : Page
         if (!args.InRecycleQueue) _ = ViewModel.LoadThumbnailAsync(item);
     }
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        ViewModel.UpdateSelection(ItemsGrid.SelectedItems.OfType<DeviceItemViewModel>().ToList());
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => PublishSelection();
+
+    private void PublishSelection()
+    {
+        if (!_marquee.IsActive) ViewModel.UpdateSelection(ItemsGrid.SelectedItems.OfType<DeviceItemViewModel>().ToList());
+    }
 }

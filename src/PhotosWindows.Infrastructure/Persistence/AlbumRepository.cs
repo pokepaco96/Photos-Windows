@@ -162,18 +162,55 @@ public sealed class AlbumRepository : IAlbumRepository
     public Task MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken) =>
         _db.WriteAsync(async (c, t) =>
         {
-            var order = (await c.QueryAsync<long>("SELECT asset_id FROM album_assets WHERE album_id = @albumId ORDER BY position", new { albumId }, t).ConfigureAwait(false)).ToList();
+            var stored = await ReadOrderAsync(c, t, albumId).ConfigureAwait(false);
+            var order = stored.Select(s => s.AssetId).ToList();
             if (!order.Remove(assetId))
             {
                 throw new InvalidOperationException("The item is not part of this album.");
             }
 
             order.Insert(Math.Clamp(newIndex, 0, order.Count), assetId);
+            WriteOrder(c, t, albumId, stored, order);
+        }, cancellationToken);
+
+    public Task SetOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken cancellationToken) =>
+        _db.WriteAsync(async (c, t) =>
+        {
+            var stored = await ReadOrderAsync(c, t, albumId).ConfigureAwait(false);
+            var order = stored.Select(s => s.AssetId).ToList();
+            var members = order.ToHashSet();
+            var wanted = assetIds.Where(members.Contains).Distinct().ToList();
+            var moving = wanted.ToHashSet();
+            // The places held by the given photos are dealt out again in the new order; the rest do not move.
+            var next = 0;
             for (var i = 0; i < order.Count; i++)
             {
-                await c.ExecuteAsync("UPDATE album_assets SET position = @i WHERE album_id = @albumId AND asset_id = @id", new { i, albumId, id = order[i] }, t).ConfigureAwait(false);
+                if (moving.Contains(order[i])) order[i] = wanted[next++];
             }
+
+            WriteOrder(c, t, albumId, stored, order);
         }, cancellationToken);
+
+    private static async Task<List<(long AssetId, long Position)>> ReadOrderAsync(SqliteConnection c, SqliteTransaction t, long albumId) =>
+        (await c.QueryAsync<(long, long)>("SELECT asset_id, position FROM album_assets WHERE album_id = @albumId ORDER BY position", new { albumId }, t).ConfigureAwait(false)).ToList();
+
+    /// <summary>Writes only the photos whose place changed, with one prepared statement.</summary>
+    private static void WriteOrder(SqliteConnection c, SqliteTransaction t, long albumId, List<(long AssetId, long Position)> stored, List<long> order)
+    {
+        using var update = c.CreateCommand();
+        update.Transaction = t;
+        update.CommandText = "UPDATE album_assets SET position = $position WHERE album_id = $album AND asset_id = $asset";
+        update.Parameters.AddWithValue("$album", albumId);
+        var position = update.Parameters.Add("$position", SqliteType.Integer);
+        var asset = update.Parameters.Add("$asset", SqliteType.Integer);
+        for (var i = 0; i < order.Count; i++)
+        {
+            if (stored[i].AssetId == order[i] && stored[i].Position == i) continue;
+            position.Value = (long)i;
+            asset.Value = order[i];
+            update.ExecuteNonQuery();
+        }
+    }
 
     public Task<IReadOnlyList<long>> GetAlbumAssetIdsAsync(long albumId, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<long>>(async c =>

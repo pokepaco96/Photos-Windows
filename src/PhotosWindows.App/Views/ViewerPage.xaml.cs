@@ -32,7 +32,10 @@ public sealed partial class ViewerPage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         UpdateStageSize();
-        if (e.Parameter is ViewerNavigation target) await ViewModel.LoadAsync(target);
+        _depth = Frame.BackStackDepth;
+        var positions = App.Services.GetRequiredService<NavigationService>().ViewerPositions;
+        var target = positions.Remove(_depth, out var left) && e.NavigationMode == NavigationMode.Back ? left : e.Parameter as ViewerNavigation;
+        if (target is not null) await ViewModel.LoadAsync(target);
         TakeFocus();
     }
 
@@ -46,12 +49,14 @@ public sealed partial class ViewerPage : Page
         if (IsLoaded) Focus(FocusState.Programmatic);
     }
 
+    /// <summary>Pages below this one in the back stack: the key of its saved position.</summary>
+    private int _depth;
+
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
-        if (e.NavigationMode == NavigationMode.Back && ViewModel.Asset is { } shown)
-        {
-            App.Services.GetRequiredService<NavigationService>().ReturnToAssetId = shown.Id;
-        }
+        var navigation = App.Services.GetRequiredService<NavigationService>();
+        if (e.NavigationMode != NavigationMode.Back) navigation.ViewerPositions[_depth] = ViewModel.Navigation;
+        else if (ViewModel.Asset is { } shown) navigation.ReturnToAssetId = shown.Id;
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.Cancel();
@@ -80,6 +85,9 @@ public sealed partial class ViewerPage : Page
     private void OnMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) =>
         DispatcherQueue.TryEnqueue(() => _ = App.Services.GetRequiredService<DialogService>().ShowMessageAsync(Loc.Get("Viewer_VideoErrorTitle"), Loc.Get("Viewer_VideoError")));
 
+    /// <summary>A Live Photo's clip has finished: back to the photo (there was no way back but leaving it).</summary>
+    private void OnMotionClipEnded(MediaPlayer sender, object args) => DispatcherQueue.TryEnqueue(ViewModel.EndMotionClip);
+
     /// <summary>The player of the video on screen; null when no video was played on this page.</summary>
     private MediaPlayer? _player;
 
@@ -95,6 +103,7 @@ public sealed partial class ViewerPage : Page
         var player = new MediaPlayer { AutoPlay = true };
         player.CommandManager.IsEnabled = false;
         player.MediaFailed += OnMediaFailed;
+        if (ViewModel.IsMotionClip) player.MediaEnded += OnMotionClipEnded;
         player.Source = MediaSource.CreateFromUri(uri);
         Player.SetMediaPlayer(player);
         _player = player;
@@ -109,6 +118,7 @@ public sealed partial class ViewerPage : Page
         if (_player is not { } player) return;
         _player = null;
         player.MediaFailed -= OnMediaFailed;
+        player.MediaEnded -= OnMotionClipEnded;
         player.Pause();
         Player.SetMediaPlayer(null);
         // Releasing the Media Foundation engine can take a while: not on the UI thread.

@@ -104,6 +104,9 @@ public sealed partial class ViewerViewModel(
 
     partial void OnViewRotationChanged(int value) => OnPropertyChanged(nameof(RotationAngle));
 
+    /// <summary>What is being viewed now, to come back to it.</summary>
+    public ViewerNavigation Navigation => new(_ids, Index);
+
     public Task LoadAsync(ViewerNavigation target)
     {
         _ids = target.Ids;
@@ -115,6 +118,9 @@ public sealed partial class ViewerViewModel(
         if (_ids.Count == 0) return;
         _cts?.Cancel();
         var cts = _cts = new CancellationTokenSource();
+        var forward = index >= Index;
+        // The photo being prepared in advance is the one to show: let it go on. Any other is no longer wanted.
+        if (_prefetching != _ids[index]) _prefetch?.Cancel();
         var loadId = ++_loadId;
         var timing = new LoadTiming(loadId);
         Index = index;
@@ -127,6 +133,7 @@ public sealed partial class ViewerViewModel(
         LoadingMessage = Loc.Get("Viewer_LoadingPhoto");
         ShowingOriginal = false;
         ViewRotation = 0;
+        IsMotionClip = false;
         VideoSource = null;
         _shownLongSide = 0;
         SetImage(null, string.Empty); // never leave the previous photo on screen as if it were this one
@@ -143,6 +150,11 @@ public sealed partial class ViewerViewModel(
             IsFavorite = asset.IsFavorite;
             HasEdits = asset.HasEdits;
             HasLiveVideo = asset.HasLiveVideo;
+            // At once, not with the rest of the details after the picture: until then the boxes showed the previous
+            // photo's title and rating, and saving wrote them on this one.
+            EditTitle = asset.Title ?? string.Empty;
+            EditDescription = asset.Description ?? string.Empty;
+            Rating = asset.Rating == 0 ? -1 : asset.Rating;
             timing.Format = asset.Format;
 
             // 1. Whatever is already cached, best first: no decoding at all.
@@ -234,9 +246,52 @@ public sealed partial class ViewerViewModel(
                 LoadingMessage = string.Empty;
                 if (LoadState == "Loading" && Image is null) LoadState = "Error";
                 ReleaseForegroundWhenIdle();
+                PrepareNext(forward ? index + 1 : index - 1);
             }
 
             timing.Log(logger, Asset, thumbnails.Stats);
+        }
+    }
+
+    private CancellationTokenSource? _prefetch;
+    private long? _prefetching;
+
+    /// <summary>
+    /// Prepares the photo the user will probably see next (the following one in the direction they are going) once they
+    /// stop on this one, so it appears at once. One photo, on the viewer's second slot, and not when memory is short.
+    /// </summary>
+    private void PrepareNext(int index)
+    {
+        _prefetch?.Cancel();
+        _prefetching = null;
+        if (index < 0 || index >= _ids.Count) return;
+        var cts = _prefetch = new CancellationTokenSource();
+        _ = PrepareAsync(_ids[index], cts.Token);
+    }
+
+    private async Task PrepareAsync(long assetId, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(300, ct);
+            var memory = GC.GetGCMemoryInfo();
+            if (memory.MemoryLoadBytes > memory.HighMemoryLoadThresholdBytes) return;
+            var asset = await assets.GetAsync(assetId, ct);
+            if (asset is not { MediaType: MediaType.Photo, IsInTrash: false }) return;
+            _prefetching = assetId;
+            await thumbnails.GetOrCreateAsync(assetId, ThumbnailSize.Large, ThumbnailPriority.Viewer, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // The user went somewhere else.
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "The next photo could not be prepared; it will load when it is opened");
+        }
+        finally
+        {
+            if (_prefetching == assetId) _prefetching = null;
         }
     }
 
@@ -528,17 +583,18 @@ public sealed partial class ViewerViewModel(
 
     private async Task LoadInspectorAsync(Asset asset, CancellationToken ct)
     {
-        EditTitle = asset.Title ?? string.Empty;
-        EditDescription = asset.Description ?? string.Empty;
-        Rating = asset.Rating == 0 ? -1 : asset.Rating;
+        // Read first, then shown in one go: two loads in a row used to add the keywords of both.
+        var keywords = await organization.GetKeywordsForAsync(asset.Id, ct);
+        ct.ThrowIfCancellationRequested();
         Keywords.Clear();
-        foreach (var k in await organization.GetKeywordsForAsync(asset.Id, ct)) Keywords.Add(k);
+        foreach (var k in keywords) Keywords.Add(k);
         var albums = await organization.GetAlbumsContainingAsync(asset.Id, ct);
         AlbumsText = albums.Count == 0 ? Loc.Get("Info_NoAlbums") : string.Join(", ", albums.Select(a => a.Name));
         await LoadPeopleAsync(asset, ct);
 
         var culture = CultureInfo.CurrentCulture;
         var file = await assets.GetOriginalFileAsync(asset.Id, ct);
+        ct.ThrowIfCancellationRequested();
         Details.Clear();
         void Add(string key, string? value)
         {
@@ -575,10 +631,11 @@ public sealed partial class ViewerViewModel(
         }
     }
 
-    [RelayCommand]
+    // Concurrent: a command that is running disables its button, so "next" could not be clicked while a photo loaded.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task NextAsync() => CanGoNext ? ShowAsync(Index + 1) : Task.CompletedTask;
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task PreviousAsync() => CanGoPrevious ? ShowAsync(Index - 1) : Task.CompletedTask;
 
     [RelayCommand]
@@ -607,22 +664,38 @@ public sealed partial class ViewerViewModel(
     [RelayCommand]
     private async Task CompareAsync()
     {
-        if (Asset is null || !HasEdits) return;
+        if (Asset is not { } asset || !HasEdits) return;
         ShowingOriginal = !ShowingOriginal;
         _cts?.Cancel();
-        _cts = new CancellationTokenSource();
+        var cts = _cts = new CancellationTokenSource();
         IsLoading = true;
         try
         {
-            await RenderAsync(Asset, TargetLongSide(Asset, 1.0), preserveView: true, _cts.Token);
+            await RenderAsync(asset, TargetLongSide(asset, 1.0), preserveView: true, cts.Token);
         }
         catch (OperationCanceledException)
         {
             // superseded
         }
+        catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException)
+        {
+            logger.LogWarning(ex, "The comparison could not be shown");
+            if (_cts == cts)
+            {
+                ShowingOriginal = !ShowingOriginal; // what is on screen has not changed
+                ShowError(Loc.Get("Viewer_LoadFailed"), "Preview");
+            }
+        }
         finally
         {
-            IsLoading = false;
+            // This may have replaced a load that was still running: end the "user is waiting" state it held, or the
+            // background thumbnails stayed stopped for as long as this photo was open.
+            if (_cts == cts)
+            {
+                IsLoading = false;
+                LoadingMessage = string.Empty;
+                ReleaseForegroundWhenIdle();
+            }
         }
     }
 
@@ -636,9 +709,22 @@ public sealed partial class ViewerViewModel(
         var path = library.Resolve(live);
         if (File.Exists(path))
         {
+            IsMotionClip = true;
             IsVideo = true;
+            VideoSource = null; // playing it again: the same address would not count as a change
             VideoSource = new Uri(path);
         }
+    }
+
+    /// <summary>The video on screen is the clip of a Live Photo; the photo comes back when it ends.</summary>
+    public bool IsMotionClip { get; private set; }
+
+    public void EndMotionClip()
+    {
+        if (!IsMotionClip) return;
+        IsMotionClip = false;
+        VideoSource = null;
+        IsVideo = false;
     }
 
     [RelayCommand]
@@ -702,6 +788,7 @@ public sealed partial class ViewerViewModel(
     public void Cancel()
     {
         _cts?.Cancel();
+        _prefetch?.Cancel();
         _idle?.Cancel();
         _foreground?.Dispose();
         _foreground = null;

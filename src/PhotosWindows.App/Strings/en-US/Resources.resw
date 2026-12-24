@@ -831,4 +831,6 @@
   <data name="Thumbs_ProgressBar.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Thumbnail progress</value></data>
   <data name="Thumbs_Progress" xml:space="preserve"><value>{0} of {1}</value></data>
   <data name="Thumbs_PausedForImport" xml:space="preserve"><value>waiting for the import to finish</value></data>
+  <data name="Settings_SwitchBusyTitle" xml:space="preserve"><value>A task is still running</value></data>
+  <data name="Settings_SwitchBusyMessage" xml:space="preserve"><value>This library has an import or another task in progress. Wait for it to finish, or cancel it, before switching libraries.</value></data>
 </root>

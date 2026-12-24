@@ -25,6 +25,13 @@ public interface ILibraryContext
 {
     LibraryInfo? Current { get; }
 
+    /// <summary>
+    /// Until disposed, this asynchronous flow (and what it starts) keeps seeing <paramref name="library"/> as the current
+    /// one, even if the user opens another. Long work (imports, thumbnails, backups) reads and writes the catalog of
+    /// "the current library" many times: without this it continued in whichever library was open by then.
+    /// </summary>
+    IDisposable Pin(LibraryInfo library);
+
     /// <summary>Throws <see cref="InvalidOperationException"/> when no library is open.</summary>
     LibraryInfo RequireCurrent();
 

@@ -26,6 +26,7 @@ switch (a.Command)
     case "run": await RunAsync(a); break;
     case "viewer": await ViewerAsync(a); break;
     case "soak": await SoakAsync(a); break;
+    case "catalog": await CatalogBench.RunAsync(a.Int("items", 10_000), a.Req("work"), a.Options.GetValueOrDefault("report")); break;
     default:
         Console.Error.WriteLine("usage: generate --out DIR [--photos N --photo-kb K --videos N --video-mb M --dup-pct P --sidecar-pct P --live-pct P --depth D --per-folder N]\n       run --data DIR --work DIR [--workers N] [--mode copy|inplace] [--background] [--verify] [--report FILE]");
         Environment.Exit(2);

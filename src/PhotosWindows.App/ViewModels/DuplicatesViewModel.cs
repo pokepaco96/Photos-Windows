@@ -49,17 +49,27 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
 
     partial void OnIncludeSimilarChanged(bool value) => _ = LoadAsync();
 
+    private int _loadVersion;
+
     public async Task LoadAsync()
     {
+        // Switching "include similar" twice in a row ran two searches that both added their groups to the page.
+        var version = ++_loadVersion;
+        var similar = IncludeSimilar;
         IsLoading = true;
         try
         {
-            var found = await duplicates.FindAsync(IncludeSimilar, DuplicateService.DefaultSimilarityThreshold, CancellationToken.None);
+            var (found, files) = await Task.Run(async () =>
+            {
+                var groups = await duplicates.FindAsync(similar, DuplicateService.DefaultSimilarityThreshold, CancellationToken.None);
+                var ids = groups.SelectMany(g => g.Assets).Select(a => a.Id).ToHashSet();
+                var originals = (await assets.GetFilesOfAsync(ids, CancellationToken.None)).Where(f => f.Role == FileRole.Original).ToLookup(f => f.AssetId);
+                return (groups, ids.ToDictionary(id => id, id => originals[id].FirstOrDefault()));
+            });
+            if (version != _loadVersion) return;
             Groups.Clear();
             foreach (var g in found)
             {
-                var files = new Dictionary<long, AssetFile?>();
-                foreach (var a in g.Assets) files[a.Id] = await assets.GetOriginalFileAsync(a.Id, CancellationToken.None);
                 var vm = new DuplicateGroupViewModel(g, f => f is null || context.Current is null ? string.Empty : context.Current.Resolve(f), files);
                 Groups.Add(vm);
                 foreach (var c in vm.Candidates) _ = LoadThumbAsync(c);
@@ -69,7 +79,7 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
         }
         finally
         {
-            IsLoading = false;
+            if (version == _loadVersion) IsLoading = false;
         }
     }
 
