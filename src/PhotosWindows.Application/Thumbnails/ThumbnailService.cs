@@ -153,11 +153,23 @@ public sealed class ThumbnailService
     /// <summary>Raised when a thumbnail becomes available (worker thread).</summary>
     public event EventHandler<long>? ThumbnailReady;
 
+    /// <summary>
+    /// Goes up when thumbnails made from now on would look different. Revision 2: colours are converted to sRGB. Those of
+    /// the previous revision (without a number in their name) stay on screen until the background pass replaces them.
+    /// </summary>
+    private const int Revision = 2;
+
     public static string RelativePath(Guid uid, ThumbnailSize size, int editVersion)
     {
         var n = uid.ToString("N");
-        return Path.Combine(n[..2], $"{n}_{(int)size}_v{editVersion}.jpg");
+        return Path.Combine(n[..2], $"{n}_{(int)size}_v{editVersion}r{Revision}.jpg");
     }
+
+    /// <summary>The same thumbnail as the previous revision named it.</summary>
+    internal static string PreviousRevision(string path) => path.Replace($"r{Revision}.jpg", ".jpg", StringComparison.Ordinal);
+
+    /// <summary>True for a cached file of a previous revision: good enough to show while the new one is made.</summary>
+    public static bool IsOutdated(string path) => !path.EndsWith($"r{Revision}.jpg", StringComparison.Ordinal);
 
     public string PathFor(Guid uid, ThumbnailSize size, int editVersion) =>
         Path.Combine(_context.RequireCurrent().ThumbnailsPath, RelativePath(uid, size, editVersion));
@@ -166,9 +178,17 @@ public sealed class ThumbnailService
     public string? TryGetCached(AssetSummary asset, ThumbnailSize size)
     {
         if (_context.Current is null) return null;
-        var path = PathFor(asset.Uid, size, asset.EditVersion);
-        return IsUsable(path) ? path : null;
+        return FindCached(PathFor(asset.Uid, size, asset.EditVersion), size);
     }
+
+    /// <summary>
+    /// The small one may be of the previous revision: a slightly different colour is better than an empty tile. The large one
+    /// is what the viewer ends with, so it has to be right.
+    /// </summary>
+    private static string? FindCached(string path, ThumbnailSize size) =>
+        IsUsable(path) ? path
+        : size == ThumbnailSize.Small && PreviousRevision(path) is var previous && IsUsable(previous) ? previous
+        : null;
 
     /// <summary>An empty file is what a power cut leaves behind: it counts as missing, so the thumbnail is made again.</summary>
     private static bool IsUsable(string path) => new FileInfo(path) is { Exists: true, Length: > 0 };
@@ -179,8 +199,7 @@ public sealed class ThumbnailService
         var asset = await _assets.GetAsync(assetId, cancellationToken).ConfigureAwait(false);
         if (asset is null) return null;
         var version = asset.HasEdits ? (await _edits.GetAsync(assetId, cancellationToken).ConfigureAwait(false))?.Version ?? 0 : 0;
-        var path = PathFor(asset.Uid, size, version);
-        return IsUsable(path) ? path : null;
+        return FindCached(PathFor(asset.Uid, size, version), size);
     }
 
     /// <summary>
@@ -266,7 +285,15 @@ public sealed class ThumbnailService
         var recipe = asset.HasEdits ? (await _edits.GetAsync(assetId, cancellationToken).ConfigureAwait(false)) : null;
         var version = recipe?.Version ?? 0;
         var path = PathFor(asset.Uid, size, version);
-        if (IsUsable(path)) return path;
+        // Frames of a video are the same in both revisions, and slow to get.
+        if (!IsUsable(path) && asset.MediaType == MediaType.Video && IsUsable(PreviousRevision(path))) path = PreviousRevision(path);
+        if (IsUsable(path))
+        {
+            // Already made, but the catalog does not know (it was restored from an older copy): without this the background
+            // pass found it pending again and again and never finished.
+            if (size == ThumbnailSize.Small && asset.ThumbnailState != ThumbnailState.Ready) await _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Ready, CancellationToken.None).ConfigureAwait(false);
+            return path;
+        }
 
         // A decode of this file is still running past the timeout: do not start a second one.
         if (_overdue.ContainsKey(path)) return null;

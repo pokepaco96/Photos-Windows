@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
+using PhotosWindows.Domain;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.System;
@@ -79,6 +80,9 @@ public sealed partial class ViewerPage : Page
                 if (!(e.PropertyName == nameof(ViewerViewModel.Image) && ViewModel.PreserveView)) Zoomer.ChangeView(null, null, 1f, disableAnimation: true);
                 FitImage();
                 break;
+            case nameof(ViewerViewModel.Detail):
+                PlaceDetail();
+                break;
         }
     }
 
@@ -147,7 +151,62 @@ public sealed partial class ViewerPage : Page
     {
         if (e.IsIntermediate) return;
         SettleAtOne();
-        if (Zoomer.ZoomFactor > 1.05f) _ = ViewModel.EnsureResolutionAsync(Zoomer.ZoomFactor);
+        if (Zoomer.ZoomFactor > 1.05f) _ = ImproveAsync(Zoomer.ZoomFactor);
+        else ViewModel.ClearDetail();
+    }
+
+    /// <summary>More pixels for the whole photo when that is enough; for a big one, the visible part at full detail.</summary>
+    private async Task ImproveAsync(float zoom)
+    {
+        await ViewModel.EnsureResolutionAsync(zoom);
+        if (IsLoaded && VisiblePart() is { } visible && Math.Abs(Zoomer.ZoomFactor - zoom) < 0.01f) await ViewModel.UpdateDetailAsync(visible, zoom);
+    }
+
+    /// <summary>The part of the photo inside the window, as fractions of it, whatever the zoom, position and rotation.</summary>
+    private NormalizedRect? VisiblePart()
+    {
+        if (PhotoBox.ActualWidth <= 0 || PhotoBox.ActualHeight <= 0) return null;
+        var seen = Stage.TransformToVisual(PhotoBox).TransformBounds(new Windows.Foundation.Rect(0, 0, Stage.ActualWidth, Stage.ActualHeight));
+        var x = Math.Clamp(seen.Left / PhotoBox.ActualWidth, 0, 1);
+        var y = Math.Clamp(seen.Top / PhotoBox.ActualHeight, 0, 1);
+        var w = Math.Clamp(seen.Right / PhotoBox.ActualWidth, 0, 1) - x;
+        var h = Math.Clamp(seen.Bottom / PhotoBox.ActualHeight, 0, 1) - y;
+        return w > 0 && h > 0 ? new NormalizedRect(x, y, w, h) : null;
+    }
+
+    /// <summary>Puts the detail exactly over its part of the photo. At 100 % each of its pixels is one of the screen (checked with 1-pixel lines).</summary>
+    private void PlaceDetail()
+    {
+        if (ViewModel.Detail is null) return;
+        var part = ViewModel.DetailBounds;
+        Detail.Width = part.Width * PhotoBox.Width;
+        Detail.Height = part.Height * PhotoBox.Height;
+        Detail.Margin = new Thickness(part.X * PhotoBox.Width, part.Y * PhotoBox.Height, 0, 0);
+    }
+
+    /// <summary>Zoom at which one pixel of the photo is one pixel of the screen; 1 when the photo is smaller than the window.</summary>
+    private float ActualSizeZoom()
+    {
+        var onScreen = Math.Max(PhotoBox.Width, PhotoBox.Height) * (XamlRoot?.RasterizationScale ?? 1.0);
+        return onScreen > 0 && ViewModel.FinishedLongSide > 0 ? (float)Math.Max(1, ViewModel.FinishedLongSide / onScreen) : 1f;
+    }
+
+    private void OnActualSize(object sender, RoutedEventArgs e) => ToggleActualSize();
+
+    /// <summary>100 % around the centre of what is on screen, or back to the whole photo.</summary>
+    private void ToggleActualSize()
+    {
+        var zoom = ActualSizeZoom();
+        var now = Zoomer.ZoomFactor;
+        if (Math.Abs(now - zoom) < 0.02f * zoom)
+        {
+            Zoomer.ChangeView(null, null, 1f);
+            return;
+        }
+
+        var x = (Zoomer.HorizontalOffset + Zoomer.ViewportWidth / 2) / now;
+        var y = (Zoomer.VerticalOffset + Zoomer.ViewportHeight / 2) / now;
+        Zoomer.ChangeView(x * zoom - Zoomer.ViewportWidth / 2, y * zoom - Zoomer.ViewportHeight / 2, zoom);
     }
 
     private bool _settling;
@@ -204,10 +263,13 @@ public sealed partial class ViewerPage : Page
         var scale = Math.Min(w / visualW, h / visualH);
         var pw = iw * scale;
         var ph = ih * scale;
-        Photo.Width = pw;
-        Photo.Height = ph;
+        PhotoBox.Width = pw;
+        PhotoBox.Height = ph;
         // The layout slot is exactly the stage, so the (rotated) photo is centred and the zoom extent matches the stage.
-        Photo.Margin = new Thickness((w - pw) / 2, (h - ph) / 2, (w - pw) / 2, (h - ph) / 2);
+        PhotoBox.Margin = new Thickness((w - pw) / 2, (h - ph) / 2, (w - pw) / 2, (h - ph) / 2);
+        // A 200 MP photo needs more than the usual 10 times to be seen at 100 %, and then some to look closer.
+        Zoomer.MaxZoomFactor = Math.Max(10f, ActualSizeZoom() * 2);
+        PlaceDetail();
     }
 
     private void OnImageDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -220,9 +282,9 @@ public sealed partial class ViewerPage : Page
         else
         {
             // Scroll offsets include the photo's centring margin.
-            var p = e.GetPosition(Photo);
-            var x = p.X + Photo.Margin.Left;
-            var y = p.Y + Photo.Margin.Top;
+            var p = e.GetPosition(PhotoBox);
+            var x = p.X + PhotoBox.Margin.Left;
+            var y = p.Y + PhotoBox.Margin.Top;
             Zoomer.ChangeView(x * 2.5 - Zoomer.ViewportWidth / 2, y * 2.5 - Zoomer.ViewportHeight / 2, 2.5f);
         }
     }
@@ -256,6 +318,7 @@ public sealed partial class ViewerPage : Page
             case VirtualKey.F: ViewModel.ToggleFullScreenCommand.Execute(null); break;
             case VirtualKey.I: ViewModel.ToggleInfoCommand.Execute(null); break;
             case VirtualKey.E: ViewModel.EditCommand.Execute(null); break;
+            case VirtualKey.Z when ViewModel.IsPhoto: ToggleActualSize(); break;
             case VirtualKey.R: ViewModel.RotateViewCommand.Execute(null); break;
             case VirtualKey.M: ViewModel.CompareCommand.Execute(null); break;
             case (VirtualKey)190: ViewModel.ToggleFavoriteCommand.Execute(null); break; // '.' key

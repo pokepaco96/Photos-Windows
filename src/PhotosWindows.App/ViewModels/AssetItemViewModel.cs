@@ -60,6 +60,9 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
         return Thumbnail is null && _loading is null ? LoadAsync(thumbnails, tilePixels) : Task.CompletedTask;
     }
 
+    /// <summary>The bitmap comes from a thumbnail that is being made again (see ThumbnailService.IsOutdated).</summary>
+    public bool IsOutdated { get; private set; }
+
     /// <summary>Loads again, keeping the current bitmap until the new one is ready.</summary>
     public Task ReloadThumbnailAsync(ThumbnailService thumbnails, double tilePixels) => LoadAsync(thumbnails, tilePixels);
 
@@ -101,6 +104,7 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
                         cts.Token.ThrowIfCancellationRequested();
                         _decodedWidth = width;
                         ThumbnailFailed = false;
+                        IsOutdated = path is not null && ThumbnailService.IsOutdated(path);
                         Thumbnail = bitmap;
                         return;
                     }

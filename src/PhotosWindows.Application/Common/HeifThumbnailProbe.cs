@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using PhotosWindows.Application.Abstractions;
 
 namespace PhotosWindows.Application.Common;
 
@@ -41,7 +42,30 @@ public static class HeifThumbnailProbe
         }
     }
 
-    public static bool? HasThumbnail(Stream stream)
+    /// <summary>
+    /// Colour space of the main image, from its 'colr' property; null when it has none, is not understood or cannot be read.
+    /// Windows converts the full image with it but not the embedded thumbnail: a Display P3 photo looked duller in the grid
+    /// than in the viewer (measured: 212,74,58 against 230,58,45).
+    /// </summary>
+    public static ColorProfile? ReadColorProfile(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
+            return ReadColorProfile(stream);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    public static ColorProfile? ReadColorProfile(Stream stream) => ReadMeta(stream) is { } meta ? MetaColorProfile(meta) : null;
+
+    public static bool? HasThumbnail(Stream stream) => ReadMeta(stream) is { } meta ? MetaHasThumbnail(meta) : null;
+
+    /// <summary>The body of the 'meta' box, or null when the file does not start like a HEIF or the box is not credible.</summary>
+    private static byte[]? ReadMeta(Stream stream)
     {
         // Top-level boxes: ftyp, meta, (mdat…). 'meta' comes before the image data in every HEIC seen so far.
         Span<byte> header = stackalloc byte[16];
@@ -54,7 +78,7 @@ public static class HeifThumbnailProbe
                 if (body is < 4 or > MaxMetaBytes) return null;
                 var meta = new byte[body];
                 if (stream.ReadAtLeast(meta, meta.Length, throwOnEndOfStream: false) != meta.Length) return null;
-                return MetaHasThumbnail(meta);
+                return meta;
             }
 
             if (type == "mdat" || size < headerLength) return null;
@@ -96,6 +120,78 @@ public static class HeifThumbnailProbe
         }
 
         return false; // no 'iref' at all: nothing references a thumbnail
+    }
+
+    /// <summary>
+    /// 'pitm' names the main item; 'iprp' holds the list of properties ('ipco') and which ones each item has ('ipma').
+    /// Reading the item's own property matters: a file can also describe a depth or gain map, with another colour space.
+    /// </summary>
+    internal static ColorProfile? MetaColorProfile(ReadOnlySpan<byte> meta)
+    {
+        if (meta.Length < 4 || !TryFind(meta[4..], "pitm", out var pitm) || !TryFind(meta[4..], "iprp", out var iprp)) return null;
+        if (!TryFind(iprp, "ipco", out var properties) || !TryFind(iprp, "ipma", out var links)) return null;
+        if (pitm.Length < (pitm.Length > 0 && pitm[0] > 0 ? 8 : 6) || links.Length < 8) return null;
+        var main = pitm[0] == 0 ? BinaryPrimitives.ReadUInt16BigEndian(pitm[4..]) : BinaryPrimitives.ReadUInt32BigEndian(pitm[4..]);
+
+        var (wideIds, wideLinks) = (links[0] > 0, (links[3] & 1) != 0);
+        var items = BinaryPrimitives.ReadUInt32BigEndian(links[4..]);
+        links = links[8..];
+        for (uint i = 0; i < items; i++)
+        {
+            var idLength = wideIds ? 4 : 2;
+            if (links.Length < idLength + 1) return null;
+            var id = wideIds ? BinaryPrimitives.ReadUInt32BigEndian(links) : BinaryPrimitives.ReadUInt16BigEndian(links);
+            int count = links[idLength];
+            links = links[(idLength + 1)..];
+            if (links.Length < count * (wideLinks ? 2 : 1)) return null;
+            for (var k = 0; k < count && id == main; k++)
+            {
+                var index = wideLinks ? BinaryPrimitives.ReadUInt16BigEndian(links[(k * 2)..]) & 0x7FFF : links[k] & 0x7F;
+                if (index > 0 && Nth(properties, index, "colr") is { } profile) return profile;
+            }
+
+            if (id == main) return null;
+            links = links[(count * (wideLinks ? 2 : 1))..];
+        }
+
+        return null;
+
+        static ColorProfile? Nth(ReadOnlySpan<byte> boxes, int index, string wanted)
+        {
+            while (boxes.Length >= 8 && TryBox(boxes, out var size, out var type, out var headerLength))
+            {
+                if (--index == 0) return type == wanted ? Parse(boxes[headerLength..(int)size]) : null;
+                boxes = boxes[(int)size..];
+            }
+
+            return null;
+        }
+
+        static ColorProfile? Parse(ReadOnlySpan<byte> colr)
+        {
+            if (colr.Length < 4) return null;
+            var kind = System.Text.Encoding.ASCII.GetString(colr[..4]);
+            if (kind is "prof" or "rICC") return colr.Length > 128 ? new ColorProfile(colr[4..].ToArray(), DisplayP3: false) : null;
+            // nclx: colour primaries 12 are those of Display P3 (SMPTE EG 432-1); 1 are those of sRGB.
+            return kind == "nclx" && colr.Length >= 6 && BinaryPrimitives.ReadUInt16BigEndian(colr[4..]) == 12 ? new ColorProfile(null, DisplayP3: true) : null;
+        }
+    }
+
+    private static bool TryFind(ReadOnlySpan<byte> boxes, string wanted, out ReadOnlySpan<byte> body)
+    {
+        while (boxes.Length >= 8 && TryBox(boxes, out var size, out var type, out var headerLength))
+        {
+            if (type == wanted)
+            {
+                body = boxes[headerLength..(int)size];
+                return true;
+            }
+
+            boxes = boxes[(int)size..];
+        }
+
+        body = default;
+        return false;
     }
 
     private static bool TryReadHeader(Stream stream, Span<byte> buffer, out long size, out string type, out int headerLength)

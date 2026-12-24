@@ -68,6 +68,15 @@ public sealed class EditingService
         return await _renderer.RenderAsync(path, family, recipe, maxLongSide, encode, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Part of the finished picture at the detail it would have with <paramref name="wholeLongSide"/> pixels. Null if the file is unavailable.</summary>
+    public async Task<RasterImage?> RenderRegionAsync(long assetId, EditRecipe recipe, NormalizedRect region, int wholeLongSide, CancellationToken ct)
+    {
+        var path = await ResolveOriginalAsync(assetId, ct).ConfigureAwait(false);
+        if (path is null) return null;
+        var family = MediaFormats.FromExtension(path)?.Family ?? FormatFamily.Unknown;
+        return await _renderer.RenderRegionAsync(path, family, recipe, region, wholeLongSide, ct).ConfigureAwait(false);
+    }
+
     public async Task<string?> ResolveOriginalAsync(long assetId, CancellationToken ct)
     {
         var file = await _assets.GetOriginalFileAsync(assetId, ct).ConfigureAwait(false);

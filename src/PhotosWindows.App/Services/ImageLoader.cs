@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
+using PhotosWindows.Application.Abstractions;
+using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 namespace PhotosWindows.App.Services;
@@ -66,6 +68,29 @@ public sealed class ImageLoader(UiThread ui)
         if (decodePixelWidth > 0) bitmap.DecodePixelWidth = decodePixelWidth;
         await bitmap.SetSourceAsync(stream);
         return bitmap;
+    }
+
+    /// <summary>
+    /// Shows decoded pixels as they are, without encoding and decoding them again. Call it on the UI thread; the copy is
+    /// made on the thread pool. The source keeps its own copy of the pixels until it is disposed.
+    /// </summary>
+    public static async Task<SoftwareBitmapSource> FromPixelsAsync(RasterImage image)
+    {
+        using var bitmap = await Task.Run(() =>
+        {
+            var straight = SoftwareBitmap.CreateCopyFromBuffer(image.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, image.Width, image.Height, BitmapAlphaMode.Straight);
+            try
+            {
+                return SoftwareBitmap.Convert(straight, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+            }
+            finally
+            {
+                straight.Dispose();
+            }
+        });
+        var source = new SoftwareBitmapSource();
+        await source.SetBitmapAsync(bitmap);
+        return source;
     }
 
     public static void TryDelete(string path)

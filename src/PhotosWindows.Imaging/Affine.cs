@@ -31,6 +31,13 @@ public readonly record struct Affine(double M11, double M12, double Dx, double M
         M21 * first.M12 + M22 * first.M22,
         M21 * first.Dx + M22 * first.Dy + Dy);
 
+    /// <summary>The transform that undoes this one.</summary>
+    public Affine Invert()
+    {
+        var d = M11 * M22 - M12 * M21;
+        return new Affine(M22 / d, -M12 / d, (M12 * Dy - M22 * Dx) / d, -M21 / d, M11 / d, (M21 * Dx - M11 * Dy) / d);
+    }
+
     public (double X, double Y) Map(double x, double y) => (M11 * x + M12 * y + Dx, M21 * x + M22 * y + Dy);
 }
 

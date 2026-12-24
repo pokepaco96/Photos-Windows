@@ -38,14 +38,23 @@ public sealed partial class ViewerViewModel(
     private static readonly TimeSpan SlowLoadNotice = TimeSpan.FromSeconds(6);
     private long _loadId;
 
-    /// <summary>Upper bound for the viewer's own renders (zoomed in on a 4K screen); never more than the original.</summary>
-    private const int MaxViewerRenderSize = 3840;
+    /// <summary>
+    /// Largest picture kept whole in memory (12 MP photos fit as they are). With more zoom on a bigger photo only the visible
+    /// part is rendered, at full detail: see <see cref="UpdateDetailAsync"/>.
+    /// </summary>
+    private const int MaxViewerRenderSize = 4096;
 
     /// <summary>
     /// One full-quality viewer render at a time across the app. The slot is released when the render has really
     /// finished, not when the user navigates away, so fast navigation cannot pile up native decodes.
     /// </summary>
     private static readonly SemaphoreSlim RenderSlot = new(1, 1);
+
+    /// <summary>The finished picture at full resolution (with its edits, unless the original is being shown).</summary>
+    private (int Width, int Height) _finished;
+    private EditRecipe _recipe = EditRecipe.Identity;
+    private CancellationTokenSource? _detail;
+    private int _detailLongSide;
 
     private string _stateWhenOpened = string.Empty;
     private int _shownLongSide;
@@ -67,6 +76,15 @@ public sealed partial class ViewerViewModel(
     [ObservableProperty] public partial string Position { get; set; } = string.Empty;
     [ObservableProperty] public partial Asset? Asset { get; set; }
     [ObservableProperty] public partial ImageSource? Image { get; set; }
+
+    /// <summary>The visible part of a big photo at full detail, drawn over <see cref="Image"/>; null when that one is enough.</summary>
+    [ObservableProperty] public partial ImageSource? Detail { get; set; }
+
+    /// <summary>Where <see cref="Detail"/> goes, as fractions of the picture.</summary>
+    public NormalizedRect DetailBounds { get; private set; }
+
+    /// <summary>For screen readers and tests: how much of the photo's own detail is on screen, once zoomed in.</summary>
+    [ObservableProperty] public partial string DetailText { get; set; } = string.Empty;
     [ObservableProperty] public partial Uri? VideoSource { get; set; }
     [ObservableProperty] public partial bool IsVideo { get; set; }
     [ObservableProperty] public partial bool IsPhoto { get; set; }
@@ -136,6 +154,7 @@ public sealed partial class ViewerViewModel(
         IsMotionClip = false;
         VideoSource = null;
         _shownLongSide = 0;
+        ClearDetail();
         SetImage(null, string.Empty); // never leave the previous photo on screen as if it were this one
         HoldForeground();
         _ = WatchForSlowLoadAsync(loadId, cts.Token);
@@ -156,6 +175,8 @@ public sealed partial class ViewerViewModel(
             EditDescription = asset.Description ?? string.Empty;
             Rating = asset.Rating == 0 ? -1 : asset.Rating;
             timing.Format = asset.Format;
+            _recipe = asset.HasEdits ? await editing.GetRecipeAsync(asset.Id, cts.Token) : EditRecipe.Identity;
+            _finished = _recipe.OutputSize(asset.DisplaySize.Width, asset.DisplaySize.Height);
 
             // 1. Whatever is already cached, best first: no decoding at all.
             if (IsPhoto)
@@ -184,7 +205,7 @@ public sealed partial class ViewerViewModel(
 
             // 2. Without a large preview, make one on the viewer's own lane. It is decoded once and, when the window
             //    does not need more than 2048 px, it is also the final image: no second full decode of the original.
-            var target = TargetLongSide(asset, 1.0);
+            var target = TargetLongSide(1.0);
             if (_shownLongSide < (int)ThumbnailSize.Large)
             {
                 LoadingMessage = Loc.Get(IsHeif(asset) ? "Viewer_DecodingHeic" : "Viewer_LoadingPreview");
@@ -297,21 +318,121 @@ public sealed partial class ViewerViewModel(
 
     private static bool IsHeif(Asset asset) => asset.Format.Contains("HEI", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Pixels the stage needs at this zoom, never more than the original nor the viewer's cap.</summary>
-    private int TargetLongSide(Asset asset, double zoom)
+    /// <summary>Long side of the picture in its own pixels; 0 when its size is not known.</summary>
+    public int FinishedLongSide => Math.Max(_finished.Width, _finished.Height) is > 1 and var longSide ? longSide : 0;
+
+    /// <summary>Pixels the stage needs at this zoom, never more than the picture has.</summary>
+    private int NeededLongSide(double zoom)
     {
-        var (w, h) = asset.DisplaySize;
-        var original = Math.Max(w, h);
         var needed = (int)Math.Ceiling(Math.Max(320, StageLongSidePx) * Math.Max(1, zoom));
-        needed = Math.Min(needed, MaxViewerRenderSize);
-        return original > 0 ? Math.Min(needed, original) : needed;
+        return FinishedLongSide > 0 ? Math.Min(needed, FinishedLongSide) : needed;
+    }
+
+    /// <summary>The same, up to the largest picture that is kept whole.</summary>
+    private int TargetLongSide(double zoom) => Math.Min(NeededLongSide(zoom), MaxViewerRenderSize);
+
+    /// <summary>
+    /// Called by the page when the zoom or the position settles: shows <paramref name="visible"/> (fractions of the picture)
+    /// with all the detail the screen can show, up to one photo pixel per screen pixel. A margin around it is rendered too,
+    /// so small moves need nothing.
+    /// </summary>
+    public async Task UpdateDetailAsync(NormalizedRect visible, double zoom)
+    {
+        if (Asset is not { MediaType: MediaType.Photo } asset || Image is null) return;
+        var needed = NeededLongSide(zoom);
+        if (needed <= Math.Max(_shownLongSide, MaxViewerRenderSize) * 1.1)
+        {
+            ClearDetail();
+            return;
+        }
+
+        var shown = DetailBounds;
+        if (Detail is not null && _detailLongSide >= needed * 0.95 && visible.X >= shown.X - 1e-3 && visible.Y >= shown.Y - 1e-3
+            && visible.X + visible.Width <= shown.X + shown.Width + 1e-3 && visible.Y + visible.Height <= shown.Y + shown.Height + 1e-3) return;
+
+        _detail?.Cancel();
+        var cts = _detail = new CancellationTokenSource();
+        var ct = cts.Token;
+        var recipe = ShowingOriginal ? EditRecipe.Identity : _recipe;
+        var region = WithMargin(visible, needed);
+        try
+        {
+            await RenderSlot.WaitAsync(ct);
+            Task<RasterImage?> running;
+            try
+            {
+                running = Task.Run(() =>
+                {
+                    using (HeavyDecodeGate.Use(DecodePriority.Viewer)) return editing.RenderRegionAsync(asset.Id, recipe, region, needed, ct);
+                }, CancellationToken.None);
+            }
+            catch
+            {
+                RenderSlot.Release();
+                throw;
+            }
+
+            _ = running.ContinueWith(_ => RenderSlot.Release(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            if (await running.WaitAsync(ct) is not { } pixels) return;
+            var bitmap = await ImageLoader.FromPixelsAsync(pixels);
+            if (ct.IsCancellationRequested)
+            {
+                bitmap.Dispose();
+                return;
+            }
+
+            var old = Detail as IDisposable;
+            DetailBounds = region;
+            _detailLongSide = needed;
+            Detail = bitmap;
+            DetailText = Loc.Format("Viewer_DetailShown", Math.Round(100.0 * needed / Math.Max(1, FinishedLongSide)));
+            old?.Dispose();
+        }
+        catch (OperationCanceledException)
+        {
+            // Moved on, or another photo.
+        }
+        catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException)
+        {
+            logger.LogInformation(ex, "Full detail is not available; the photo stays as it is");
+        }
+    }
+
+    /// <summary>
+    /// A quarter more on each side, unless that would be too much memory (a 4K window: 12 MP at most). Its edges are whole
+    /// pixels of the picture: with a fraction, the part was stretched by up to one pixel and fine lines blurred in bands.
+    /// </summary>
+    private NormalizedRect WithMargin(NormalizedRect visible, int longSide)
+    {
+        var scale = longSide / (double)Math.Max(1, FinishedLongSide);
+        var (width, height) = (Math.Max(1, Math.Round(_finished.Width * scale)), Math.Max(1, Math.Round(_finished.Height * scale)));
+        var pixels = visible.Width * width * visible.Height * height;
+        var margin = Math.Clamp((Math.Sqrt(12_000_000 / Math.Max(1, pixels)) - 1) / 2, 0.02, 0.25);
+        var x = Math.Floor(Math.Max(0, visible.X - visible.Width * margin) * width) / width;
+        var y = Math.Floor(Math.Max(0, visible.Y - visible.Height * margin) * height) / height;
+        var right = Math.Ceiling(Math.Min(1, visible.X + visible.Width * (1 + margin)) * width) / width;
+        var bottom = Math.Ceiling(Math.Min(1, visible.Y + visible.Height * (1 + margin)) * height) / height;
+        return new NormalizedRect(x, y, right - x, bottom - y);
+    }
+
+    /// <summary>Back to the whole picture; the pixels of the part are released.</summary>
+    public void ClearDetail()
+    {
+        _detail?.Cancel();
+        _detail = null;
+        if (Detail is null) return;
+        var old = Detail as IDisposable;
+        Detail = null;
+        DetailText = string.Empty;
+        _detailLongSide = 0;
+        old?.Dispose();
     }
 
     /// <summary>Called by the page when the user zooms: loads more pixels if the shown image is too small.</summary>
     public async Task EnsureResolutionAsync(double zoom)
     {
         if (Asset is not { MediaType: MediaType.Photo } asset || IsLoading || _cts is not { } cts) return;
-        var target = TargetLongSide(asset, zoom);
+        var target = TargetLongSide(zoom);
         if (target <= _shownLongSide * 1.1) return;
         IsLoading = true;
         LoadingMessage = Loc.Get("Viewer_ImprovingQuality");
@@ -666,12 +787,14 @@ public sealed partial class ViewerViewModel(
     {
         if (Asset is not { } asset || !HasEdits) return;
         ShowingOriginal = !ShowingOriginal;
+        ClearDetail();
         _cts?.Cancel();
         var cts = _cts = new CancellationTokenSource();
         IsLoading = true;
         try
         {
-            await RenderAsync(asset, TargetLongSide(asset, 1.0), preserveView: true, cts.Token);
+            _finished = (ShowingOriginal ? EditRecipe.Identity : _recipe).OutputSize(asset.DisplaySize.Width, asset.DisplaySize.Height);
+            await RenderAsync(asset, TargetLongSide(1.0), preserveView: true, cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -683,6 +806,7 @@ public sealed partial class ViewerViewModel(
             if (_cts == cts)
             {
                 ShowingOriginal = !ShowingOriginal; // what is on screen has not changed
+                _finished = (ShowingOriginal ? EditRecipe.Identity : _recipe).OutputSize(asset.DisplaySize.Width, asset.DisplaySize.Height);
                 ShowError(Loc.Get("Viewer_LoadFailed"), "Preview");
             }
         }
@@ -788,6 +912,7 @@ public sealed partial class ViewerViewModel(
     public void Cancel()
     {
         _cts?.Cancel();
+        ClearDetail();
         _prefetch?.Cancel();
         _idle?.Cancel();
         _foreground?.Dispose();

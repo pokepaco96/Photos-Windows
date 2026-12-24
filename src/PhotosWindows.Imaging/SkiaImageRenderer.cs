@@ -29,8 +29,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
 
     public async Task<RenderedImage> RenderAsync(string sourcePath, FormatFamily family, EditRecipe recipe, int? maxLongSide, EncodeOptions encode, CancellationToken cancellationToken)
     {
-        var needed = RequiredDecodeSize(recipe, maxLongSide);
-        using var decoded = await DecodeAsync(sourcePath, family, needed, cancellationToken).ConfigureAwait(false);
+        using var decoded = await DecodeAsync(sourcePath, family, recipe, maxLongSide, cancellationToken).ConfigureAwait(false);
         return await Task.Run(() => RenderDecoded(decoded.Bitmap, decoded.Orientation, recipe, maxLongSide, encode, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
@@ -43,12 +42,107 @@ public sealed class SkiaImageRenderer : IImageRenderer
 
     public async Task<RasterImage> DecodeOrientedAsync(string sourcePath, FormatFamily family, int maxLongSide, CancellationToken cancellationToken)
     {
-        using var decoded = await DecodeAsync(sourcePath, family, maxLongSide, cancellationToken).ConfigureAwait(false);
+        using var decoded = await DecodeAsync(sourcePath, family, EditRecipe.Identity, maxLongSide, cancellationToken).ConfigureAwait(false);
         return await Task.Run(() =>
         {
             using var output = Transform(decoded.Bitmap, decoded.Orientation, EditRecipe.Identity, maxLongSide);
             return ToRaster(output);
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RasterImage> RenderRegionAsync(string sourcePath, FormatFamily family, EditRecipe recipe, NormalizedRect region, int wholeLongSide, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (new FileInfo(sourcePath).Length > DecodeLimits.MaxStillFileBytes) throw new MediaDecodeException("The file is too large to decode safely.");
+        var normalized = recipe.Normalize();
+        if (SkiaFamilies.Contains(family)) return await Task.Run(() => RegionWithSkia(sourcePath, normalized, region, wholeLongSide, cancellationToken), cancellationToken).ConfigureAwait(false);
+        foreach (var decoder in _decoders.Where(d => d.CanDecode(family)))
+        {
+            try
+            {
+                if (await decoder.ReadLayoutAsync(sourcePath, family, cancellationToken).ConfigureAwait(false) is not { } layout) continue;
+                var geometry = new RenderGeometry(layout.Width, layout.Height, layout.Orientation, normalized, wholeLongSide, region);
+                var area = geometry.SourceArea();
+                var raster = await decoder.TryDecodeAreaAsync(sourcePath, family, area, cancellationToken).ConfigureAwait(false);
+                if (raster is null) continue;
+                return await Task.Run(() =>
+                {
+                    using var bitmap = ToBitmap(raster);
+                    return FinishRegion(bitmap, area, geometry, normalized);
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MediaDecodeException ex)
+            {
+                _logger.LogDebug(ex, "Decoder {Decoder} could not decode part of {File}", decoder.Name, Path.GetFileName(sourcePath));
+            }
+        }
+
+        throw new MediaDecodeException($"No installed decoder can open this {family} file.");
+    }
+
+    private static RasterImage RegionWithSkia(string path, EditRecipe recipe, NormalizedRect region, int wholeLongSide, CancellationToken cancellationToken)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var codec = OpenCodec(stream);
+        var geometry = new RenderGeometry(codec.Info.Width, codec.Info.Height, OriginToExif(codec.EncodedOrigin), recipe, wholeLongSide, region);
+        // JPEG colour is stored at half size and smoothed with its neighbours: the first pixels of a part read on its own come out
+        // up to 2 levels different. 16 more on each side (one block) are read and left out.
+        var area = geometry.SourceArea().Grow(16, codec.Info.Width, codec.Info.Height);
+        using var part = TryDecodeRows(codec, area);
+        if (part is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return FinishRegion(part, area, geometry, recipe);
+        }
+
+        // Interlaced PNG, GIF, WebP…: these cannot be read by rows. They are decoded whole, for a moment.
+        using var whole = DecodeWithSkia(path, EditRecipe.Identity, null);
+        using var view = new SKBitmap();
+        if (!whole.Bitmap.ExtractSubset(view, SKRectI.Create(area.X, area.Y, area.Width, area.Height))) throw new MediaDecodeException("The area is outside the image.");
+        return FinishRegion(view, area, geometry, recipe);
+    }
+
+    /// <summary>
+    /// Reads only some rows, and of them only the columns needed: the memory is that of the area, not of the photo. Null when
+    /// this file cannot be read that way.
+    /// </summary>
+    private static SKBitmap? TryDecodeRows(SKCodec codec, PixelArea area)
+    {
+        var (info, decode, space) = DecodeInfoFor(codec, codec.Info.Size);
+        var options = new SKCodecOptions(SKRectI.Create(area.X, 0, area.Width, info.Height));
+        var left = 0;
+        if (codec.StartScanlineDecode(decode.WithColorSpace(space), options) != SKCodecResult.Success)
+        {
+            // Not every format can skip columns.
+            options = new SKCodecOptions(SKZeroInitialized.No);
+            left = area.X;
+            if (codec.StartScanlineDecode(decode.WithColorSpace(space), options) != SKCodecResult.Success) return null;
+        }
+
+        if (codec.ScanlineOrder != SKCodecScanlineOrder.TopDown || (area.Y > 0 && !codec.SkipScanlines(area.Y))) return null;
+        var part = new SKBitmap(decode.WithSize(area.Width, area.Height));
+        part.Erase(SKColors.Black); // what a truncated file does not have
+        if (left == 0)
+        {
+            codec.GetScanlines(part.GetPixels(), area.Height, part.RowBytes);
+            return part;
+        }
+
+        using var row = new SKBitmap(decode.WithSize(info.Width, 1));
+        var target = GetPixelSpan(part);
+        for (var y = 0; y < area.Height && codec.GetScanlines(row.GetPixels(), 1, row.RowBytes) == 1; y++)
+        {
+            GetPixelSpan(row).Slice(left * 4, area.Width * 4).CopyTo(target[(y * part.RowBytes)..]);
+        }
+
+        return part;
+    }
+
+    private static RasterImage FinishRegion(SKBitmap part, PixelArea area, RenderGeometry geometry, EditRecipe recipe)
+    {
+        using var output = geometry.Draw(part, area);
+        if (!recipe.IsIdentity) ToneProcessor.Apply(GetPixelSpan(output), output.Width, output.Height, recipe, geometry.Placement);
+        return ToRaster(output);
     }
 
     public async Task<RenderedImage?> TryRenderEmbeddedThumbnailAsync(string sourcePath, FormatFamily family, int maxLongSide, EncodeOptions encode, CancellationToken cancellationToken)
@@ -93,64 +187,8 @@ public sealed class SkiaImageRenderer : IImageRenderer
     /// Applies EXIF orientation, quarter turns, flips, straighten (with cover zoom) and crop in a single
     /// resampling pass, scaling so the longest output side is at most <paramref name="maxLongSide"/>.
     /// </summary>
-    internal static SKBitmap Transform(SKBitmap source, int exifOrientation, EditRecipe recipe, int? maxLongSide)
-    {
-        var (exif, uw, uh) = Orientation.FromExif(exifOrientation, source.Width, source.Height);
-        var (user, ow, oh) = Orientation.FromRecipe(recipe.QuarterTurns, recipe.FlipHorizontal, recipe.FlipVertical, uw, uh);
-        var toOriented = user.After(exif);
-
-        // Straighten around the centre and zoom so no empty corners appear.
-        var cover = Orientation.StraightenCoverScale(recipe.StraightenDegrees, ow, oh);
-        var straighten = Affine.Translate(ow / 2.0, oh / 2.0)
-            .After(Affine.Scale(cover))
-            .After(Affine.RotateDegrees(recipe.StraightenDegrees, 0, 0))
-            .After(Affine.Translate(-ow / 2.0, -oh / 2.0));
-
-        var crop = recipe.Crop.Clamp();
-        var cropX = crop.X * ow;
-        var cropY = crop.Y * oh;
-        var cropW = Math.Max(1, crop.Width * ow);
-        var cropH = Math.Max(1, crop.Height * oh);
-
-        var scale = maxLongSide is { } max && max > 0 ? Math.Min(1.0, max / Math.Max(cropW, cropH)) : 1.0;
-        var outW = Math.Max(1, (int)Math.Round(cropW * scale));
-        var outH = Math.Max(1, (int)Math.Round(cropH * scale));
-
-        // Same size and no straightening: every output pixel is one source pixel (moved, turned or mirrored). Resampling
-        // it anyway softened every photo exported or edited at full size, and took half of the time of an editor preview.
-        var exact = scale == 1.0 && recipe.StraightenDegrees == 0;
-        if (exact)
-        {
-            cropX = Math.Clamp(Math.Round(cropX), 0, Math.Max(0, ow - outW));
-            cropY = Math.Clamp(Math.Round(cropY), 0, Math.Max(0, oh - outH));
-        }
-
-        var total = Affine.Scale(scale)
-            .After(Affine.Translate(-cropX, -cropY))
-            .After(straighten)
-            .After(toOriented);
-
-        var isOpaque = source.AlphaType == SKAlphaType.Opaque;
-        var info = new SKImageInfo(outW, outH, SKColorType.Bgra8888, isOpaque ? SKAlphaType.Opaque : SKAlphaType.Premul);
-        var output = new SKBitmap(info);
-        using var canvas = new SKCanvas(output);
-        canvas.Clear(isOpaque ? SKColors.Black : SKColors.Transparent);
-        canvas.SetMatrix(new SKMatrix((float)total.M11, (float)total.M12, (float)total.Dx, (float)total.M21, (float)total.M22, (float)total.Dy, 0, 0, 1));
-
-        var effectiveScale = scale * cover;
-        var sampling = exact
-            ? new SKSamplingOptions(SKFilterMode.Nearest)
-            : effectiveScale < 0.5
-            ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
-            : new SKSamplingOptions(SKCubicResampler.Mitchell);
-        // FromPixels, not FromBitmap: that one first copies the whole decoded photo.
-        using var pixels = source.PeekPixels();
-        using var image = SKImage.FromPixels(pixels);
-        using var paint = new SKPaint { IsAntialias = !exact };
-        canvas.DrawImage(image, new SKRect(0, 0, source.Width, source.Height), new SKRect(0, 0, source.Width, source.Height), sampling, paint);
-        canvas.Flush();
-        return output;
-    }
+    internal static SKBitmap Transform(SKBitmap source, int exifOrientation, EditRecipe recipe, int? maxLongSide) =>
+        new RenderGeometry(source.Width, source.Height, exifOrientation, recipe, maxLongSide).Draw(source, new PixelArea(0, 0, source.Width, source.Height));
 
     /// <summary>
     /// Smallest long side the decoder must deliver so the final output keeps full quality,
@@ -165,6 +203,20 @@ public sealed class SkiaImageRenderer : IImageRenderer
         return (int)Math.Ceiling(max / Math.Max(0.01, fraction) * cover);
     }
 
+    /// <summary>
+    /// The same, exact, when the size of the photo is known. The other one has to assume the worst shape: for a wide strip
+    /// (all the width, a fifth of the height) it asked for five times the pixels needed.
+    /// </summary>
+    internal static int? RequiredDecodeSize(EditRecipe recipe, int? maxLongSide, int exifOrientation, int width, int height)
+    {
+        if (maxLongSide is not { } max) return null;
+        var turned = exifOrientation >= 5 ^ (recipe.QuarterTurns & 1) == 1;
+        var (w, h) = turned ? (height, width) : (width, height);
+        var crop = recipe.Crop.Clamp();
+        var visible = Math.Max(Math.Max(1, crop.Width * w), Math.Max(1, crop.Height * h));
+        return (int)Math.Ceiling(max / visible * Math.Max(w, h) * Orientation.StraightenCoverScale(recipe.StraightenDegrees, w, h));
+    }
+
     private sealed class DecodedImage(SKBitmap bitmap, int orientation) : IDisposable
     {
         public SKBitmap Bitmap { get; } = bitmap;
@@ -172,7 +224,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
         public void Dispose() => Bitmap.Dispose();
     }
 
-    private async Task<DecodedImage> DecodeAsync(string path, FormatFamily family, int? minLongSide, CancellationToken cancellationToken)
+    private async Task<DecodedImage> DecodeAsync(string path, FormatFamily family, EditRecipe recipe, int? maxLongSide, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var length = new FileInfo(path).Length;
@@ -183,9 +235,10 @@ public sealed class SkiaImageRenderer : IImageRenderer
 
         if (SkiaFamilies.Contains(family))
         {
-            return await Task.Run(() => DecodeWithSkia(path, minLongSide), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => DecodeWithSkia(path, recipe, maxLongSide), cancellationToken).ConfigureAwait(false);
         }
 
+        var minLongSide = RequiredDecodeSize(recipe, maxLongSide);
         foreach (var decoder in _decoders.Where(d => d.CanDecode(family)))
         {
             try
@@ -222,33 +275,44 @@ public sealed class SkiaImageRenderer : IImageRenderer
         return full;
     }
 
-    private static DecodedImage DecodeWithSkia(string path, int? minLongSide)
+    private static SKCodec OpenCodec(Stream stream)
+    {
+        var codec = SKCodec.Create(stream, out var result) ?? throw new MediaDecodeException($"The image could not be read ({result}).");
+        var info = codec.Info;
+        if ((long)info.Width * info.Height <= DecodeLimits.MaxPixels && info.Width > 0 && info.Height > 0) return codec;
+        codec.Dispose();
+        throw new MediaDecodeException("The image dimensions exceed the safety limit.");
+    }
+
+    /// <summary>How to decode at <paramref name="size"/>, and the colour space to convert to while decoding (null: none).</summary>
+    private static (SKImageInfo Stored, SKImageInfo Decode, SKColorSpace? Space) DecodeInfoFor(SKCodec codec, SKSizeI size)
+    {
+        var info = codec.Info;
+        var alpha = info.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Premul;
+        return (info, new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, alpha), NeedsConversion(info.ColorSpace) ? Srgb : null);
+    }
+
+    private static DecodedImage DecodeWithSkia(string path, EditRecipe recipe, int? maxLongSide)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var codec = SKCodec.Create(stream, out var result) ?? throw new MediaDecodeException($"The image could not be read ({result}).");
-        var info = codec.Info;
-        if ((long)info.Width * info.Height > DecodeLimits.MaxPixels || info.Width <= 0 || info.Height <= 0)
+        using var codec = OpenCodec(stream);
+        var size = codec.Info.Size;
+        var orientation = OriginToExif(codec.EncodedOrigin);
+        if (RequiredDecodeSize(recipe, maxLongSide, orientation, size.Width, size.Height) is { } target && target > 0)
         {
-            throw new MediaDecodeException("The image dimensions exceed the safety limit.");
+            size = ScaledDecodeSize(codec, codec.Info.Size, target);
         }
 
-        var size = info.Size;
-        if (minLongSide is { } target && target > 0)
-        {
-            size = ScaledDecodeSize(codec, info.Size, target);
-        }
-
-        var alpha = info.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Premul;
-        var decodeInfo = new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, alpha);
+        var (info, decodeInfo, space) = DecodeInfoFor(codec, size);
         var bitmap = new SKBitmap(decodeInfo);
-        var status = codec.GetPixels(decodeInfo, bitmap.GetPixels());
+        var status = codec.GetPixels(decodeInfo.WithColorSpace(space), bitmap.GetPixels());
         if (status is not (SKCodecResult.Success or SKCodecResult.IncompleteInput) && size != info.Size)
         {
             // Retry at full size if scaled decoding is not supported for this codec.
             bitmap.Dispose();
-            decodeInfo = new SKImageInfo(info.Width, info.Height, SKColorType.Bgra8888, alpha);
+            decodeInfo = decodeInfo.WithSize(info.Width, info.Height);
             bitmap = new SKBitmap(decodeInfo);
-            status = codec.GetPixels(decodeInfo, bitmap.GetPixels());
+            status = codec.GetPixels(decodeInfo.WithColorSpace(space), bitmap.GetPixels());
         }
 
         if (status is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
@@ -258,7 +322,24 @@ public sealed class SkiaImageRenderer : IImageRenderer
         }
 
         // Truncated files still render the part that was read; that is preferable to failing.
-        return new DecodedImage(bitmap, OriginToExif(codec.EncodedOrigin));
+        return new DecodedImage(bitmap, orientation);
+    }
+
+    private static readonly SKColorSpace Srgb = SKColorSpace.CreateSrgb();
+
+    /// <summary>
+    /// True when the file says that its numbers are not sRGB (Display P3 in most phones, Adobe RGB in cameras). Profiles that
+    /// only differ from sRGB in rounding, like the one of most cameras, are taken as sRGB: converting them would change
+    /// pixels by one level and cost time for nothing.
+    /// </summary>
+    internal static bool NeedsConversion(SKColorSpace? space)
+    {
+        if (space is null || space.IsSrgb) return false;
+        if (!space.GetNumericalTransferFunction(out var curve)) return true;
+        var (colours, srgb) = (space.ToColorSpaceXyz().Values, SKColorSpaceXyz.Srgb.Values);
+        for (var i = 0; i < srgb.Length; i++) if (Math.Abs(colours[i] - srgb[i]) > 0.003f) return true;
+        for (var i = 1; i < 16; i++) if (Math.Abs(curve.Transform(i / 16f) - SKColorSpaceTransferFn.Srgb.Transform(i / 16f)) > 0.003f) return true;
+        return false;
     }
 
     private static int OriginToExif(SKEncodedOrigin origin) => origin switch
@@ -281,6 +362,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
         }
 
         var pixels = raster.Pixels;
+        if (raster.Profile is { } profile && SpaceOf(profile) is { } space && NeedsConversion(space)) pixels = ToSrgb(pixels, raster.Width, raster.Height, space);
         if (IsOpaque(pixels))
         {
             // Skia reads the decoded pixels where they are: copying them doubled the memory of every decoded photo.
@@ -304,6 +386,27 @@ public sealed class SkiaImageRenderer : IImageRenderer
         }
 
         return bitmap;
+    }
+
+    private static SKColorSpace? SpaceOf(ColorProfile profile) =>
+        profile.Icc is { } icc ? SKColorSpace.CreateIcc(icc) : profile.DisplayP3 ? SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Srgb, SKColorSpaceXyz.DisplayP3) : null;
+
+    private static byte[] ToSrgb(byte[] pixels, int width, int height, SKColorSpace space)
+    {
+        var result = new byte[pixels.Length];
+        var from = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Unpremul, space);
+        var source = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        var target = GCHandle.Alloc(result, GCHandleType.Pinned);
+        try
+        {
+            using var view = new SKPixmap(from, source.AddrOfPinnedObject());
+            return view.ReadPixels(from.WithColorSpace(Srgb), target.AddrOfPinnedObject(), from.RowBytes) ? result : pixels;
+        }
+        finally
+        {
+            source.Free();
+            target.Free();
+        }
     }
 
     /// <summary>True when every pixel of a BGRA buffer has alpha 255 (checked several pixels at a time).</summary>

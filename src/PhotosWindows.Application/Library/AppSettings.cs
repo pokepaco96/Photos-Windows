@@ -19,7 +19,6 @@ public sealed record AppSettings
     public AssetSort DefaultSort { get; init; } = AssetSort.CaptureDateDescending;
     public ImportMode DefaultImportMode { get; init; } = ImportMode.CopyToLibrary;
     public bool ImportDuplicates { get; init; }
-    public int ThumbnailQuality { get; init; } = 82;
     public bool FirstRunCompleted { get; init; }
     /// <summary>BCP-47 language tag; empty means "follow Windows".</summary>
     public string Language { get; init; } = string.Empty;

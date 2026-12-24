@@ -869,4 +869,6 @@
   <data name="SmartError_NotADayCount" xml:space="preserve"><value>type a number of days.</value></data>
   <data name="SmartError_NotADate" xml:space="preserve"><value>dates must be YYYY-MM-DD, for example 2024-12-31.</value></data>
   <data name="SmartError_TooLong" xml:space="preserve"><value>the value is too long.</value></data>
+  <data name="Viewer_ActualSize.Label" xml:space="preserve"><value>Actual size (100%)</value></data>
+  <data name="Viewer_DetailShown" xml:space="preserve"><value>Detail at {0}%</value></data>
 </root>

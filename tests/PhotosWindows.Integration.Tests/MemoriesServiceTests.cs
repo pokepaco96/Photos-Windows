@@ -223,7 +223,7 @@ public sealed class MemoriesServiceTests : IAsyncLifetime
         await using (var c = new SqliteConnection($"Data Source={_library.DatabasePath}"))
         {
             await c.OpenAsync();
-            await c.ExecuteAsync("DROP TABLE memory_exclusions; DROP TABLE memory_hidden; DELETE FROM schema_migrations WHERE version = 3; PRAGMA user_version = 2;");
+            await c.ExecuteAsync("DROP TABLE memory_exclusions; DROP TABLE memory_hidden; DELETE FROM schema_migrations WHERE version >= 3; PRAGMA user_version = 2;");
             Assert.Equal("ok", await c.ExecuteScalarAsync<string>("PRAGMA integrity_check"));
             Assert.Equal(0, await c.ExecuteScalarAsync<long>("SELECT count(*) FROM pragma_foreign_key_check"));
         }
@@ -233,7 +233,7 @@ public sealed class MemoriesServiceTests : IAsyncLifetime
         await _host.Libs.OpenAsync(_library.RootPath, CancellationToken.None);
         await using var check = new SqliteConnection($"Data Source={_library.DatabasePath}");
         Assert.Equal(_host.Get<ICatalogStore>().CurrentSchemaVersion, await check.ExecuteScalarAsync<long>("PRAGMA user_version"));
-        Assert.Equal(3, _host.Get<ICatalogStore>().CurrentSchemaVersion);
+        Assert.Equal(4, _host.Get<ICatalogStore>().CurrentSchemaVersion);
         Assert.Equal(_ids.Count, (await _host.AllAsync()).Count);       // the library's data is intact
         Assert.Empty(await Memories.GetHiddenAsync(CancellationToken.None));
         Assert.Equal(2, (await Get()).Count);

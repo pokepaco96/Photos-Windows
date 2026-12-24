@@ -463,7 +463,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     {
         // The tile gave up on this photo and is still on screen: show it now. Only clearing the "failed" mark left the
         // tile empty until it was scrolled away and back.
-        if (_byId.TryGetValue(assetId, out var item) && item is { ThumbnailFailed: true, IsRealized: true }) _ = item.ReloadThumbnailAsync(_thumbnails, TilePixels);
+        if (_byId.TryGetValue(assetId, out var item) && item.IsRealized && (item.ThumbnailFailed || item.IsOutdated)) _ = item.ReloadThumbnailAsync(_thumbnails, TilePixels);
     });
 
     public void Dispose()

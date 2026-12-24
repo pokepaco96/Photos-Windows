@@ -17,7 +17,8 @@ public static class ToneProcessor
     private static readonly float[] SrgbToLinear = BuildDecodeLut();
     private static readonly float[] LinearToSrgb = BuildEncodeLut();
 
-    public static void Apply(Span<byte> bgra, int width, int height, EditRecipe recipe)
+    /// <param name="placement">Where these pixels are in the finished picture when they are only a part of it.</param>
+    public static void Apply(Span<byte> bgra, int width, int height, EditRecipe recipe, RenderPlacement? placement = null)
     {
         if (bgra.Length < width * height * 4) throw new ArgumentException("Buffer too small.", nameof(bgra));
         var r = recipe.Normalize();
@@ -28,7 +29,7 @@ public static class ToneProcessor
 
         if (r.Vignette > 0)
         {
-            ApplyVignette(bgra, width, height, (float)r.Vignette);
+            ApplyVignette(bgra, width, height, (float)r.Vignette, placement ?? new RenderPlacement(0, 0, width, height));
         }
 
         if (r.Sharpness > 0)
@@ -142,10 +143,10 @@ public static class ToneProcessor
         return (Math.Clamp(r, 0f, 1f) * 255f, Math.Clamp(g, 0f, 1f) * 255f, Math.Clamp(b, 0f, 1f) * 255f);
     }
 
-    private static unsafe void ApplyVignette(Span<byte> bgra, int width, int height, float amount)
+    private static unsafe void ApplyVignette(Span<byte> bgra, int width, int height, float amount, RenderPlacement placement)
     {
-        var cx = (width - 1) / 2f;
-        var cy = (height - 1) / 2f;
+        var cx = (placement.WholeWidth - 1) / 2f;
+        var cy = (placement.WholeHeight - 1) / 2f;
         var maxDist = MathF.Sqrt(cx * cx + cy * cy);
         if (maxDist <= 0) return;
         fixed (byte* basePtr = bgra)
@@ -154,10 +155,10 @@ public static class ToneProcessor
             Parallel.For(0, height, y =>
             {
                 var row = (byte*)ptr + (long)y * width * 4;
-                var dy = y - cy;
+                var dy = y + placement.Y - cy;
                 for (var x = 0; x < width; x++)
                 {
-                    var dx = x - cx;
+                    var dx = x + placement.X - cx;
                     var d = MathF.Sqrt(dx * dx + dy * dy) / maxDist;
                     var factor = 1f - amount * 0.85f * SmoothStep(0.35f, 1.05f, d);
                     var px = row + x * 4;

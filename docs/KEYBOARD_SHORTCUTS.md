@@ -22,6 +22,7 @@
 | Visor | M | Comparar con el original (si está editada) |
 | Visor | . | Favorito |
 | Visor | Supr | Mover a Eliminados recientemente |
+| Visor | Z | Ver al 100 % (un píxel de la foto por píxel de pantalla) / volver a la foto entera |
 | Visor | Doble clic / rueda + Ctrl / pellizco | Zoom |
 | Editor | Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
 | Editor | Ctrl+S | Guardar (Listo) |

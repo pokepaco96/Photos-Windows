@@ -53,7 +53,7 @@ public sealed class WicRasterDecoder : IRasterDecoder
             if (family == FormatFamily.Heif && minLongSide is { } small && small > 0 && small <= EmbeddedThumbnailMaxTarget
                 && HeifThumbnailProbe.HasThumbnail(Path.GetFullPath(path)) != false)
             {
-                var embedded = await TryEmbeddedThumbnailAsync(decoder, small, cancellationToken).ConfigureAwait(false);
+                var embedded = await TryEmbeddedThumbnailAsync(decoder, HeifThumbnailProbe.ReadColorProfile(Path.GetFullPath(path)), small, cancellationToken).ConfigureAwait(false);
                 if (embedded is not null) return embedded;
             }
 
@@ -99,6 +99,47 @@ public sealed class WicRasterDecoder : IRasterDecoder
         }
     }
 
+    public async Task<(int Width, int Height, int Orientation)?> ReadLayoutAsync(string path, FormatFamily family, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask(cancellationToken).ConfigureAwait(false);
+            using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read).AsTask(cancellationToken).ConfigureAwait(false);
+            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+            if ((long)decoder.PixelWidth * decoder.PixelHeight is <= 0 or > DecodeLimits.MaxPixels) return null;
+            return ((int)decoder.PixelWidth, (int)decoder.PixelHeight, await ReadOrientationAsync(decoder).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException or InvalidCastException)
+        {
+            throw new MediaDecodeException(MissingCodecMessage(family), ex);
+        }
+    }
+
+    public async Task<RasterImage?> TryDecodeAreaAsync(string path, FormatFamily family, PixelArea area, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask(cancellationToken).ConfigureAwait(false);
+            using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read).AsTask(cancellationToken).ConfigureAwait(false);
+            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+            var transform = new BitmapTransform { Bounds = new BitmapBounds { X = (uint)area.X, Y = (uint)area.Y, Width = (uint)area.Width, Height = (uint)area.Height } };
+            // Same rules as a full decode: limited in the whole process, and never abandoned once started.
+            using var slot = family is FormatFamily.Heif or FormatFamily.Avif
+                ? await HeavyDecodeGate.Shared.AcquireAsync(cancellationToken).ConfigureAwait(false)
+                : null;
+            cancellationToken.ThrowIfCancellationRequested();
+            using var activity = slot is not null ? DecodeActivity.Begin(DecodeKind.HeifFull) : null;
+            var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, transform,
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb).AsTask().ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new RasterImage(area.Width, area.Height, pixels.DetachPixelData(), await ReadOrientationAsync(decoder).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException or InvalidCastException)
+        {
+            throw new MediaDecodeException(MissingCodecMessage(family), ex);
+        }
+    }
+
     public async Task<RasterImage?> TryDecodeEmbeddedThumbnailAsync(string path, FormatFamily family, int minLongSide, CancellationToken cancellationToken)
     {
         if (family is not (FormatFamily.Heif or FormatFamily.Avif or FormatFamily.Raw)) return null;
@@ -110,7 +151,8 @@ public sealed class WicRasterDecoder : IRasterDecoder
             var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask().ConfigureAwait(false);
             using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read).AsTask().ConfigureAwait(false);
             var decoder = await BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false);
-            return await TryEmbeddedThumbnailCoreAsync(decoder, minLongSide, cancellationToken).ConfigureAwait(false);
+            var profile = family == FormatFamily.Heif ? HeifThumbnailProbe.ReadColorProfile(Path.GetFullPath(path)) : null;
+            return await TryEmbeddedThumbnailCoreAsync(decoder, profile, minLongSide, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -132,13 +174,13 @@ public sealed class WicRasterDecoder : IRasterDecoder
     /// Returns the image's embedded thumbnail when it is big enough for <paramref name="target"/> and has the same
     /// proportions as the image (so it is not a crop); null otherwise (the caller decodes the full image).
     /// </summary>
-    private async Task<RasterImage?> TryEmbeddedThumbnailAsync(BitmapDecoder decoder, int target, CancellationToken cancellationToken)
+    private async Task<RasterImage?> TryEmbeddedThumbnailAsync(BitmapDecoder decoder, ColorProfile? profile, int target, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await TryEmbeddedThumbnailCoreAsync(decoder, target, cancellationToken).ConfigureAwait(false);
+        return await TryEmbeddedThumbnailCoreAsync(decoder, profile, target, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<RasterImage?> TryEmbeddedThumbnailCoreAsync(BitmapDecoder decoder, int target, CancellationToken cancellationToken)
+    private async Task<RasterImage?> TryEmbeddedThumbnailCoreAsync(BitmapDecoder decoder, ColorProfile? profile, int target, CancellationToken cancellationToken)
     {
         try
         {
@@ -158,7 +200,7 @@ public sealed class WicRasterDecoder : IRasterDecoder
             var pixels = await thumb.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
                 ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
             var orientation = await ReadOrientationAsync(decoder).ConfigureAwait(false);
-            return new RasterImage((int)tw, (int)th, pixels.DetachPixelData(), orientation);
+            return new RasterImage((int)tw, (int)th, pixels.DetachPixelData(), orientation) { Profile = profile };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

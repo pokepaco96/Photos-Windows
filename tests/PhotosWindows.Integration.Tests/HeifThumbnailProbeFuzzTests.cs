@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
+using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Common;
 
 namespace PhotosWindows.Integration.Tests;
@@ -71,7 +72,56 @@ public class HeifThumbnailProbeFuzzTests
         using var stream = new CountingStream(file, seekable);
         var result = HeifThumbnailProbe.HasThumbnail(stream);
         Assert.True(stream.BytesRead <= MaxRead, $"read {stream.BytesRead} bytes");
+        using var again = new CountingStream(file, seekable);
+        HeifThumbnailProbe.ReadColorProfile(again); // the same container, read for its colours: must not throw either
+        Assert.True(again.BytesRead <= MaxRead, $"read {again.BytesRead} bytes");
         return result;
+    }
+
+    /// <summary>A main image (item 1) with its own colours and a second one (item 2: a depth map) with others.</summary>
+    private static byte[] HeicWithColors(byte ipmaVersion, bool wideIndexes, params byte[][] properties)
+    {
+        byte[] Item(byte id, byte property)
+        {
+            byte[] name = ipmaVersion == 0 ? [0, id] : [0, 0, 0, id];
+            return wideIndexes ? [.. name, 1, 0x80, property] : [.. name, 1, (byte)(0x80 | property)];
+        }
+
+        var ipma = Box("ipma", [ipmaVersion, 0, 0, (byte)(wideIndexes ? 1 : 0)], [0, 0, 0, 2], Item(2, 1), Item(1, 2));
+        return [.. Box("ftyp", new byte[12]), .. FullBox("meta", 0, FullBox("pitm", 0, [0, 1]), Box("iprp", Box("ipco", properties), ipma)), .. Box("mdat", new byte[64])];
+    }
+
+    private static byte[] Nclx(ushort primaries) => Box("colr", Encoding.ASCII.GetBytes("nclx"), [(byte)(primaries >> 8), (byte)primaries, 0, 13, 0, 1, 0x80]);
+
+    private static byte[] Icc(int length) => Box("colr", Encoding.ASCII.GetBytes("prof"), [.. Enumerable.Repeat((byte)7, length)]);
+
+    private static ColorProfile? Colors(byte[] file) => HeifThumbnailProbe.ReadColorProfile(new MemoryStream(file));
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public void The_colours_are_those_of_the_main_image(byte version, bool wide)
+    {
+        Assert.Equal(500, Colors(HeicWithColors(version, wide, Nclx(1), Icc(500)))!.Icc!.Length);
+        Assert.True(Colors(HeicWithColors(version, wide, Icc(500), Nclx(12)))!.DisplayP3);
+        Assert.Null(Colors(HeicWithColors(version, wide, Icc(500), Nclx(1))));   // sRGB: nothing to convert
+        Assert.Null(Colors(HeicWithColors(version, wide, Icc(500), Icc(40))));   // too short to be a profile
+        Assert.Null(Colors(HeicWithColors(version, wide, Icc(500))));            // the main image has a property that does not exist
+    }
+
+    [Fact]
+    public void Damaged_colour_information_never_throws()
+    {
+        var random = new Random(20261224);
+        var whole = HeicWithColors(1, true, Icc(300), Nclx(12));
+        for (var i = 0; i < 20_000; i++)
+        {
+            var file = whole[..(i % 3 == 0 ? random.Next(whole.Length) : whole.Length)];
+            for (var k = random.Next(1, 6); k > 0 && file.Length > 0; k--) file[random.Next(file.Length)] = random.Next(3) == 0 ? (byte)0xFF : (byte)random.Next(256);
+            ProbeChecked(file);
+        }
     }
 
     [Fact]

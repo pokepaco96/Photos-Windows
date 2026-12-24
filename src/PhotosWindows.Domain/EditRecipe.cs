@@ -9,13 +9,10 @@ public readonly record struct NormalizedRect(double X, double Y, double Width, d
 
     public NormalizedRect Clamp()
     {
-        var x = Math.Clamp(X, 0, 1);
-        var y = Math.Clamp(Y, 0, 1);
-        var w = Math.Clamp(Width, 0.01, 1 - x);
-        var h = Math.Clamp(Height, 0.01, 1 - y);
-        if (w < 0.01) { x = 0.99; w = 0.01; }
-        if (h < 0.01) { y = 0.99; h = 0.01; }
-        return new NormalizedRect(x, y, w, h);
+        // At least one hundredth is left to the right and below: Math.Clamp throws when its maximum is under its minimum.
+        var x = Math.Clamp(X, 0, 0.99);
+        var y = Math.Clamp(Y, 0, 0.99);
+        return new NormalizedRect(x, y, Math.Clamp(Width, 0.01, 1 - x), Math.Clamp(Height, 0.01, 1 - y));
     }
 }
 
@@ -64,6 +61,14 @@ public sealed record EditRecipe
     public double Sharpness { get; init; }
     /// <summary>[0, 1]: darkening strength towards the corners.</summary>
     public double Vignette { get; init; }
+
+    /// <summary>Size of the finished picture for an upright photo of this size, at full resolution.</summary>
+    public (int Width, int Height) OutputSize(int width, int height)
+    {
+        var (w, h) = (QuarterTurns & 1) == 1 ? (height, width) : (width, height);
+        var crop = Crop.Clamp();
+        return (Math.Max(1, (int)Math.Round(crop.Width * w)), Math.Max(1, (int)Math.Round(crop.Height * h)));
+    }
 
     /// <summary>Name of the preset the user applied last (informational).</summary>
     public string? PresetName { get; init; }
