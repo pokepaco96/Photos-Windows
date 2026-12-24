@@ -52,6 +52,7 @@ public sealed class OriginalsBackupService
     public async Task<OriginalsBackupResult> CreateAsync(string destinationFolder, bool acceptIncomplete, IProgress<OriginalsProgress>? progress, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
         var destination = Path.GetFullPath(destinationFolder);
         var plan = await PlanAsync(library, ct).ConfigureAwait(false);
         var preflight = Preflight(library, plan, destination, existingBytes: 0);
@@ -78,6 +79,7 @@ public sealed class OriginalsBackupService
     public async Task<OriginalsBackupResult> ResumeAsync(string partialFolder, bool acceptIncomplete, IProgress<OriginalsProgress>? progress, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
         var workDir = Path.GetFullPath(partialFolder);
         if (!workDir.EndsWith(PartialSuffix, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Not an unfinished originals backup folder.", nameof(partialFolder));
         var manifest = ReadManifest(workDir) ?? throw new InvalidDataException("The folder has no backup manifest.");

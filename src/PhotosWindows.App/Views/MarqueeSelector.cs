@@ -38,6 +38,7 @@ internal sealed class MarqueeSelector
     private Point _anchor;          // in the panel's coordinates (the content)
     private MarqueeMode _mode;
     private bool _onItem;
+    private bool _holding;
     private readonly KeyEventHandler _keyDown;
     private UIElement? _root;
 
@@ -83,6 +84,7 @@ internal sealed class MarqueeSelector
         if (IsActive || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
         var point = e.GetCurrentPoint(_grid);
         if (!point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed) return;
+        _holding = false;
         _onItem = false;
         for (var node = e.OriginalSource as DependencyObject; node is not null && !ReferenceEquals(node, _grid); node = VisualTreeHelper.GetParent(node))
         {
@@ -131,6 +133,14 @@ internal sealed class MarqueeSelector
 
     private void OnReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_holding && e.Pointer.PointerId == _pointerId)
+        {
+            _holding = false;
+            e.Handled = true;
+            _grid.ReleasePointerCapture(e.Pointer);
+            return;
+        }
+
         if (!_pressed || e.Pointer.PointerId != _pointerId) return;
         if (IsActive)
         {
@@ -157,7 +167,7 @@ internal sealed class MarqueeSelector
         if (!IsActive || e.Key != VirtualKey.Escape) return;
         e.Handled = true;
         Apply(_before);
-        End();
+        End(holdPointer: true);
     }
 
     /// <summary>The grid's items changed: positions are no longer valid, so the drag ends with what it has selected.</summary>
@@ -182,7 +192,11 @@ internal sealed class MarqueeSelector
         return true;
     }
 
-    private void End()
+    /// <param name="holdPointer">
+    /// Keep the pointer until the button is released (Escape): given back now, the tile under it would take the release as a
+    /// click and select itself.
+    /// </param>
+    private void End(bool holdPointer = false)
     {
         var wasActive = IsActive;
         _pressed = false;
@@ -192,7 +206,8 @@ internal sealed class MarqueeSelector
         _root?.RemoveHandler(UIElement.PreviewKeyDownEvent, _keyDown);
         _root = null;
         _box.Visibility = Visibility.Collapsed;
-        if (_pointer is not null) _grid.ReleasePointerCapture(_pointer);
+        _holding = holdPointer;
+        if (_pointer is not null && !holdPointer) _grid.ReleasePointerCapture(_pointer);
         _pointer = null;
         _layout = null;
         SelectionUpdated?.Invoke(this, EventArgs.Empty);

@@ -51,25 +51,8 @@ public sealed partial class EndToEndTests(QaFixture qa) : IClassFixture<QaFixtur
                 s.DumpTree($"FAIL_{number:00}_{name}");
                 s.Recover();
             }
-            else
-            {
-                CaptureScreen($"FAIL_{number:00}_{name}");
-            }
-
             qa.Evidence.Record(number, name, StepStatus.Failed, sw.Elapsed, ex.GetType().Name + ": " + ex.Message);
             throw;
-        }
-    }
-
-    private void CaptureScreen(string name)
-    {
-        try
-        {
-            FlaUI.Core.Capturing.Capture.Screen().ToFile(qa.Evidence.NewFile("screenshots", name, ".png"));
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
-        {
-            qa.Evidence.Log("screen capture failed: " + ex.Message);
         }
     }
 

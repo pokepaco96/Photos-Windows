@@ -24,6 +24,36 @@ Extrapolación: 100.000 elementos ≈ 18 MB de filas en memoria y ~0,5 s para ca
 
 Los límites de la prueba son techos generosos (1,5 s por cada 10.000 elementos) para detectar regresiones en CI.
 
+## Versión 0.2.0 en Windows 11 (medido, 2026-12-24)
+
+Equipo: Windows 11 22631, 12 hilos, SSD SATA, .NET 10, Release. Datos sintéticos. «Antes» es el commit `bcfb9d1`, medido con el mismo programa.
+
+**Catálogo** (`tools/import-bench catalog --items N --work DIR`):
+
+| Operación | 10.000 antes | 10.000 ahora | 50.000 antes | 50.000 ahora |
+|---|---|---|---|---|
+| Consulta de la cuadrícula | 54 ms | 33 ms | 206 ms | 125 ms |
+| Buscar similares | 145 ms, 83 MiB | 35 ms, 3 MiB | 3.868 ms, 2.605 MiB | 108 ms, 15 MiB |
+| Vaciar la caché de miniaturas (catálogo) | 21,3 s | 1,4 s | 9,4 s | 0,3 s |
+| Verificar con todos los archivos desconectados | 7,3 s | 1,3 s | 28,2 s | 0,9 s |
+| Preparar el borrado de media biblioteca | 95 ms | 20 ms | 470 ms | 95 ms |
+| Reordenar una foto en un álbum de 2.000 (dos movimientos) | 41 ms | 11 ms | 22 ms | — |
+
+Las operaciones que escriben mucho varían bastante entre ejecuciones por las pausas del SSD. Vaciar media papelera, por ejemplo, tardó 0,7 s antes y 1,7 s después con 10.000, y 1,8 s y 1,1 s con 50.000: no se cuenta como mejora.
+
+**Importar 4.000 fotos pequeñas sin mover**, 4 trabajadores, tres rondas alternadas: 6,2 / 6,2 / 6,2 s antes; 4,1 / 4,6 / 4,0 s ahora. Los trabajadores hacen cola para escribir en el catálogo: la espera más larga medida bajó de entre 1 y 20 s a menos de 0,2 s.
+
+**Imagen** (JPEG de 12 MP; las salidas reescaladas son idénticas byte a byte):
+
+| Operación | Antes | Ahora |
+|---|---|---|
+| Vista previa del editor al mover un control | 80 ms | 30 ms |
+| Exportar editada a tamaño completo, con enfoque | 552–565 ms | 283 ms |
+| Píxeles ya decodificados (HEIC) a 2048 px, sin contar la decodificación HEVC | 123–125 ms | 98 ms |
+| Memoria máxima del programa de prueba | 732 MiB | 317–455 MiB |
+
+**Selección por arrastre** en una biblioteca de 4.000 fotos y 421 grupos: 0,08 ms por fotograma (mediana), 0,8 ms (p95), con la cuadrícula desplazándose a unos 75 fotogramas por segundo.
+
 ## Personas: inferencia local (medido)
 Prueba `End_to_end_groups_the_same_people_and_measures_speed`: 5 retratos de la NASA (~1024×1280), 6 rostros, decodificación a 1600 px + detección YuNet a dos escalas + descriptor SFace por rostro, 2 trabajadores, CPU.
 

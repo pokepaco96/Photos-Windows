@@ -109,6 +109,7 @@ public sealed class PhoneImportCoordinator
     {
         ArgumentNullException.ThrowIfNull(session);
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
         var items = WithCompanions(selection, allDeviceItems);
         var delete = mode == PhoneImportMode.DeleteAfterVerifiedCopy;
         if (delete)

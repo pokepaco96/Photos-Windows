@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -115,6 +116,15 @@ public sealed class SkiaImageRenderer : IImageRenderer
         var outW = Math.Max(1, (int)Math.Round(cropW * scale));
         var outH = Math.Max(1, (int)Math.Round(cropH * scale));
 
+        // Same size and no straightening: every output pixel is one source pixel (moved, turned or mirrored). Resampling
+        // it anyway softened every photo exported or edited at full size, and took half of the time of an editor preview.
+        var exact = scale == 1.0 && recipe.StraightenDegrees == 0;
+        if (exact)
+        {
+            cropX = Math.Clamp(Math.Round(cropX), 0, Math.Max(0, ow - outW));
+            cropY = Math.Clamp(Math.Round(cropY), 0, Math.Max(0, oh - outH));
+        }
+
         var total = Affine.Scale(scale)
             .After(Affine.Translate(-cropX, -cropY))
             .After(straighten)
@@ -128,11 +138,15 @@ public sealed class SkiaImageRenderer : IImageRenderer
         canvas.SetMatrix(new SKMatrix((float)total.M11, (float)total.M12, (float)total.Dx, (float)total.M21, (float)total.M22, (float)total.Dy, 0, 0, 1));
 
         var effectiveScale = scale * cover;
-        var sampling = effectiveScale < 0.5
+        var sampling = exact
+            ? new SKSamplingOptions(SKFilterMode.Nearest)
+            : effectiveScale < 0.5
             ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
             : new SKSamplingOptions(SKCubicResampler.Mitchell);
-        using var image = SKImage.FromBitmap(source);
-        using var paint = new SKPaint { IsAntialias = true };
+        // FromPixels, not FromBitmap: that one first copies the whole decoded photo.
+        using var pixels = source.PeekPixels();
+        using var image = SKImage.FromPixels(pixels);
+        using var paint = new SKPaint { IsAntialias = !exact };
         canvas.DrawImage(image, new SKRect(0, 0, source.Width, source.Height), new SKRect(0, 0, source.Width, source.Height), sampling, paint);
         canvas.Flush();
         return output;
@@ -266,32 +280,49 @@ public sealed class SkiaImageRenderer : IImageRenderer
             throw new MediaDecodeException("The image dimensions exceed the safety limit.");
         }
 
-        var hasAlpha = false;
         var pixels = raster.Pixels;
-        for (var i = 3; i < pixels.Length; i += 4)
+        if (IsOpaque(pixels))
         {
-            if (pixels[i] != 255) { hasAlpha = true; break; }
+            // Skia reads the decoded pixels where they are: copying them doubled the memory of every decoded photo.
+            var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+            var view = new SKBitmap();
+            var info = new SKImageInfo(raster.Width, raster.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            if (pixels.Length >= info.BytesSize && view.InstallPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes, static (_, context) => ((GCHandle)context).Free(), pinned)) return view;
+            view.Dispose();
+            throw new MediaDecodeException("The decoded image is incomplete.");
         }
 
-        var bitmap = new SKBitmap(new SKImageInfo(raster.Width, raster.Height, SKColorType.Bgra8888, hasAlpha ? SKAlphaType.Premul : SKAlphaType.Opaque));
+        var bitmap = new SKBitmap(new SKImageInfo(raster.Width, raster.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         var dest = GetPixelSpan(bitmap);
-        if (!hasAlpha)
+        for (var i = 0; i < pixels.Length; i += 4)
         {
-            pixels.CopyTo(dest);
-        }
-        else
-        {
-            for (var i = 0; i < pixels.Length; i += 4)
-            {
-                var a = pixels[i + 3];
-                dest[i] = (byte)(pixels[i] * a / 255);
-                dest[i + 1] = (byte)(pixels[i + 1] * a / 255);
-                dest[i + 2] = (byte)(pixels[i + 2] * a / 255);
-                dest[i + 3] = a;
-            }
+            var a = pixels[i + 3];
+            dest[i] = (byte)(pixels[i] * a / 255);
+            dest[i + 1] = (byte)(pixels[i + 1] * a / 255);
+            dest[i + 2] = (byte)(pixels[i + 2] * a / 255);
+            dest[i + 3] = a;
         }
 
         return bitmap;
+    }
+
+    /// <summary>True when every pixel of a BGRA buffer has alpha 255 (checked several pixels at a time).</summary>
+    internal static bool IsOpaque(ReadOnlySpan<byte> bgra)
+    {
+        const uint Alpha = 0xFF000000;
+        var pixels = MemoryMarshal.Cast<byte, uint>(bgra);
+        var i = 0;
+        for (; i <= pixels.Length - Vector<uint>.Count; i += Vector<uint>.Count)
+        {
+            if (!Vector.GreaterThanOrEqualAll(new Vector<uint>(pixels[i..]), new Vector<uint>(Alpha))) return false;
+        }
+
+        for (; i < pixels.Length; i++)
+        {
+            if (pixels[i] < Alpha) return false;
+        }
+
+        return true;
     }
 
     internal static RasterImage ToRaster(SKBitmap bitmap)
@@ -332,7 +363,8 @@ public sealed class SkiaImageRenderer : IImageRenderer
 
         try
         {
-            using var image = SKImage.FromBitmap(toEncode);
+            using var pixels = toEncode.PeekPixels();
+            using var image = SKImage.FromPixels(pixels);
             using var data = image.Encode(format, Math.Clamp(options.Quality, 1, 100))
                 ?? throw new MediaDecodeException($"Encoding to {options.Format} failed.");
             return new RenderedImage(data.ToArray(), bitmap.Width, bitmap.Height, options.Format);

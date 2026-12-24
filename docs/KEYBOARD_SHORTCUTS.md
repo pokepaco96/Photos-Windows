@@ -6,6 +6,9 @@
 | Global | Ctrl+Mayús+I | Importar carpeta o unidad |
 | Cuadrícula | Flechas / Tab | Moverse entre elementos |
 | Cuadrícula | Ctrl+clic, Mayús+clic, Ctrl+A | Selección múltiple / rango / todo |
+| Cuadrícula | Arrastrar con el ratón | Seleccionar con un rectángulo, como en el Explorador. Cerca del borde superior o inferior la cuadrícula se desplaza sola. En un álbum manual, arrastrar una foto la mueve: empieza el rectángulo en una zona vacía |
+| Cuadrícula | Mayús + arrastrar / Ctrl + arrastrar | Añadir a la selección / invertir lo que toca el rectángulo |
+| Cuadrícula | Esc mientras arrastras | Volver a la selección anterior |
 | Cuadrícula | Intro o doble clic | Abrir en el visor |
 | Cuadrícula | Supr | Mover a Eliminados recientemente (en Eliminados recientemente: eliminar definitivamente, con confirmación) |
 | Cuadrícula | Esc | Quitar la selección |

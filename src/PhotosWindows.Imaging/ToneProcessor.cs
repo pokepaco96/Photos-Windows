@@ -170,14 +170,20 @@ public static class ToneProcessor
     }
 
     /// <summary>3×3 unsharp-style sharpening. Edges are left untouched.</summary>
-    private static void ApplySharpen(Span<byte> bgra, int width, int height, float amount)
+    private static unsafe void ApplySharpen(Span<byte> bgra, int width, int height, float amount)
     {
         if (width < 3 || height < 3) return;
-        var source = bgra.ToArray();
+        // Reads from one copy and writes in place (a pooled one: a 48 MP photo needs 183 MB).
+        var length = width * height * 4;
+        var source = System.Buffers.ArrayPool<byte>.Shared.Rent(length);
+        bgra[..length].CopyTo(source);
         var k = amount * 0.9f;
-        var dest = bgra.ToArray();
+        fixed (byte* basePtr = bgra)
+        {
+        var ptr = (IntPtr)basePtr;
         Parallel.For(1, height - 1, y =>
         {
+            var dest = (byte*)ptr;
             var stride = width * 4;
             for (var x = 1; x < width - 1; x++)
             {
@@ -192,7 +198,9 @@ public static class ToneProcessor
                 }
             }
         });
-        dest.CopyTo(bgra);
+        }
+
+        System.Buffers.ArrayPool<byte>.Shared.Return(source);
     }
 
     internal readonly struct ToneParams

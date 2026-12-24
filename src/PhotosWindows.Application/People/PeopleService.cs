@@ -91,6 +91,7 @@ public sealed class PeopleService
         if (!await IsEnabledAsync(cancellationToken).ConfigureAwait(false)) throw new InvalidOperationException("People is not enabled for this library.");
 
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
         var version = ModelVersion;
         var todo = await _people.GetAssetsToAnalyzeAsync(version, int.MaxValue, onlyAssets, cancellationToken).ConfigureAwait(false);
         var workers = Math.Clamp(_settings.Load().MaxBackgroundWorkers, 1, 2);

@@ -58,6 +58,7 @@ public sealed class ExportService
     {
         ArgumentNullException.ThrowIfNull(options);
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
         var destination = Path.GetFullPath(destinationFolder);
         if (PathSafety.IsUnder(destination, library.RootPath))
         {

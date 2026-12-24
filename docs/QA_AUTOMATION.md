@@ -16,6 +16,7 @@ Pruebas end-to-end que **usan la aplicación real** (`PhotosWindows.exe`) a trav
 Todos los controles interactivos tienen `AutomationProperties.AutomationId` (igual a su `x:Uid`), y cada miniatura expone `Tile_<nombre de archivo>` y un nombre accesible («Foto, fecha, archivo, favorita…»). Esto sirve también a lectores de pantalla; no es lógica de pruebas.
 
 ### Aislamiento y seguridad de datos
+- Las capturas son solo de la ventana de la app. Hasta diciembre de 2026 eran de toda la pantalla y recogían lo que hubiera abierto en el escritorio: no compartas evidencias anteriores sin revisarlas.
 - Todo ocurre en una carpeta de trabajo nueva (`PW_QA_WORK`, por defecto `%TEMP%\pwqa-<fecha>`); el fixture se niega a usar una carpeta no vacía.
 - La app se lanza con `PHOTOSWINDOWS_DATA_DIR=<trabajo>\profile`: ajustes, bibliotecas recientes y logs del usuario real no se tocan.
 - Bibliotecas, exportaciones y copias se crean dentro de la carpeta de trabajo; `QaFixture.Inside()` rechaza cualquier ruta fuera de ella.
@@ -35,6 +36,9 @@ HEIC y RAW reales no se generan: no hay codificador libre fiable en el runner y 
 ### Resultados honestos
 - Cada escenario se registra como **passed**, **failed** o **blocked**. *Blocked* = no se ejecutó porque falló un requisito previo; también hace fallar el test (nunca cuenta como superado).
 - En cada fallo: captura de pantalla, árbol UIA (`AutomationId | Name | ControlType | rect`), log y excepción.
+
+### Selección y posición (`SelectionScenarios.cs`)
+S81 arrastra un rectángulo con movimientos reales del ratón y comprueba cada miniatura visible contra él (también tras el desplazamiento automático), más Ctrl, Mayús y Esc. S82 comprueba que marcar favoritas no mueve la cuadrícula ni pierde la selección. S83, que el visor vuelve a la foto editada. `Mouse.MoveTo` de FlaUI no sirve para arrastrar: solo coloca el cursor, y WinUI no recibe movimientos con el botón pulsado.
 
 ## Ejecutar
 

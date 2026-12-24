@@ -524,7 +524,8 @@ public sealed class AppSession : IDisposable
         {
             MainWindow.SetForeground();
             Thread.Sleep(200);
-            Capture.Screen().ToFile(path);
+            // Only the app's window: the whole screen would record whatever else the person running this has open.
+            Capture.Rectangle(MainWindow.BoundingRectangle).ToFile(path);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException)
         {
