@@ -17,6 +17,7 @@ public sealed class SqliteDb
     private const int MaxAttempts = 4;
     private readonly ILibraryContext _context;
     private readonly ILogger<SqliteDb> _logger;
+    private readonly CatalogActivity? _activity;
 
     /// <summary>Native connections that already have the app's settings (weak: closed connections disappear).</summary>
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> Configured = [];
@@ -26,8 +27,9 @@ public sealed class SqliteDb
         DefaultTypeMap.MatchNamesWithUnderscores = true;
     }
 
-    public SqliteDb(ILibraryContext context, ILogger<SqliteDb> logger)
+    public SqliteDb(ILibraryContext context, ILogger<SqliteDb> logger, CatalogActivity? activity = null)
     {
+        _activity = activity;
         _context = context;
         _logger = logger;
     }
@@ -102,6 +104,7 @@ public sealed class SqliteDb
             var result = await work(connection, transaction).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             CheckpointInBackground(connection, path, queue);
+            _activity?.Changed();
             return result;
         }, cancellationToken));
 
@@ -158,7 +161,7 @@ public sealed class SqliteDb
         }
     }
 
-    private static async Task<bool> WriteGroupAsync(string path, WriterQueue queue, List<PendingWrite> group)
+    private async Task<bool> WriteGroupAsync(string path, WriterQueue queue, List<PendingWrite> group)
     {
         await using var connection = await OpenAsync(path, CancellationToken.None).ConfigureAwait(false);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable).ConfigureAwait(false);
@@ -198,6 +201,7 @@ public sealed class SqliteDb
         CheckpointInBackground(connection, path, queue);
         foreach (var (write, error) in failed) write.Fail(error);
         foreach (var write in group) write.Complete(); // no effect on the failed ones
+        if (!IsThumbnailStore(path)) _activity?.Changed();
         return true;
     }
 
@@ -287,7 +291,9 @@ public sealed class SqliteDb
 
     private const int SQLITE_DBSTATUS_CACHE_WRITE = 9;
 
-    private static int PageKilobytes(string path) => path.EndsWith(SqliteThumbnailStore.FileName, StringComparison.OrdinalIgnoreCase) ? 16 : 4;
+    private static int PageKilobytes(string path) => IsThumbnailStore(path) ? 16 : 4;
+
+    private static bool IsThumbnailStore(string path) => path.EndsWith(SqliteThumbnailStore.FileName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Waits for the background work on a catalog that is about to be closed, copied or cleaned.</summary>
     internal static Task CheckpointsAsync(string? path = null) =>

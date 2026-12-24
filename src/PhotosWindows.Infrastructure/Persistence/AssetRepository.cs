@@ -328,7 +328,7 @@ public sealed class AssetRepository : IAssetRepository
         _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @pending WHERE thumb_state <> @pending", new { pending = (int)ThumbnailState.Pending }, t), cancellationToken);
 
     public Task<int> CountPendingThumbnailsAsync(CancellationToken cancellationToken) =>
-        _db.ReadAsync(async c => (int)await c.ExecuteScalarAsync<long>("SELECT count(*) FROM assets WHERE thumb_state = 0").ConfigureAwait(false), cancellationToken);
+        _db.ReadAsync(async c => (int)await c.ExecuteScalarAsync<long>("SELECT count(*) FROM assets WHERE thumb_state = 0 AND deleted_utc IS NULL").ConfigureAwait(false), cancellationToken);
 
     public Task SetPerceptualHashAsync(long id, ulong hash, CancellationToken cancellationToken) =>
         _db.WriteTogetherAsync((c, t) => c.ExecuteAsync("UPDATE assets SET phash = @h WHERE id = @id", new { id, h = unchecked((long)hash) }, t), cancellationToken);

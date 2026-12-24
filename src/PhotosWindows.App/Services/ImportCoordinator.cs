@@ -14,7 +14,6 @@ public sealed class ImportCoordinator(
     DialogService dialogs,
     WindowContext window,
     ISettingsStore settings,
-    BackgroundProcessing background,
     NavigationService navigation)
 {
     public event EventHandler? ImportFinished;
@@ -125,7 +124,6 @@ public sealed class ImportCoordinator(
                 import.AssetImported -= OnImported;
             }
 
-            background.Signal();
             var severity = result.Status switch
             {
                 ImportJobStatus.Completed => InfoBarSeverity.Success,

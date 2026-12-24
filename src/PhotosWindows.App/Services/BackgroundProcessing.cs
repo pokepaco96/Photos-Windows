@@ -18,15 +18,16 @@ public sealed class BackgroundProcessing : IDisposable
     private readonly ThumbnailProgress _progress;
     private readonly UiThread _ui;
     private readonly NavigationService _navigation;
-    private readonly SemaphoreSlim _signal = new(0, int.MaxValue);
+    private readonly CatalogActivity _changes;
     private CancellationTokenSource? _cts;
 
-    public BackgroundProcessing(ThumbnailService thumbnails, ImportService import, ILibraryContext context, IAssetRepository assets, ThumbnailProgress progress, UiThread ui, NavigationService navigation,
+    public BackgroundProcessing(ThumbnailService thumbnails, ImportService import, ILibraryContext context, IAssetRepository assets, CatalogActivity changes, ThumbnailProgress progress, UiThread ui, NavigationService navigation,
         ILogger<BackgroundProcessing> logger)
     {
         _thumbnails = thumbnails;
         _import = import;
         _assets = assets;
+        _changes = changes;
         _progress = progress;
         _ui = ui;
         _navigation = navigation;
@@ -38,9 +39,6 @@ public sealed class BackgroundProcessing : IDisposable
         };
     }
 
-    /// <summary>Wakes the worker (e.g. after an import).</summary>
-    public void Signal() => _signal.Release();
-
     private void Start()
     {
         _cts = new CancellationTokenSource();
@@ -50,18 +48,19 @@ public sealed class BackgroundProcessing : IDisposable
         Task.Run(() => ProgressAsync(token), token).Forget();
     }
 
-    /// <summary>Every 3 s while the library is open: pending thumbnails → the pane's progress bar and time left.</summary>
+    /// <summary>Pending thumbnails → the pane's progress bar and time left: every 3 s while there are, and asleep until something changes when there are none.</summary>
     private async Task ProgressAsync(CancellationToken token)
     {
         var estimator = new ThumbnailProgressEstimator();
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
         try
         {
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            while (true)
             {
+                var change = _changes.NextChange;
+                var pending = 1;
                 try
                 {
-                    var pending = await _assets.CountPendingThumbnailsAsync(token).ConfigureAwait(false);
+                    pending = await _assets.CountPendingThumbnailsAsync(token).ConfigureAwait(false);
                     var state = estimator.Update(DateTime.UtcNow, pending, paused: _import.IsRunning);
                     _ui.Post(() => _progress.Apply(state));
                 }
@@ -69,6 +68,9 @@ public sealed class BackgroundProcessing : IDisposable
                 {
                     _logger.LogDebug(ex, "Thumbnail progress skipped");
                 }
+
+                if (pending == 0) await change.WaitAsync(token).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -82,25 +84,27 @@ public sealed class BackgroundProcessing : IDisposable
     }
 
     /// <summary>
-    /// Every 10 s, one log line with the queue and lane state, so a slow or busy app can be diagnosed from its log
-    /// (counts and sizes only; no paths or names).
+    /// Every 10 s while something goes on, and every minute otherwise, one log line with the queue and lane state, so a slow
+    /// or busy app can be diagnosed from its log (counts and sizes only; no paths or names).
     /// </summary>
     private async Task HeartbeatAsync(CancellationToken token)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         var idleTicks = 0;
+        var change = _changes.NextChange;
         try
         {
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
             {
                 try
                 {
-                    var pending = await _assets.CountPendingThumbnailsAsync(token).ConfigureAwait(false);
-                    // Nothing going on: one line a minute is enough, and an open but idle app stays idle.
+                    // Nothing going on: these are only numbers in memory, and an open but idle app stays idle.
                     var work = _thumbnails.TakeWorkStats();
-                    idleTicks = pending > 0 || _import.IsRunning || _thumbnails.ForegroundBusy || work != "no work" ? 0 : idleTicks + 1;
+                    idleTicks = change.IsCompleted || _import.IsRunning || _thumbnails.ForegroundBusy || work != "no work" ? 0 : idleTicks + 1;
                     if (idleTicks % 6 != 0) continue;
+                    change = _changes.NextChange;
+                    var pending = await _assets.CountPendingThumbnailsAsync(token).ConfigureAwait(false);
                     var unhashed = (await _assets.GetPhotosWithoutPerceptualHashAsync(100_000, token).ConfigureAwait(false)).Count;
                     process.Refresh();
                     ThreadPool.GetAvailableThreads(out var freeWorkers, out _);
@@ -147,11 +151,12 @@ public sealed class BackgroundProcessing : IDisposable
                     continue;
                 }
 
-                var processed = await _thumbnails.ProcessPendingAsync(40, token).ConfigureAwait(false);
-                if (processed == 0)
-                {
-                    await _signal.WaitAsync(TimeSpan.FromSeconds(30), token).ConfigureAwait(false);
-                }
+                var change = _changes.NextChange;
+                if (await _thumbnails.ProcessPendingAsync(40, token).ConfigureAwait(false) > 0) continue;
+                // Something may be left that could not be done now (the decoders are busy or stuck): that is tried again later.
+                var left = await _assets.CountPendingThumbnailsAsync(token).ConfigureAwait(false) + (await _assets.GetPhotosWithoutPerceptualHashAsync(1, token).ConfigureAwait(false)).Count;
+                await (left > 0 ? Task.WhenAny(change, Task.Delay(TimeSpan.FromSeconds(30), token)) : change).WaitAsync(token).ConfigureAwait(false);
+                await Task.Delay(200, token).ConfigureAwait(false); // changes come in bursts
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -174,9 +179,5 @@ public sealed class BackgroundProcessing : IDisposable
         }
     }
 
-    public void Dispose()
-    {
-        Stop();
-        _signal.Dispose();
-    }
+    public void Dispose() => Stop();
 }

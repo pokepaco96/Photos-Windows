@@ -31,6 +31,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISettingsStore, JsonSettingsStore>();
         services.AddSingleton<IFileDeleter, FileDeleter>();
 
+        services.AddSingleton<CatalogActivity>();
         services.AddSingleton<SqliteDb>();
         services.AddSingleton<ICatalogStore, SqliteCatalogStore>();
         services.AddSingleton<IAssetRepository, AssetRepository>();

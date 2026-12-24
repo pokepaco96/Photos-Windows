@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Duplicates;
+using PhotosWindows.Application.Export;
 using PhotosWindows.Application.Import;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Thumbnails;
@@ -35,6 +36,7 @@ internal static class LabOperations
 
         if (Wanted("import")) await ImportAsync(data, work, Math.Max(3, reps / 2));
         if (Wanted("thumbs")) await ThumbnailsAsync(data, work, Math.Max(3, reps / 2));
+        if (Wanted("exports")) await ExportsAsync(data, work, Math.Max(3, reps / 2));
         if (Wanted("tiles")) await TilesAsync(data, work, reps);
         return Samples;
     }
@@ -182,6 +184,28 @@ internal static class LabOperations
 
                 Add($"{Count} background thumbnails of 12 MP, {name}", start);
             }
+        }
+    }
+
+    /// <summary>What "Export" does with a selection: edited photos made again, and originals copied.</summary>
+    private static async Task ExportsAsync(string data, string work, int reps)
+    {
+        await using var host = await Host.CreateAsync(work);
+        await host.Get<ImportService>().ImportAsync(new ImportRequest([Copies(data, 300)], ImportMode.AddInPlace, true), null, None);
+        var ids = (await host.Get<IAssetRepository>().QueryAsync(new AssetQuery(), None)).Select(a => a.Id).Order().ToList();
+        foreach (var id in ids.Take(40)) await host.Get<IEditRepository>().SaveAsync(id, EditedSharp, DateTime.UtcNow, None);
+        var folder = Path.Combine(Path.GetDirectoryName(host.Library.RootPath)!, "out");
+        foreach (var (name, selected, kind) in new[] { ("export 40 edited photos of 12 MP", ids.Take(40).ToList(), ExportKind.Edited), ("export 300 originals", ids, ExportKind.Original) })
+        {
+            await Measure(name, 1, reps, async () =>
+            {
+                var results = await host.Get<ExportService>().ExportAsync(selected, folder, new ExportOptions { Kind = kind }, null, None);
+                if (results.Any(r => r.Error is not null)) throw new InvalidOperationException(results.First(r => r.Error is not null).Error);
+            }, () =>
+            {
+                if (Directory.Exists(folder)) foreach (var file in Directory.GetFiles(folder)) File.Delete(file);
+                return Task.CompletedTask;
+            });
         }
     }
 

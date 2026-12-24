@@ -71,39 +71,101 @@ public sealed class ExportService
 
         if (!options.AllowLowSpace) DiskSpace.Ensure(_volumes, destination, await EstimateAsync(library, assetIds, options, ct).ConfigureAwait(false));
         Directory.CreateDirectory(destination);
-        var results = new List<ExportItemResult>();
-        for (var i = 0; i < assetIds.Count; i++)
+
+        // Photos are prepared several at a time and get their names in the order they were asked for, so the result is the one
+        // of doing them one by one: of two "IMG_1.jpg", the first in the list never ends up as "IMG_1 (2).jpg".
+        var results = new ExportItemResult?[assetIds.Count];
+        var prepared = new Prepared?[assetIds.Count];
+        var memory = MemoryBudget.ForThisPc();
+        var copying = new MemoryBudget(32L << 20); // photos several at a time; videos one after another, as disks like it
+        var turn = new Lock();
+        var next = 0;
+        progress?.Report(new ExportProgress(assetIds.Count, 0, null));
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var id = assetIds[i];
-            progress?.Report(new ExportProgress(assetIds.Count, i, null));
-            try
+            await Parallel.ForAsync(0, assetIds.Count, new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = ct }, async (i, token) =>
             {
-                var asset = await _assets.GetAsync(id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The item no longer exists.");
-                progress?.Report(new ExportProgress(assetIds.Count, i, asset.FileName));
-                var paths = options.Kind == ExportKind.Original || asset.MediaType == MediaType.Video
-                    ? await ExportOriginalAsync(library, asset, destination, options.IncludeCompanions, ct).ConfigureAwait(false)
-                    : [await ExportEditedAsync(library, asset, destination, options, ct).ConfigureAwait(false)];
-                results.Add(new ExportItemResult(id, paths, null));
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex) when (DiskSpace.IsFull(ex))
-            {
-                throw new InsufficientSpaceException(0, _volumes.FreeBytes(destination) ?? 0, ex); // the rest would fail too
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MediaDecodeException or InvalidOperationException or ArgumentException)
-            {
-                _logger.LogWarning(ex, "Export failed for asset {Id}", id);
-                results.Add(new ExportItemResult(id, [], ex.Message));
-            }
+                var item = await PrepareAsync(library, assetIds[i], destination, options, memory, copying, token).ConfigureAwait(false);
+                lock (turn)
+                {
+                    prepared[i] = item;
+                    while (next < prepared.Length && prepared[next] is { } done)
+                    {
+                        results[next] = Finish(assetIds[next], done, destination);
+                        prepared[next++] = null;
+                        progress?.Report(new ExportProgress(assetIds.Count, next, done.Name));
+                    }
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (DiskSpace.IsFull(ex))
+        {
+            throw new InsufficientSpaceException(0, _volumes.FreeBytes(destination) ?? 0, ex); // the rest would fail too
+        }
+        finally
+        {
+            // Cancelled, or the disk is full: what was waiting for its turn is not left half named.
+            foreach (var file in prepared.Where(p => p is not null).SelectMany(p => p!.Files)) FileHashing.TryDelete(file.Partial);
         }
 
         progress?.Report(new ExportProgress(assetIds.Count, assetIds.Count, null));
-        return results;
+        return results!;
     }
+
+    /// <summary>How many photos are prepared at once; the memory they need can make it fewer.</summary>
+    internal int Parallelism { get; set; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
+
+    /// <summary>What is already in the destination folder, waiting for its final name.</summary>
+    private sealed record Prepared(string? Name, IReadOnlyList<(string Partial, string FileName)> Files, string? Error);
+
+    private async Task<Prepared> PrepareAsync(LibraryInfo library, long id, string destination, ExportOptions options, MemoryBudget memory, MemoryBudget copying, CancellationToken ct)
+    {
+        string? name = null;
+        try
+        {
+            var asset = await _assets.GetAsync(id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The item no longer exists.");
+            name = asset.FileName;
+            if (options.Kind == ExportKind.Original || asset.MediaType == MediaType.Video)
+            {
+                using var place = await copying.EnterAsync(asset.FileSize, ct).ConfigureAwait(false);
+                return new Prepared(name, await CopyOriginalAsync(library, asset, destination, options.IncludeCompanions, ct).ConfigureAwait(false), null);
+            }
+
+            // The photo as it is, turned and retouched, and its new file: about three times its pixels.
+            using var room = await memory.EnterAsync((long)asset.PixelWidth * asset.PixelHeight * 4 * 3, ct).ConfigureAwait(false);
+            return new Prepared(name, [await RenderEditedAsync(library, asset, destination, options, ct).ConfigureAwait(false)], null);
+        }
+        catch (Exception ex) when (!DiskSpace.IsFull(ex) && ex is IOException or UnauthorizedAccessException or MediaDecodeException or InvalidOperationException or ArgumentException)
+        {
+            _logger.LogWarning(ex, "Export failed for asset {Id}", id);
+            return new Prepared(name, [], ex.Message);
+        }
+    }
+
+    private ExportItemResult Finish(long id, Prepared item, string destination)
+    {
+        if (item.Error is not null) return new ExportItemResult(id, [], item.Error);
+        var outputs = new List<string>();
+        try
+        {
+            foreach (var (partial, fileName) in item.Files)
+            {
+                var target = PathSafety.UniquePath(destination, fileName);
+                File.Move(partial, target, overwrite: false);
+                outputs.Add(target);
+            }
+
+            return new ExportItemResult(id, outputs, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            foreach (var (partial, _) in item.Files) FileHashing.TryDelete(partial);
+            _logger.LogWarning(ex, "Export failed for asset {Id}", id);
+            return new ExportItemResult(id, outputs, ex.Message);
+        }
+    }
+
+    private static string PartialPath(string destination) => Path.Combine(destination, $"{Guid.NewGuid():N}{PathSafety.PartialSuffix}");
 
     /// <summary>Bytes the export will take: exact for copies, a typical size per pixel for new files.</summary>
     private async Task<long> EstimateAsync(LibraryInfo library, IReadOnlyList<long> assetIds, ExportOptions options, CancellationToken ct)
@@ -128,31 +190,37 @@ public sealed class ExportService
         return total;
     }
 
-    private async Task<IReadOnlyList<string>> ExportOriginalAsync(LibraryInfo library, Asset asset, string destination, bool companions, CancellationToken ct)
+    private async Task<IReadOnlyList<(string Partial, string FileName)>> CopyOriginalAsync(LibraryInfo library, Asset asset, string destination, bool companions, CancellationToken ct)
     {
         var files = await _assets.GetFilesAsync(asset.Id, ct).ConfigureAwait(false);
         var selected = files.Where(f => f.Role == FileRole.Original || (companions && f.Role != FileRole.Original)).ToList();
-        var outputs = new List<string>();
-        foreach (var file in selected)
+        var copies = new List<(string, string)>();
+        try
         {
-            var source = library.Resolve(file);
-            if (!File.Exists(source))
+            foreach (var file in selected)
             {
-                if (file.Role == FileRole.Original) throw new IOException("The original file is not available (moved, deleted or on a disconnected drive).");
-                continue;
+                var source = library.Resolve(file);
+                if (!File.Exists(source))
+                {
+                    if (file.Role == FileRole.Original) throw new IOException("The original file is not available (moved, deleted or on a disconnected drive).");
+                    continue;
+                }
+
+                var partial = PartialPath(destination);
+                await FileHashing.CopyWithHashAsync(source, partial, ct).ConfigureAwait(false);
+                copies.Add((partial, Path.GetFileName(source)));
             }
 
-            var target = PathSafety.UniquePath(destination, Path.GetFileName(source));
-            var partial = target + PathSafety.PartialSuffix;
-            await FileHashing.CopyWithHashAsync(source, partial, ct).ConfigureAwait(false);
-            File.Move(partial, target, overwrite: false);
-            outputs.Add(target);
+            return copies;
         }
-
-        return outputs;
+        catch
+        {
+            foreach (var (partial, _) in copies) FileHashing.TryDelete(partial);
+            throw;
+        }
     }
 
-    private async Task<string> ExportEditedAsync(LibraryInfo library, Asset asset, string destination, ExportOptions options, CancellationToken ct)
+    private async Task<(string Partial, string FileName)> RenderEditedAsync(LibraryInfo library, Asset asset, string destination, ExportOptions options, CancellationToken ct)
     {
         var file = await _assets.GetOriginalFileAsync(asset.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The item has no original file.");
         var source = library.Resolve(file);
@@ -186,13 +254,10 @@ public sealed class ExportService
             }
         }
 
-        var name = Path.GetFileNameWithoutExtension(asset.FileName) + encode.FileExtension;
-        var target = PathSafety.UniquePath(destination, name);
-        var partial = target + PathSafety.PartialSuffix;
+        var partial = PartialPath(destination);
         try
         {
             await File.WriteAllBytesAsync(partial, bytes, ct).ConfigureAwait(false);
-            File.Move(partial, target, overwrite: false);
         }
         catch
         {
@@ -200,6 +265,6 @@ public sealed class ExportService
             throw;
         }
 
-        return target;
+        return (partial, Path.GetFileNameWithoutExtension(asset.FileName) + encode.FileExtension);
     }
 }

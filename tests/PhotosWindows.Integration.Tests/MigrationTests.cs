@@ -119,6 +119,8 @@ public class MigrationTests
         var plan = string.Join('\n', (await check.QueryAsync("EXPLAIN QUERY PLAN SELECT id FROM assets WHERE thumb_state = 0 AND deleted_utc IS NULL ORDER BY capture_local DESC LIMIT 40")).Select(r => (string)r.detail));
         Assert.Contains("ix_assets_thumb", plan);
         Assert.DoesNotContain("TEMP B-TREE", plan);
+        plan = string.Join('\n', (await check.QueryAsync("EXPLAIN QUERY PLAN SELECT id FROM assets WHERE phash IS NULL AND media_type = 0 AND deleted_utc IS NULL AND original_available = 1 AND thumb_state = 1 LIMIT 40")).Select(r => (string)r.detail));
+        Assert.Contains("ix_assets_unhashed", plan);
     }
 
     [Fact]

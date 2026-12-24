@@ -23,8 +23,7 @@ public sealed partial class SettingsViewModel(
     NavigationService navigation,
     IAppPaths paths,
     PeopleCoordinator people,
-    PhotosWindows.Application.Import.ImportService import,
-    BackgroundProcessing background) : ObservableObject
+    PhotosWindows.Application.Import.ImportService import) : ObservableObject
 {
     private VerificationReport? _lastReport;
 
@@ -337,7 +336,6 @@ public sealed partial class SettingsViewModel(
             return new ActivityOutcome(Loc.Format("Verify_Refreshed", refreshed, changed.Count), refreshed == changed.Count ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         });
         if (!finished) return;
-        background.Signal();
         await VerifyLibraryAsync();
     }
 
