@@ -157,7 +157,7 @@ public sealed partial class SettingsViewModel(
     {
         if (await people.EnableAsync() && await dialogs.ConfirmAsync(Loc.Get("People_AnalyzeNowTitle"), Loc.Get("People_AnalyzeNowMessage"), Loc.Get("People_AnalyzeNowButton")))
         {
-            _ = people.AnalyzeAsync();
+            people.AnalyzeAsync().OrTellUser();
         }
 
         await LoadPeopleAsync();
@@ -212,7 +212,7 @@ public sealed partial class SettingsViewModel(
         await activity.RunAsync(Loc.Get("Backup_Activity"), async (progress, ct) =>
         {
             var path = await backup.CreateBackupAsync(folder, includeOriginals, StageProgress(progress), ct, includeFaceData);
-            return new ActivityOutcome(Loc.Format("Backup_Done", path), InfoBarSeverity.Success, Loc.Get("Export_OpenFolder"), () => _ = LaunchFolderAsync(path));
+            return new ActivityOutcome(Loc.Format("Backup_Done", path), InfoBarSeverity.Success, Loc.Get("Export_OpenFolder"), () => LaunchFolderAsync(path).OrTellUser());
         });
     }
 

@@ -126,11 +126,11 @@ public sealed partial class ViewerPage : Page
         player.Pause();
         Player.SetMediaPlayer(null);
         // Releasing the Media Foundation engine can take a while: not on the UI thread.
-        _ = Task.Run(() =>
+        Task.Run(() =>
         {
             player.Source = null;
             player.Dispose();
-        });
+        }).Forget();
     }
 
     private void OnStageSizeChanged(object sender, SizeChangedEventArgs e)
@@ -151,7 +151,7 @@ public sealed partial class ViewerPage : Page
     {
         if (e.IsIntermediate) return;
         SettleAtOne();
-        if (Zoomer.ZoomFactor > 1.05f) _ = ImproveAsync(Zoomer.ZoomFactor);
+        if (Zoomer.ZoomFactor > 1.05f) ImproveAsync(Zoomer.ZoomFactor).Forget();
         else ViewModel.ClearDetail();
     }
 

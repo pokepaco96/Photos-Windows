@@ -22,6 +22,8 @@ public sealed partial class MemoriesPage : Page
     // sidebar recomputes it, so new imports are taken into account.
     protected override async void OnNavigatedTo(NavigationEventArgs e) => await ViewModel.LoadAsync(regenerate: e.NavigationMode != NavigationMode.Back);
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => ViewModel.Leave();
+
     private void OnCardContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not MemoryCardViewModel card) return;

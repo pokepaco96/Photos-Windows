@@ -157,7 +157,7 @@ public sealed partial class ViewerViewModel(
         ClearDetail();
         SetImage(null, string.Empty); // never leave the previous photo on screen as if it were this one
         HoldForeground();
-        _ = WatchForSlowLoadAsync(loadId, cts.Token);
+        WatchForSlowLoadAsync(loadId, cts.Token).Forget();
         try
         {
             var asset = await assets.GetAsync(_ids[index], cts.Token);
@@ -287,7 +287,7 @@ public sealed partial class ViewerViewModel(
         _prefetching = null;
         if (index < 0 || index >= _ids.Count) return;
         var cts = _prefetch = new CancellationTokenSource();
-        _ = PrepareAsync(_ids[index], cts.Token);
+        PrepareAsync(_ids[index], cts.Token).Forget();
     }
 
     private async Task PrepareAsync(long assetId, CancellationToken ct)
@@ -620,7 +620,7 @@ public sealed partial class ViewerViewModel(
     {
         _idle?.Cancel();
         var idle = _idle = new CancellationTokenSource();
-        _ = ReleaseLaterAsync(idle.Token);
+        ReleaseLaterAsync(idle.Token).Forget();
     }
 
     private async Task ReleaseLaterAsync(CancellationToken ct)

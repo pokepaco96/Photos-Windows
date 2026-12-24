@@ -25,6 +25,19 @@ public sealed partial class DeviceItemViewModel(DeviceMediaItem item) : Observab
     public string AutomationName => $"{Name}, {Loc.Get(IsVideo ? "Tile_Video" : "Tile_Photo")}, {Details}";
 
     [ObservableProperty] public partial ImageSource? Thumbnail { get; set; }
+
+    /// <summary>The grid has a tile for it.</summary>
+    public bool IsShown { get; set; }
+
+    /// <summary>The preview as the device gave it, a few kilobytes: scrolling back does not ask the device again.</summary>
+    public byte[]? Encoded { get; set; }
+
+    /// <summary>The tile left the screen. A phone has thousands of photos: only the bitmaps of the visible ones are kept.</summary>
+    public void Hide()
+    {
+        IsShown = false;
+        Thumbnail = null;
+    }
 }
 
 public sealed record DeviceOption(PortableDevice Device)
@@ -46,10 +59,19 @@ public sealed partial class DevicesViewModel(
     private IPortableDeviceSession? _session;
     private IReadOnlyList<DeviceMediaItem> _all = [];
     private CancellationTokenSource? _cts;
-    private int _loadVersion;
+
+    /// <summary>From choosing a device until another one is chosen, it goes away or the page is left.</summary>
+    private readonly LatestLoad _load = new();
+    private CancellationToken _open;
+    private readonly LatestLoad _preview = new();
+
+    /// <summary>A phone answers one thing at a time: more requests at once only delay the ones for what is on screen now.</summary>
+    private readonly SemaphoreSlim _deviceReads = new(2);
+    private bool _choosing;
+    private bool _left;
 
     public ObservableCollection<DeviceOption> Devices { get; } = [];
-    public ObservableCollection<DeviceItemViewModel> Items { get; } = [];
+    public BulkObservableCollection<DeviceItemViewModel> Items { get; } = [];
     public ObservableCollection<string> ResultLines { get; } = [];
 
     [ObservableProperty] public partial DeviceOption? SelectedDevice { get; set; }
@@ -81,7 +103,11 @@ public sealed partial class DevicesViewModel(
     [ObservableProperty] public partial string PreviewNote { get; set; } = string.Empty;
     [ObservableProperty] public partial bool HasPreview { get; set; }
 
-    partial void OnSelectedDeviceChanged(DeviceOption? value) => _ = OpenDeviceAsync(value);
+    partial void OnSelectedDeviceChanged(DeviceOption? value)
+    {
+        if (!_choosing) OpenDeviceAsync(value).OrTellUser();
+    }
+
     partial void OnTypeIndexChanged(int value) => ApplyView();
     partial void OnSortIndexChanged(int value) => ApplyView();
 
@@ -94,38 +120,49 @@ public sealed partial class DevicesViewModel(
     [RelayCommand]
     public async Task RefreshAsync()
     {
-        if (IsImporting) return;
+        _left = false;
+        if (IsImporting) return; // the page was left while importing: it is still there, with its progress and Cancel
         IsLoading = true;
+        IReadOnlyList<PortableDevice> devices;
         try
         {
-            var previous = SelectedDevice?.Device.Id;
-            IReadOnlyList<PortableDevice> devices = provider.IsSupported ? await provider.GetDevicesAsync(CancellationToken.None) : [];
+            devices = provider.IsSupported ? await Task.Run(() => provider.GetDevicesAsync(CancellationToken.None)) : [];
+        }
+        catch
+        {
+            IsLoading = false;
+            throw;
+        }
+
+        if (_left || IsImporting) return;
+        var previous = SelectedDevice?.Device.Id;
+        // Filling the list changes the selection several times: the device is opened once, at the end.
+        _choosing = true;
+        try
+        {
             Devices.Clear();
             foreach (var d in devices) Devices.Add(new DeviceOption(d));
-            if (Devices.Count == 0)
-            {
-                await CloseSessionAsync();
-                Status = Loc.Get(provider.IsSupported ? "Devices_None" : "Devices_Unsupported");
-                ShowHelp = true;
-                return;
-            }
-
-            var pick = Devices.FirstOrDefault(d => d.Device.Id == previous) ?? Devices[0];
-            if (ReferenceEquals(SelectedDevice, pick) || SelectedDevice?.Device.Id == pick.Device.Id) await OpenDeviceAsync(pick);
-            else SelectedDevice = pick;
+            SelectedDevice = Devices.FirstOrDefault(d => d.Device.Id == previous) ?? Devices.FirstOrDefault();
         }
         finally
         {
-            IsLoading = false;
+            _choosing = false;
         }
+
+        await OpenDeviceAsync(SelectedDevice);
+        if (Devices.Count > 0) return;
+        Status = Loc.Get(provider.IsSupported ? "Devices_None" : "Devices_Unsupported");
+        ShowHelp = true;
     }
 
     private async Task OpenDeviceAsync(DeviceOption? option)
     {
-        var version = ++_loadVersion;
+        var ct = _load.Start();
         await CloseSessionAsync();
+        if (ct.IsCancellationRequested) return;
+        IsLoading = option is not null;
         if (option is null) return;
-        IsLoading = true;
+        IPortableDeviceSession? opened = null;
         try
         {
             if (option.Device.Access == DeviceAccess.NoAccess)
@@ -135,16 +172,12 @@ public sealed partial class DevicesViewModel(
                 return;
             }
 
-            var session = await provider.OpenAsync(option.Device.Id, CancellationToken.None);
-            var progress = new InlineProgress<int>(_ => { });
-            var items = await Task.Run(() => session.ListMediaAsync(progress, CancellationToken.None));
-            if (version != _loadVersion)
-            {
-                await session.DisposeAsync();
-                return;
-            }
-
+            var session = opened = await Task.Run(() => provider.OpenAsync(option.Device.Id, ct), ct);
+            var items = await Task.Run(() => session.ListMediaAsync(null, ct), ct);
+            if (ct.IsCancellationRequested) return;
             _session = session;
+            opened = null;
+            _open = ct;
             _all = items;
             DeleteAvailable = session.CanDelete;
             DeleteUnavailable = !session.CanDelete;
@@ -153,13 +186,19 @@ public sealed partial class DevicesViewModel(
             Status = items.Count == 0 ? Loc.Format("Devices_Empty", option.Device.Name) : Loc.Format("Devices_Connected", option.Device.Name);
             ApplyView();
         }
+        catch (OperationCanceledException)
+        {
+            // Another device was chosen, or the page was left.
+        }
         catch (DeviceUnavailableException)
         {
-            await DeviceLostAsync();
+            // Only if it is still the chosen one: a phone unplugged before used to close the device chosen after it.
+            if (!ct.IsCancellationRequested) await DeviceLostAsync();
         }
         finally
         {
-            if (version == _loadVersion) IsLoading = false;
+            if (!ct.IsCancellationRequested) IsLoading = false;
+            if (opened is not null) await opened.DisposeAsync();
         }
     }
 
@@ -177,8 +216,7 @@ public sealed partial class DevicesViewModel(
             2 => view.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.FolderId, StringComparer.Ordinal),
             _ => view.OrderByDescending(i => i.Created ?? DateTime.MinValue).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase),
         };
-        Items.Clear();
-        foreach (var i in view) Items.Add(new DeviceItemViewModel(i));
+        Items.ReplaceAll(view.Select(i => new DeviceItemViewModel(i))); // one change, not one per photo of the phone
         HasItems = Items.Count > 0;
         Summary = _all.Count == 0 ? string.Empty : Loc.Format("Devices_Summary", _all.Count(i => i.MediaType == MediaType.Photo), _all.Count(i => i.MediaType == MediaType.Video));
         UpdateSelection([]);
@@ -189,7 +227,7 @@ public sealed partial class DevicesViewModel(
         _selection = selected;
         SelectedCount = selected.Count;
         UpdateCommands();
-        _ = ShowPreviewAsync(selected.Count == 1 ? selected[0] : null);
+        ShowPreviewAsync(selected.Count == 1 ? selected[0] : null).Forget();
     }
 
     private IReadOnlyList<DeviceItemViewModel> _selection = [];
@@ -203,11 +241,41 @@ public sealed partial class DevicesViewModel(
 
     public async Task LoadThumbnailAsync(DeviceItemViewModel item)
     {
+        item.IsShown = true;
         if (item.Thumbnail is not null || _session is not { } session) return;
+        var ct = _open;
         try
         {
-            var bytes = await Task.Run(() => session.GetThumbnailAsync(item.Item.ObjectId, 256, CancellationToken.None));
-            if (bytes is not null && ReferenceEquals(session, _session)) item.Thumbnail = await ImageLoader.FromBytesAsync(bytes, 256);
+            var bytes = item.Encoded;
+            if (bytes is null)
+            {
+                await _deviceReads.WaitAsync(ct);
+                try
+                {
+                    if (!item.IsShown || item.Encoded is not null) return; // scrolled past while it waited, or asked for twice
+                    bytes = await Task.Run(() => session.GetThumbnailAsync(item.Item.ObjectId, 256, ct), ct);
+                }
+                finally
+                {
+                    _deviceReads.Release();
+                }
+
+                if (bytes is null) return;
+                if (bytes.Length <= MaxKeptPreviewBytes) item.Encoded = bytes;
+            }
+
+            if (!item.IsShown || ct.IsCancellationRequested) return;
+            var bitmap = await ImageLoader.FromBytesAsync(bytes, 256);
+            if (item.IsShown && !ct.IsCancellationRequested) item.Thumbnail = bitmap;
+        }
+        catch (OperationCanceledException)
+        {
+            // The device or the page is no longer there.
+        }
+        catch (DeviceUnavailableException)
+        {
+            // Unplugged while its thumbnails loaded. The page went on saying "connected" over empty tiles.
+            await SessionLostAsync(session);
         }
         catch (Exception ex) when (ex is IOException or System.Runtime.InteropServices.COMException or ArgumentException)
         {
@@ -215,9 +283,19 @@ public sealed partial class DevicesViewModel(
         }
     }
 
+    private const int MaxKeptPreviewBytes = 64 * 1024;
+
+    /// <summary>
+    /// A read found the device gone. During an import nothing is closed: the import finds out too, stops and says what was
+    /// copied; closing its session first would report the rest as missing photos instead of a disconnected phone.
+    /// </summary>
+    private Task SessionLostAsync(IPortableDeviceSession session) =>
+        ReferenceEquals(session, _session) && !IsImporting ? DeviceLostAsync() : Task.CompletedTask;
+
     /// <summary>Preview of one item read straight from the device. Nothing is written to the library or the device.</summary>
     private async Task ShowPreviewAsync(DeviceItemViewModel? item)
     {
+        var ct = _preview.Start();
         Preview = null;
         HasPreview = item is not null;
         if (item is null || _session is not { } session) return;
@@ -229,21 +307,27 @@ public sealed partial class DevicesViewModel(
         {
             var bytes = await Task.Run(async () =>
             {
-                await using var stream = await session.OpenReadAsync(item.Item.ObjectId, CancellationToken.None);
+                await using var stream = await session.OpenReadAsync(item.Item.ObjectId, ct);
                 using var memory = new MemoryStream();
-                await stream.CopyToAsync(memory);
+                await stream.CopyToAsync(memory, ct);
                 return memory.ToArray();
-            });
-            if (_selection.Count == 1 && ReferenceEquals(_selection[0], item)) Preview = await ImageLoader.FromBytesAsync(bytes, 1600);
+            }, ct);
+            if (ct.IsCancellationRequested) return;
+            var bitmap = await ImageLoader.FromBytesAsync(bytes, 1600);
+            if (!ct.IsCancellationRequested) Preview = bitmap;
+        }
+        catch (OperationCanceledException)
+        {
+            // Another photo was selected: reading the whole of the previous one from the phone stops.
         }
         catch (DeviceUnavailableException)
         {
-            await DeviceLostAsync();
+            await SessionLostAsync(session);
         }
         catch (Exception ex) when (ex is IOException or System.Runtime.InteropServices.COMException or ArgumentException)
         {
             // The format cannot be shown here (e.g. HEIC without the Windows extension): say so, keep the thumbnail.
-            PreviewNote = Loc.Get("Devices_PreviewUnavailable");
+            if (!ct.IsCancellationRequested) PreviewNote = Loc.Get("Devices_PreviewUnavailable");
         }
     }
 
@@ -295,7 +379,7 @@ public sealed partial class DevicesViewModel(
 
             ShowResult(result, mode);
             if (result.DeviceLost) await DeviceLostAsync(keepResult: true);
-            else if (result.Deleted > 0) await OpenDeviceAsync(SelectedDevice); // the device content changed
+            else if (result.Deleted > 0 && !_left) await OpenDeviceAsync(SelectedDevice); // the device content changed
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
@@ -309,6 +393,7 @@ public sealed partial class DevicesViewModel(
             _cts.Dispose();
             _cts = null;
             IsImporting = false;
+            if (_left) await CloseSessionAsync(); // the page was left meanwhile: the device was only kept for the import
         }
     }
 
@@ -336,6 +421,8 @@ public sealed partial class DevicesViewModel(
 
     private async Task DeviceLostAsync(bool keepResult = false)
     {
+        _load.Cancel();
+        IsLoading = false;
         await CloseSessionAsync();
         Status = Loc.Get("Devices_Lost");
         ShowHelp = true;
@@ -358,6 +445,18 @@ public sealed partial class DevicesViewModel(
         if (session is not null) await session.DisposeAsync();
     }
 
-    /// <summary>Called when the page is left: streams and handles of the device are released.</summary>
-    public Task LeaveAsync() => IsImporting ? Task.CompletedTask : CloseSessionAsync();
+    /// <summary>
+    /// The page was left: what it was reading stops and the device is released, unless an import is going on. The page
+    /// itself is kept (NavigationCacheMode), so coming back shows the import with its progress and Cancel; it used to be a
+    /// new page, with no trace of the import and ready to start another one.
+    /// </summary>
+    public async Task LeaveAsync()
+    {
+        _left = true;
+        if (IsImporting) return;
+        _load.Cancel();
+        await CloseSessionAsync();
+        DeleteAfterImport = false; // the destructive choice is made again every time
+        HasResult = false;
+    }
 }

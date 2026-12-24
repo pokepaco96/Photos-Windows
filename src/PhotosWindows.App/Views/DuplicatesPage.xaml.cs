@@ -18,6 +18,8 @@ public sealed partial class DuplicatesPage : Page
 
     protected override async void OnNavigatedTo(NavigationEventArgs e) => await ViewModel.LoadAsync();
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => ViewModel.Leave();
+
     private void OnKeep(object sender, RoutedEventArgs e) => ViewModel.KeepCommand.Execute((sender as FrameworkElement)?.Tag as DuplicateCandidateViewModel);
 
     private void OnDismiss(object sender, RoutedEventArgs e) => ViewModel.DismissCommand.Execute((sender as FrameworkElement)?.Tag as DuplicateGroupViewModel);

@@ -173,7 +173,7 @@ public sealed class PeopleCoordinator(PeopleService people, IFaceModelManager mo
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, $"Face_{face.Id}");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, Loc.Format("People_FaceName", face.Id));
             grid.Items.Add(item);
-            _ = LoadFaceAsync(face.Id, image);
+            LoadFaceAsync(face.Id, image).Forget();
         }
 
         var cover = new Button { Content = Loc.Get("People_UseAsCover"), IsEnabled = false };

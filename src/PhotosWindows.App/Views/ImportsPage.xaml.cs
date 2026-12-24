@@ -18,5 +18,7 @@ public sealed partial class ImportsPage : Page
 
     protected override async void OnNavigatedTo(NavigationEventArgs e) => await ViewModel.LoadAsync();
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => ViewModel.Leave();
+
     private void OnResume(object sender, RoutedEventArgs e) => ViewModel.ResumeCommand.Execute((sender as FrameworkElement)?.Tag as ImportJobRow);
 }

@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;
@@ -44,6 +45,7 @@ public sealed partial class AlbumCardViewModel : ObservableObject
 public sealed partial class AlbumsViewModel(OrganizationService organization, NavigationService navigation, DialogService dialogs, ThumbnailService thumbnails, ImageLoader images) : ObservableObject
 {
     private IReadOnlyList<AlbumFolder> _folders = [];
+    private readonly LatestLoad _load = new();
 
     public ObservableCollection<AlbumCardViewModel> Items { get; } = [];
     public ObservableCollection<AlbumFolder> Breadcrumb { get; } = [];
@@ -55,10 +57,13 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
 
     public async Task LoadAsync(long? folderId = null)
     {
+        var ct = _load.Start();
         CurrentFolderId = folderId;
         IsInFolder = folderId is not null;
-        _folders = await organization.GetFoldersAsync(CancellationToken.None);
+        var folders = await organization.GetFoldersAsync(CancellationToken.None);
         var albums = await organization.GetAlbumsAsync(CancellationToken.None);
+        if (ct.IsCancellationRequested) return; // another folder was opened meanwhile, or the page was left
+        _folders = folders;
         Items.Clear();
         foreach (var f in _folders.Where(f => f.ParentId == folderId))
         {
@@ -70,7 +75,7 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
         {
             var card = new AlbumCardViewModel(a);
             Items.Add(card);
-            _ = LoadCoverAsync(card);
+            LoadCoverAsync(card, ct).Forget();
         }
 
         Breadcrumb.Clear();
@@ -87,12 +92,15 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
         IsEmpty = Items.Count == 0;
     }
 
-    private async Task LoadCoverAsync(AlbumCardViewModel card)
+    /// <summary>The page was left.</summary>
+    public void Leave() => _load.Cancel();
+
+    private async Task LoadCoverAsync(AlbumCardViewModel card, CancellationToken ct)
     {
         if (card.Album?.CoverAssetId is not { } cover) return;
-        var path = await thumbnails.GetOrCreateAsync(cover, ThumbnailSize.Small, CancellationToken.None);
+        var path = await thumbnails.GetOrCreateAsync(cover, ThumbnailSize.Small, ct);
         if (path is null) return;
-        card.Cover = await images.FromFileAsync(path, 400, CancellationToken.None);
+        card.Cover = await images.FromFileAsync(path, 400, ct);
         card.HasCover = card.Cover is not null;
     }
 

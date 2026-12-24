@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.ViewModels;
@@ -43,24 +44,40 @@ public sealed partial class ImportsViewModel(IImportJobRepository jobs, ImportCo
     partial void OnSelectedJobChanged(ImportJobRow? value)
     {
         OnPropertyChanged(nameof(SelectedJobItem));
-        _ = LoadItemsAsync();
+        LoadItemsAsync().OrTellUser();
     }
 
-    partial void OnProblemsOnlyChanged(bool value) => _ = LoadItemsAsync();
+    partial void OnProblemsOnlyChanged(bool value) => LoadItemsAsync().OrTellUser();
+
+    private readonly LatestLoad _load = new();
+    private readonly LatestLoad _loadItems = new();
+
+    /// <summary>The page was left.</summary>
+    public void Leave()
+    {
+        _load.Cancel();
+        _loadItems.Cancel();
+    }
 
     public async Task LoadAsync()
     {
+        var ct = _load.Start();
+        var found = await jobs.GetJobsAsync(100, CancellationToken.None);
+        if (ct.IsCancellationRequested) return;
         Jobs.Clear();
-        foreach (var j in await jobs.GetJobsAsync(100, CancellationToken.None)) Jobs.Add(new ImportJobRow(j));
+        foreach (var j in found) Jobs.Add(new ImportJobRow(j));
         IsEmpty = Jobs.Count == 0;
         SelectedJob = Jobs.FirstOrDefault();
     }
 
     private async Task LoadItemsAsync()
     {
+        // Choosing another import, or the filter, before the items arrived added those of both.
+        var ct = _loadItems.Start();
         Items.Clear();
         if (SelectedJob is null) return;
         var items = await jobs.GetItemsAsync(SelectedJob.Job.Id, null, CancellationToken.None);
+        if (ct.IsCancellationRequested) return;
         foreach (var i in items.Where(i => !ProblemsOnly || i.Status is ImportItemStatus.Failed or ImportItemStatus.Unsupported or ImportItemStatus.Skipped or ImportItemStatus.Duplicate))
         {
             Items.Add(new ImportItemRow(i));

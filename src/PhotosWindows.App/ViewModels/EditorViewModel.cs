@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Editing;
 using PhotosWindows.Domain;
 
@@ -26,6 +27,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
     private RasterImage? _source;
     private CancellationTokenSource? _renderCts;
     private bool _syncing;
+    private readonly LatestLoad _load = new();
 
     public IReadOnlyList<PresetItem> Presets { get; } = EditPresets.All.Select(p => new PresetItem(p.Name, Loc.Get("Preset_" + p.Name))).ToList();
 
@@ -85,13 +87,17 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
 
     public async Task LoadAsync(long assetId)
     {
+        var ct = _load.Start();
         IsLoading = true;
         try
         {
-            var asset = await assets.GetAsync(assetId, CancellationToken.None);
+            var asset = await assets.GetAsync(assetId, ct);
             FileName = asset?.FileName ?? string.Empty;
-            _session = await editing.StartSessionAsync(assetId, CancellationToken.None);
-            _source = await editing.LoadPreviewSourceAsync(assetId, PreviewSize, CancellationToken.None);
+            var session = await editing.StartSessionAsync(assetId, ct);
+            var source = await editing.LoadPreviewSourceAsync(assetId, PreviewSize, ct);
+            if (ct.IsCancellationRequested) return; // the page was left: do not keep the decoded photo
+            _session = session;
+            _source = source;
             if (_source is null)
             {
                 HasError = true;
@@ -102,10 +108,13 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
             SyncFromRecipe();
             await RenderAsync();
         }
-        catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException)
+        catch (OperationCanceledException)
         {
-            HasError = true;
-            ErrorMessage = ex is MediaDecodeException ? ex.Message : Loc.Get("Viewer_LoadFailed");
+            // The page was left.
+        }
+        catch (Exception ex) when (IsImageError(ex))
+        {
+            ShowError(ex);
         }
         finally
         {
@@ -113,9 +122,19 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
         }
     }
 
+    private static bool IsImageError(Exception ex) =>
+        ex is MediaDecodeException or IOException or UnauthorizedAccessException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException;
+
+    private void ShowError(Exception ex)
+    {
+        ErrorMessage = ex is MediaDecodeException ? ex.Message : Loc.Get(ex is OutOfMemoryException ? "Viewer_OutOfMemory" : "Viewer_LoadFailed");
+        HasError = true;
+    }
+
     /// <summary>The page was left: stop rendering and release the decoded photo.</summary>
     public void Leave()
     {
+        _load.Cancel();
         _renderCts?.Cancel();
         _source = null;
         Preview = null;
@@ -153,7 +172,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
         CanUndo = _session.CanUndo;
         CanRedo = _session.CanRedo;
         IsDirty = _session.IsDirty;
-        _ = RenderAsync();
+        RenderAsync().OrTellUser();
     }
 
     partial void OnExposureChanged(double value) => Apply(Current with { Exposure = value }, nameof(Exposure));
@@ -234,6 +253,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
                 Preview = await ImageLoader.FromBytesAsync(rendered.Encoded, 0);
                 PreviewPixelWidth = rendered.Width;
                 PreviewPixelHeight = rendered.Height;
+                HasError = false;
                 CropChanged?.Invoke(this, EventArgs.Empty);
             });
         }
@@ -241,20 +261,25 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
         {
             // superseded by a newer render
         }
+        catch (Exception ex) when (IsImageError(ex))
+        {
+            // On the page, not in a dialog: a slider asks for many renders in a row.
+            if (!cts.IsCancellationRequested) ShowError(ex);
+        }
     }
 
     public void SetComparing(bool comparing)
     {
         if (IsComparing == comparing) return;
         IsComparing = comparing;
-        _ = RenderAsync();
+        RenderAsync().OrTellUser();
     }
 
     [RelayCommand]
     private void ToggleCrop()
     {
         IsCropMode = !IsCropMode;
-        _ = RenderAsync();
+        RenderAsync().OrTellUser();
     }
 
     [RelayCommand]
@@ -291,7 +316,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
     {
         if (_session?.Undo() != true) return;
         SyncFromRecipe();
-        _ = RenderAsync();
+        RenderAsync().OrTellUser();
     }
 
     [RelayCommand]
@@ -299,7 +324,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
     {
         if (_session?.Redo() != true) return;
         SyncFromRecipe();
-        _ = RenderAsync();
+        RenderAsync().OrTellUser();
     }
 
     [RelayCommand]

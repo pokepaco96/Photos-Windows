@@ -132,7 +132,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     {
         _resizing?.Cancel();
         if ((int)value == _savedItemSize) return;
-        _ = SettleAsync((_resizing = new CancellationTokenSource()).Token);
+        SettleAsync((_resizing = new CancellationTokenSource()).Token).OrTellUser();
     }
 
     private async Task SettleAsync(CancellationToken ct)
@@ -149,7 +149,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         SaveItemSize();
         foreach (var item in _byId.Values)
         {
-            if (item.IsRealized && item.IsTooSmallFor(TilePixels)) _ = item.ReloadThumbnailAsync(_thumbnails, TilePixels);
+            if (item.IsRealized && item.IsTooSmallFor(TilePixels)) item.ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
         }
     }
 
@@ -172,7 +172,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     /// </summary>
     private void ReloadUnlessLoading()
     {
-        if (!_settingUp) _ = ReloadAsync();
+        if (!_settingUp) ReloadAsync().OrTellUser();
     }
 
     private bool _settingUp;
@@ -335,7 +335,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
         foreach (var row in rows)
         {
-            if (_byId[row.Id] is var item && item.Update(row) && item.IsRealized) _ = item.ReloadThumbnailAsync(_thumbnails, TilePixels);
+            if (_byId[row.Id] is var item && item.Update(row) && item.IsRealized) item.ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
         }
     }
 
@@ -463,7 +463,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     {
         // The tile gave up on this photo and is still on screen: show it now. Only clearing the "failed" mark left the
         // tile empty until it was scrolled away and back.
-        if (_byId.TryGetValue(assetId, out var item) && item.IsRealized && (item.ThumbnailFailed || item.IsOutdated)) _ = item.ReloadThumbnailAsync(_thumbnails, TilePixels);
+        if (_byId.TryGetValue(assetId, out var item) && item.IsRealized && (item.ThumbnailFailed || item.IsOutdated)) item.ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
     });
 
     public void Dispose()

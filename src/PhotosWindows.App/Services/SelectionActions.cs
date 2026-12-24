@@ -206,7 +206,7 @@ public sealed class SelectionActions(
                 failed == 0 ? Loc.Format("Export_Done", results.Count, folder) : Loc.Format("Export_DoneWithErrors", results.Count - failed, failed, results.First(r => r.Error is not null).Error),
                 failed == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
                 Loc.Get("Export_OpenFolder"),
-                () => _ = Windows.System.Launcher.LaunchFolderPathAsync(folder));
+                () => Windows.System.Launcher.LaunchFolderPathAsync(folder).AsTask().OrTellUser());
         });
     }
 

@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Memories;
 using PhotosWindows.Application.Thumbnails;
@@ -45,7 +46,7 @@ public sealed partial class MemoriesViewModel(
 {
     private readonly MemoryDescriber _describer = new(Loc.Get, CultureInfo.CurrentCulture);
     private string? _lastHiddenKey;
-    private int _loadVersion;
+    private readonly LatestLoad _load = new();
     private bool _initializing;
 
     public ObservableCollection<MemoryCardViewModel> Cards { get; } = [];
@@ -74,13 +75,13 @@ public sealed partial class MemoriesViewModel(
     {
         if (_initializing) return;
         settings.Save(settings.Load() with { MemoriesPreferFavorites = value });
-        _ = LoadAsync(false);
+        LoadAsync(false).OrTellUser();
     }
 
     /// <summary>Loads the memories. <paramref name="regenerate"/> recomputes them instead of using today's cached result.</summary>
     public async Task LoadAsync(bool regenerate)
     {
-        var version = ++_loadVersion;
+        var ct = _load.Start();
         if (Kinds.Count == 0)
         {
             _initializing = true;
@@ -96,26 +97,27 @@ public sealed partial class MemoriesViewModel(
         try
         {
             var result = await memories.GetAsync(regenerate, CancellationToken.None);
-            if (version != _loadVersion) return;
+            if (ct.IsCancellationRequested) return;
             Cards.Clear();
             foreach (var m in result.Memories) Cards.Add(new MemoryCardViewModel(m, _describer));
-            foreach (var card in Cards) _ = LoadCoverAsync(card);
+            foreach (var card in Cards) LoadCoverAsync(card, ct).Forget();
             IsEmpty = Cards.Count == 0;
             Summary = IsEmpty ? string.Empty : Loc.Format(result.PeopleUsed ? "Memories_SummaryPeople" : "Memories_Summary", Cards.Count, result.ItemsConsidered);
             if (IsEmpty)
             {
                 // Photos exist but none can be opened: say so instead of the generic "nothing yet".
                 var disconnected = result.ItemsConsidered == 0 && await assets.CountAsync(new AssetQuery(), CancellationToken.None) > 0;
+                if (ct.IsCancellationRequested) return;
                 (EmptyTitle, EmptyMessage) = disconnected
                     ? (Loc.Get("Memories_DisconnectedTitle"), Loc.Get("Memories_DisconnectedMessage"))
                     : (Loc.Get("Memories_EmptyTitle"), Loc.Get("Memories_EmptyMessage"));
             }
 
-            await LoadDecisionsAsync();
+            await LoadDecisionsAsync(ct);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Data.Common.DbException)
         {
-            if (version != _loadVersion) return;
+            if (ct.IsCancellationRequested) return;
             Cards.Clear();
             IsEmpty = false;
             HasError = true;
@@ -123,14 +125,20 @@ public sealed partial class MemoriesViewModel(
         }
         finally
         {
-            if (version == _loadVersion) IsLoading = false;
+            if (!ct.IsCancellationRequested) IsLoading = false;
         }
     }
 
-    private async Task LoadDecisionsAsync()
+    /// <summary>The page was left. It is kept, and loads again when the user comes back.</summary>
+    public void Leave() => _load.Cancel();
+
+    private async Task LoadDecisionsAsync(CancellationToken ct)
     {
+        var exclusions = await memories.GetExclusionsAsync(CancellationToken.None);
+        var hidden = await memories.GetHiddenAsync(CancellationToken.None);
+        if (ct.IsCancellationRequested) return; // two loads at once filled the list twice
         Decisions.Clear();
-        foreach (var e in await memories.GetExclusionsAsync(CancellationToken.None))
+        foreach (var e in exclusions)
         {
             var text = e.Kind is { } kind
                 ? Loc.Format("Memories_Decision_Kind", _describer.KindName(kind))
@@ -138,7 +146,7 @@ public sealed partial class MemoriesViewModel(
             Decisions.Add(new MemoryDecisionViewModel(text, e.Id, null));
         }
 
-        foreach (var h in await memories.GetHiddenAsync(CancellationToken.None))
+        foreach (var h in hidden)
         {
             Decisions.Add(new MemoryDecisionViewModel(Loc.Format("Memories_Decision_Hidden", _describer.KindName(h.Kind), _describer.DateRange(h.Start, h.End)), null, h.Key));
         }
@@ -147,10 +155,10 @@ public sealed partial class MemoriesViewModel(
         NoDecisions = !HasDecisions;
     }
 
-    private async Task LoadCoverAsync(MemoryCardViewModel card)
+    private async Task LoadCoverAsync(MemoryCardViewModel card, CancellationToken ct)
     {
-        var path = await thumbnails.GetOrCreateAsync(card.Memory.CoverAssetId, ThumbnailSize.Large, CancellationToken.None);
-        if (path is not null) card.Cover = await images.FromFileAsync(path, 720, CancellationToken.None);
+        var path = await thumbnails.GetOrCreateAsync(card.Memory.CoverAssetId, ThumbnailSize.Large, ct);
+        if (path is not null) card.Cover = await images.FromFileAsync(path, 720, ct);
     }
 
     [RelayCommand]
@@ -229,7 +237,7 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
 {
     private IReadOnlyList<long> _ids = [];
     private SlideshowState _state = new(0);
-    private int _loadVersion;
+    private readonly LatestLoad _load = new();
 
     [ObservableProperty] public partial ImageSource? Image { get; set; }
     [ObservableProperty] public partial string Title { get; set; } = string.Empty;
@@ -291,14 +299,25 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
         PositionText = Loc.Format("Slideshow_Position", position, total);
     }
 
+    /// <summary>The page was left.</summary>
+    public void Leave() => _load.Cancel();
+
     private async Task ShowAsync()
     {
         Sync();
         if (_ids.Count == 0) return;
-        var version = ++_loadVersion;
-        var path = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, CancellationToken.None);
-        if (version != _loadVersion) return;
+        var ct = _load.Start();
+        string? path;
+        try
+        {
+            path = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // another photo was asked for, or the slideshow was closed
+        }
+
         // A file that can no longer be decoded keeps the previous picture; the position still advances.
-        if (path is not null && await images.FromFileAsync(path, 0, CancellationToken.None) is { } bitmap && version == _loadVersion) Image = bitmap;
+        if (path is not null && await images.FromFileAsync(path, 0, CancellationToken.None) is { } bitmap && !ct.IsCancellationRequested) Image = bitmap;
     }
 }

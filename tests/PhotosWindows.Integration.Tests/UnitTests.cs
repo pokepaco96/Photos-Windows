@@ -201,3 +201,45 @@ public class PlannerAndSessionTests
         Assert.Null(JpegMetadataWriter.BuildXmp(new ExportMetadata(null, CameraInfo.Empty, null, 1, 1, null, null, [], 0)));
     }
 }
+
+public class LatestLoadTests
+{
+    [Fact]
+    public async Task Only_the_last_of_several_quick_loads_fills_the_page()
+    {
+        var load = new LatestLoad();
+        var shown = new List<string>();
+        var answers = new Dictionary<string, TaskCompletionSource>();
+
+        async Task ShowAsync(string folder)
+        {
+            var ct = load.Start();
+            answers[folder] = new TaskCompletionSource();
+            shown.Clear();
+            await answers[folder].Task;
+            if (ct.IsCancellationRequested) return;
+            shown.Add(folder);
+        }
+
+        Task[] all = [ShowAsync("a"), ShowAsync("b"), ShowAsync("c")];
+        // The slowest answer comes from the first one asked for: without the token the page ended with all three.
+        answers["c"].SetResult();
+        answers["b"].SetResult();
+        answers["a"].SetResult();
+        await Task.WhenAll(all);
+        Assert.Equal(["c"], shown);
+    }
+
+    [Fact]
+    public void Leaving_the_page_cancels_the_load_and_the_next_one_starts_clean()
+    {
+        var load = new LatestLoad();
+        var first = load.Start();
+        load.Cancel();
+        Assert.True(first.IsCancellationRequested);
+        load.Cancel(); // twice is harmless
+        var second = load.Start();
+        Assert.False(second.IsCancellationRequested);
+        Assert.True(first.IsCancellationRequested);
+    }
+}

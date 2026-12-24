@@ -18,6 +18,8 @@ public sealed partial class AlbumsPage : Page
 
     protected override async void OnNavigatedTo(NavigationEventArgs e) => await ViewModel.LoadAsync();
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => ViewModel.Leave();
+
     private async void OnItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is AlbumCardViewModel card) await ViewModel.OpenAsync(card);

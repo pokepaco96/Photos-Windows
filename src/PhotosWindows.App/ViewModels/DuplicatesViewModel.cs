@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Duplicates;
 using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;
@@ -47,14 +48,14 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
     [ObservableProperty] public partial bool IsLoading { get; set; }
     [ObservableProperty] public partial bool IsEmpty { get; set; }
 
-    partial void OnIncludeSimilarChanged(bool value) => _ = LoadAsync();
+    partial void OnIncludeSimilarChanged(bool value) => LoadAsync().OrTellUser();
 
-    private int _loadVersion;
+    private readonly LatestLoad _load = new();
 
     public async Task LoadAsync()
     {
         // Switching "include similar" twice in a row ran two searches that both added their groups to the page.
-        var version = ++_loadVersion;
+        var ct = _load.Start();
         var similar = IncludeSimilar;
         IsLoading = true;
         try
@@ -66,27 +67,30 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
                 var originals = (await assets.GetFilesOfAsync(ids, CancellationToken.None)).Where(f => f.Role == FileRole.Original).ToLookup(f => f.AssetId);
                 return (groups, ids.ToDictionary(id => id, id => originals[id].FirstOrDefault()));
             });
-            if (version != _loadVersion) return;
+            if (ct.IsCancellationRequested) return;
             Groups.Clear();
             foreach (var g in found)
             {
                 var vm = new DuplicateGroupViewModel(g, f => f is null || context.Current is null ? string.Empty : context.Current.Resolve(f), files);
                 Groups.Add(vm);
-                foreach (var c in vm.Candidates) _ = LoadThumbAsync(c);
+                foreach (var c in vm.Candidates) LoadThumbAsync(c, ct).Forget();
             }
 
             IsEmpty = Groups.Count == 0;
         }
         finally
         {
-            if (version == _loadVersion) IsLoading = false;
+            if (!ct.IsCancellationRequested) IsLoading = false;
         }
     }
 
-    private async Task LoadThumbAsync(DuplicateCandidateViewModel c)
+    /// <summary>The page was left: the search and its thumbnails stop.</summary>
+    public void Leave() => _load.Cancel();
+
+    private async Task LoadThumbAsync(DuplicateCandidateViewModel c, CancellationToken ct)
     {
-        var path = await thumbnails.GetOrCreateAsync(c.Asset.Id, ThumbnailSize.Small, CancellationToken.None);
-        if (path is not null) c.Thumbnail = await images.FromFileAsync(path, 360, CancellationToken.None);
+        var path = await thumbnails.GetOrCreateAsync(c.Asset.Id, ThumbnailSize.Small, ct);
+        if (path is not null) c.Thumbnail = await images.FromFileAsync(path, 360, ct);
     }
 
     [RelayCommand]

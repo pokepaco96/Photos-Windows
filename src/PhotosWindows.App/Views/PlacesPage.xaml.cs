@@ -45,6 +45,8 @@ public sealed partial class PlacesPage : Page
         Invalidate();
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => ViewModel.Leave();
+
     private int MapWidth => Math.Max(1, (int)MapHost.ActualWidth);
     private int MapHeight => Math.Max(1, (int)MapHost.ActualHeight);
 
@@ -65,7 +67,7 @@ public sealed partial class PlacesPage : Page
         }
 
         PlaceClusters(CurrentView());
-        _ = RenderAsync();
+        RenderAsync().Forget();
     }
 
     /// <summary>Renders the basemap; while a frame is being drawn further requests collapse into one.</summary>
@@ -286,7 +288,7 @@ public sealed partial class PlacesPage : Page
             return;
         }
 
-        _ = ViewModel.LoadTrayThumbnailAsync(item);
+        ViewModel.LoadTrayThumbnailAsync(item).Forget();
     }
 
     private void OnTraySelectionChanged(object sender, SelectionChangedEventArgs e) => OpenPhotoButton.IsEnabled = TrayGrid.SelectedItem is not null;

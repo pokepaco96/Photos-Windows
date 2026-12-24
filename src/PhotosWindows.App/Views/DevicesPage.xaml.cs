@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
 
 namespace PhotosWindows.App.Views;
@@ -32,7 +33,8 @@ public sealed partial class DevicesPage : Page
         if (args.Item is not DeviceItemViewModel item) return;
         AutomationProperties.SetName(args.ItemContainer, item.AutomationName);
         AutomationProperties.SetAutomationId(args.ItemContainer, "DeviceTile_" + item.Item.FolderId + "/" + item.Name);
-        if (!args.InRecycleQueue) _ = ViewModel.LoadThumbnailAsync(item);
+        if (args.InRecycleQueue) item.Hide();
+        else ViewModel.LoadThumbnailAsync(item).Forget();
     }
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => PublishSelection();

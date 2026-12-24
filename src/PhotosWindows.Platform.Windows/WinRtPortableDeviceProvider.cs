@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Devices;
@@ -81,7 +82,8 @@ public sealed class WinRtPortableDeviceProvider(ILogger<WinRtPortableDeviceProvi
 
     private sealed class Session(PortableDevice device, StorageFolder root) : IPortableDeviceSession
     {
-        private readonly Dictionary<string, (StorageFolder Folder, string FolderId, string Name)> _objects = new(StringComparer.Ordinal);
+        /// <summary>Read by thumbnails and previews while a listing fills it or closing the device empties it.</summary>
+        private readonly ConcurrentDictionary<string, (StorageFolder Folder, string FolderId, string Name)> _objects = new(StringComparer.Ordinal);
 
         public PortableDevice Device { get; } = device;
 
@@ -203,7 +205,9 @@ public sealed class WinRtPortableDeviceProvider(ILogger<WinRtPortableDeviceProvi
             }
             catch (Exception ex) when (IsDeviceError(ex))
             {
-                return null; // a missing preview is not an error
+                // A missing preview is not an error; a phone that is no longer there is.
+                if (!cancellationToken.IsCancellationRequested && await ProbeAsync(Device.Id).ConfigureAwait(false) == DeviceAccess.NoAccess) throw new DeviceUnavailableException("The device was disconnected.", ex);
+                return null;
             }
         }
 

@@ -212,7 +212,7 @@ public sealed partial class LibraryPage : Page
         }
         else
         {
-            _ = ViewModel.LoadTileAsync(item);
+            ViewModel.LoadTileAsync(item).Forget();
         }
     }
 

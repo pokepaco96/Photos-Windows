@@ -47,10 +47,16 @@ public sealed class NavigationService
 
     public Type? CurrentPage => _frame?.Content?.GetType();
 
+    public LivePages LivePages { get; } = new();
+
     public void Attach(Frame frame)
     {
         _frame = frame;
-        _frame.Navigated += (_, e) => Navigated?.Invoke(this, (e.SourcePageType, e.Parameter));
+        _frame.Navigated += (_, e) =>
+        {
+            if (e.Content is not null) LivePages.Add(e.Content);
+            Navigated?.Invoke(this, (e.SourcePageType, e.Parameter));
+        };
     }
 
     public void ToLibrary(LibraryNavigation target) => Navigate(typeof(LibraryPage), target);

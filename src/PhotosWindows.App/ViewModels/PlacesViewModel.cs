@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Application.Places;
@@ -63,7 +64,9 @@ public sealed partial class PlacesViewModel(
 {
     private PlacesSnapshot? _snapshot;
     private bool _restoring;
-    private int _loadVersion;
+    private readonly LatestLoad _activation = new();
+    private readonly LatestLoad _load = new();
+    private readonly LatestLoad _tray = new();
     private string? _selectedKey;
     private bool _refit;
     private bool _syncingYear;
@@ -182,22 +185,31 @@ public sealed partial class PlacesViewModel(
     {
         HasSelection = value is not null;
         _selectedKey = value?.Key;
-        _ = LoadTrayAsync(value);
+        LoadTrayAsync(value).OrTellUser();
         MapInvalidated?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Called on every navigation to the page: restores preferences once, then reloads data (cheap).</summary>
     public async Task ActivateAsync()
     {
-        await RefreshChoicesAsync();
-        await LoadAsync();
+        var ct = _activation.Start();
+        await RefreshChoicesAsync(ct);
+        if (!ct.IsCancellationRequested) await LoadAsync();
+    }
+
+    /// <summary>The page was left. It is kept, and loads again when the user comes back.</summary>
+    public void Leave()
+    {
+        _activation.Cancel();
+        _load.Cancel();
+        _tray.Cancel();
     }
 
     /// <summary>
     /// Refreshes the album and year choices (they change with imports and album edits), then applies the saved
     /// preferences the first time, or re-selects the current choices afterwards.
     /// </summary>
-    private async Task RefreshChoicesAsync()
+    private async Task RefreshChoicesAsync(CancellationToken ct)
     {
         var prefs = _restored ? null : settings.Load().Places;
         var albumId = prefs?.AlbumId ?? SelectedAlbum?.Id;
@@ -206,6 +218,7 @@ public sealed partial class PlacesViewModel(
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         var all = await Task.Run(() => places.LoadAsync(new PlacesFilter(), CancellationToken.None));
+        if (ct.IsCancellationRequested) return;
 
         _restoring = true;
         try
@@ -254,7 +267,7 @@ public sealed partial class PlacesViewModel(
         if (_restoring) return;
         _refit = true; // new filters: frame the photos they select
         SavePreferences();
-        _ = LoadAsync();
+        LoadAsync().OrTellUser();
     }
 
     private void SavePreferences()
@@ -279,15 +292,15 @@ public sealed partial class PlacesViewModel(
 
     public async Task LoadAsync()
     {
-        var version = ++_loadVersion;
+        var ct = _load.Start();
         IsLoading = true;
         try
         {
             var filter = CurrentFilter();
             var snapshot = await Task.Run(() => places.LoadAsync(filter, CancellationToken.None));
-            if (version != _loadVersion) return; // a newer filter change superseded this load
+            if (ct.IsCancellationRequested) return; // a newer filter change superseded this load
             var groups = await Task.Run(() => snapshot.ListGroups());
-            if (version != _loadVersion) return;
+            if (ct.IsCancellationRequested) return;
             _snapshot = snapshot;
             HasFilters = !filter.IsEmpty;
             HasPoints = snapshot.Points.Count > 0;
@@ -301,14 +314,14 @@ public sealed partial class PlacesViewModel(
 
             Groups.Clear();
             foreach (var g in groups) Groups.Add(new PlaceGroupViewModel(g));
-            foreach (var g in Groups.Take(60)) _ = LoadCoverAsync(g);
+            foreach (var g in Groups.Take(60)) LoadCoverAsync(g, ct).Forget();
 
             UpdateMode();
             RestoreSelection();
         }
         finally
         {
-            if (version == _loadVersion) IsLoading = false;
+            if (!ct.IsCancellationRequested) IsLoading = false;
         }
     }
 
@@ -414,18 +427,19 @@ public sealed partial class PlacesViewModel(
 
     private async Task LoadTrayAsync(PlaceGroupViewModel? group)
     {
+        var ct = _tray.Start();
         Tray.Clear();
         if (group is null) return;
         var summaries = await assets.QueryAsync(new AssetQuery { Ids = group.Cluster.AssetIds, Sort = AssetSort.CaptureDateDescending }, CancellationToken.None);
-        if (!ReferenceEquals(group, Selected)) return;
+        if (ct.IsCancellationRequested) return;
         foreach (var s in summaries) Tray.Add(new AssetItemViewModel(s));
     }
 
     public Task LoadTrayThumbnailAsync(AssetItemViewModel item) => item.LoadThumbnailAsync(thumbnails, 240);
 
-    private async Task LoadCoverAsync(PlaceGroupViewModel group)
+    private async Task LoadCoverAsync(PlaceGroupViewModel group, CancellationToken ct)
     {
-        var path = await thumbnails.GetOrCreateAsync(group.Cluster.CoverAssetId, ThumbnailSize.Small, CancellationToken.None);
-        if (path is not null) group.Cover = await images.FromFileAsync(path, 160, CancellationToken.None);
+        var path = await thumbnails.GetOrCreateAsync(group.Cluster.CoverAssetId, ThumbnailSize.Small, ct);
+        if (path is not null) group.Cover = await images.FromFileAsync(path, 160, ct);
     }
 }

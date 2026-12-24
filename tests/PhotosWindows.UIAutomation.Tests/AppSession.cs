@@ -31,7 +31,17 @@ public sealed class AppSession : IDisposable
 
     public FlaUI.Core.Application App { get; }
 
-    public Window MainWindow { get; private set; }
+    public Window MainWindow
+    {
+        get;
+        private set
+        {
+            field = value;
+            _mainHandle = value.Properties.NativeWindowHandle.ValueOrDefault;
+        }
+    }
+
+    private nint _mainHandle;
 
     public UIA3Automation Automation => _automation;
 
@@ -79,21 +89,46 @@ public sealed class AppSession : IDisposable
     // ---------------- Finding ----------------
 
     /// <summary>All top-level windows of the app process (main window, popups, flyouts, OS file dialogs).</summary>
+    /// <remarks>
+    /// Listed by Windows, not through UI Automation: FlaUI's GetAllTopLevelWindows asks every window of the desktop, whatever
+    /// app it belongs to, and took up to 2 s for each search of an element. It was most of the time of the whole suite.
+    /// </remarks>
     public IEnumerable<AutomationElement> Roots()
     {
-        AutomationElement[] windows;
-        try
+        var handles = new List<nint>();
+        _ = EnumWindows((handle, extra) =>
         {
-            windows = App.GetAllTopLevelWindows(_automation);
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-        {
-            windows = [];
-        }
-
+            _ = GetWindowThreadProcessId(handle, out var process);
+            if (process == App.ProcessId && IsWindowVisible(handle)) handles.Add(handle);
+            return true;
+        }, 0);
         // Main window first; popups (flyouts, dialogs) after.
-        return windows.OrderBy(w => w.Properties.NativeWindowHandle.ValueOrDefault == MainWindow.Properties.NativeWindowHandle.ValueOrDefault ? 0 : 1);
+        foreach (var handle in handles.OrderBy(h => h == _mainHandle ? 0 : 1))
+        {
+            AutomationElement? window = null;
+            try
+            {
+                window = _automation.FromHandle(handle);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or TimeoutException)
+            {
+                // It closed meanwhile.
+            }
+
+            if (window is not null) yield return window;
+        }
     }
+
+    private delegate bool WindowVisitor(nint window, nint extra);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnumWindows(WindowVisitor visitor, nint extra);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out int process);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
 
     public AutomationElement? TryFind(Func<ConditionFactory, ConditionBase> condition)
     {

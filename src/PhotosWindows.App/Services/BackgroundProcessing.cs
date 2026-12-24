@@ -17,10 +17,11 @@ public sealed class BackgroundProcessing : IDisposable
     private readonly ILogger<BackgroundProcessing> _logger;
     private readonly ThumbnailProgress _progress;
     private readonly UiThread _ui;
+    private readonly NavigationService _navigation;
     private readonly SemaphoreSlim _signal = new(0, int.MaxValue);
     private CancellationTokenSource? _cts;
 
-    public BackgroundProcessing(ThumbnailService thumbnails, ImportService import, ILibraryContext context, IAssetRepository assets, ThumbnailProgress progress, UiThread ui,
+    public BackgroundProcessing(ThumbnailService thumbnails, ImportService import, ILibraryContext context, IAssetRepository assets, ThumbnailProgress progress, UiThread ui, NavigationService navigation,
         ILogger<BackgroundProcessing> logger)
     {
         _thumbnails = thumbnails;
@@ -28,6 +29,7 @@ public sealed class BackgroundProcessing : IDisposable
         _assets = assets;
         _progress = progress;
         _ui = ui;
+        _navigation = navigation;
         _logger = logger;
         context.LibraryChanged += (_, library) =>
         {
@@ -43,9 +45,9 @@ public sealed class BackgroundProcessing : IDisposable
     {
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
-        _ = Task.Run(() => RunAsync(token), token);
-        _ = Task.Run(() => HeartbeatAsync(token), token);
-        _ = Task.Run(() => ProgressAsync(token), token);
+        Task.Run(() => RunAsync(token), token).Forget();
+        Task.Run(() => HeartbeatAsync(token), token).Forget();
+        Task.Run(() => ProgressAsync(token), token).Forget();
     }
 
     /// <summary>Every 3 s while the library is open: pending thumbnails → the pane's progress bar and time left.</summary>
@@ -104,11 +106,11 @@ public sealed class BackgroundProcessing : IDisposable
                     ThreadPool.GetAvailableThreads(out var freeWorkers, out _);
                     ThreadPool.GetMaxThreads(out var maxWorkers, out _);
                     _logger.LogInformation(
-                        "Heartbeat: pendingThumbs={Pending} unhashed={Unhashed} import={Import} | {Stats} | decodes {Decodes} | cpuMs={Cpu} wsMiB={Ws} privateMiB={Private} gcHeapMiB={Heap} threads={Threads} handles={Handles} gen2={Gen2} allocMiB={Alloc} poolBusy={PoolBusy} pending={PoolPending}",
+                        "Heartbeat: pendingThumbs={Pending} unhashed={Unhashed} import={Import} | {Stats} | decodes {Decodes} | cpuMs={Cpu} wsMiB={Ws} privateMiB={Private} gcHeapMiB={Heap} threads={Threads} handles={Handles} gen2={Gen2} allocMiB={Alloc} poolBusy={PoolBusy} pending={PoolPending} pages=[{Pages}]",
                         pending, unhashed, _import.IsRunning, _thumbnails.Stats, DecodeActivity.Snapshot(),
                         (long)process.TotalProcessorTime.TotalMilliseconds, process.WorkingSet64 >> 20, process.PrivateMemorySize64 >> 20,
                         GC.GetTotalMemory(false) >> 20, process.Threads.Count, process.HandleCount, GC.CollectionCount(2), GC.GetTotalAllocatedBytes() >> 20,
-                        maxWorkers - freeWorkers, ThreadPool.PendingWorkItemCount);
+                        maxWorkers - freeWorkers, ThreadPool.PendingWorkItemCount, _navigation.LivePages);
                     _logger.LogInformation("Work: {Work}", work);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

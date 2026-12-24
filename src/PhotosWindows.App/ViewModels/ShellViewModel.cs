@@ -40,10 +40,10 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             HasLibrary = library is not null;
             LibraryName = library?.Name ?? string.Empty;
-            _ = RefreshPeopleAsync();
+            RefreshPeopleAsync().Forget();
         });
-        people.People.Changed += (_, _) => _ui.Post(() => _ = RefreshPeopleAsync());
-        people.Models.Changed += (_, _) => _ui.Post(() => _ = RefreshPeopleAsync());
+        people.People.Changed += (_, _) => _ui.Post(() => RefreshPeopleAsync().Forget());
+        people.Models.Changed += (_, _) => _ui.Post(() => RefreshPeopleAsync().Forget());
     }
 
     public ActivityCenter Activity { get; }
@@ -82,7 +82,7 @@ public sealed partial class ShellViewModel : ObservableObject
         try
         {
             await _libraries.OpenAsync(last, CancellationToken.None);
-            _ = Task.Run(_devices.CleanStaging); // what a crash while importing from a phone may have left
+            Task.Run(_devices.CleanStaging).Forget(); // what a crash while importing from a phone may have left
             _navigation.ToLibrary(LibraryNavigation.AllPhotos);
             _navigation.ClearHistory();
         }
