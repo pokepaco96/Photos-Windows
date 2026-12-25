@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml.Controls;
+using PhotosWindows.Application.Common;
 
 namespace PhotosWindows.App.Services;
 
@@ -54,35 +55,13 @@ public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> 
         Severity = InfoBarSeverity.Informational;
         HasAction = false;
         var run = ++_run;
-        // Coalesced: workers only store the latest report; at most one dispatch to the UI thread is pending at a time,
-        // so a burst of reports can never queue thousands of callbacks behind user input.
-        ActivityProgress? latest = null;
-        var gate = new Lock();
-        var pending = false;
-        var progress = new InlineProgress<ActivityProgress>(p =>
+        var progress = new LatestProgress<ActivityProgress>(ui.Post, p =>
         {
-            lock (gate)
-            {
-                latest = p;
-                if (pending) return;
-                pending = true;
-            }
-
-            ui.Post(() =>
-            {
-                ActivityProgress? value;
-                lock (gate)
-                {
-                    value = latest;
-                    pending = false;
-                }
-
-                // A report can be delivered after the run finished; it must not overwrite the outcome (UI run #10).
-                if (value is not { } v || run != _run || !IsBusy) return;
-                Message = v.Message;
-                IsIndeterminate = v.Fraction is null;
-                Percent = (v.Fraction ?? 0) * 100;
-            });
+            // A report can be delivered after the run finished; it must not overwrite the outcome (UI run #10).
+            if (run != _run || !IsBusy) return;
+            Message = p.Message;
+            IsIndeterminate = p.Fraction is null;
+            Percent = (p.Fraction ?? 0) * 100;
         });
 
         ActivityOutcome outcome;

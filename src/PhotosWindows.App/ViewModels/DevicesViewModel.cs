@@ -358,11 +358,11 @@ public sealed partial class DevicesViewModel(
         Progress = 0;
         _cts = new CancellationTokenSource();
         var ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        var progress = new InlineProgress<PhoneImportProgress>(p => ui.TryEnqueue(() =>
+        var progress = new LatestProgress<PhoneImportProgress>(show => ui.TryEnqueue(() => show()), p =>
         {
             Progress = p.Total > 0 ? 100.0 * p.Done / p.Total : 0;
             ProgressText = Loc.Format("Devices_Stage_" + p.Stage, p.Done, p.Total, p.CurrentName);
-        }));
+        });
         try
         {
             var token = _cts.Token;

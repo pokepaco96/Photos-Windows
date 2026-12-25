@@ -356,8 +356,8 @@ public sealed class PhoneImportCoordinator
                     total += read;
                 }
 
-                await output.FlushAsync(ct).ConfigureAwait(false);
-                output.Flush(flushToDisk: true);
+                // Not forced to the disk: this copy is only a step. The original is still on the device, and nothing is deleted
+                // from it until the library's own file, which is forced to the disk, has been read again and matches.
             }
 
             // A stream that ended early is not the file: never stored, never a reason to delete anything.

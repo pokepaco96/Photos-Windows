@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Backup;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
 
 namespace PhotosWindows.App.ViewModels;
@@ -95,7 +96,7 @@ public sealed partial class BackupViewModel(
         if (folder is null) return;
         Destination = folder;
         HasDestination = true;
-        settings.Save(settings.Load() with { OriginalsBackupDestination = folder });
+        settings.Update(s => s with { OriginalsBackupDestination = folder });
         await AnalyzeAsync();
     }
 
@@ -211,27 +212,21 @@ public sealed partial class BackupViewModel(
         _cts = new CancellationTokenSource();
         var started = DateTime.UtcNow;
         var ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        var last = DateTime.MinValue;
-        var progress = new InlineProgress<OriginalsProgress>(p =>
+        var progress = new LatestProgress<OriginalsProgress>(show => ui.TryEnqueue(() => show()), p =>
         {
-            // The copy runs on a background thread: marshal to the UI and do not flood it.
-            var now = DateTime.UtcNow;
-            if (p.FilesDone < p.FilesTotal && (now - last).TotalMilliseconds < 120) return;
-            last = now;
-            ui.TryEnqueue(() =>
+            Progress = p.BytesTotal > 0 ? Math.Min(100, 100.0 * p.BytesDone / p.BytesTotal) : 0;
+            var seconds = Math.Max(1, (DateTime.UtcNow - started).TotalSeconds);
+            var rate = p.BytesDone / seconds;
+            var text = Loc.Format("Backup_Progress", p.FilesDone, p.FilesTotal, SelectionActions.FormatBytes(p.BytesDone), SelectionActions.FormatBytes(p.BytesTotal),
+                SelectionActions.FormatBytes((long)rate));
+            // An estimate only after a few seconds of copying, so the first file does not decide it.
+            if (seconds >= 3 && rate > 0 && p.BytesDone < p.BytesTotal)
             {
-                Progress = p.BytesTotal > 0 ? Math.Min(100, 100.0 * p.BytesDone / p.BytesTotal) : 0;
-                var seconds = Math.Max(1, (now - started).TotalSeconds);
-                var rate = p.BytesDone / seconds;
-                ProgressText = Loc.Format("Backup_Progress", p.FilesDone, p.FilesTotal, SelectionActions.FormatBytes(p.BytesDone), SelectionActions.FormatBytes(p.BytesTotal),
-                    SelectionActions.FormatBytes((long)rate));
-                // An estimate only after a few seconds of copying, so the first file does not decide it.
-                if (seconds >= 3 && rate > 0 && p.BytesDone < p.BytesTotal)
-                {
-                    ProgressText += " · " + Loc.Format("Backup_Remaining", FormatDuration(TimeSpan.FromSeconds((p.BytesTotal - p.BytesDone) / rate)));
-                }
-            });
-        });
+                text += " · " + Loc.Format("Backup_Remaining", FormatDuration(TimeSpan.FromSeconds((p.BytesTotal - p.BytesDone) / rate)));
+            }
+
+            ProgressText = text;
+        }, TimeSpan.FromMilliseconds(120));
 
         try
         {
@@ -280,11 +275,9 @@ public sealed partial class BackupViewModel(
         foreach (var i in r.Issues.Take(200)) Problems.Add($"{i.OriginalName} — {Loc.Get("Backup_Issue_" + i.Kind)}");
         HasProblems = Problems.Count > 0;
 
-        var s = settings.Load();
         var entry = new OriginalsBackupHistoryEntry(DateTime.UtcNow, r.Folder, r.FilesCopied + r.FilesAlreadyPresent, r.Bytes, r.Status.ToString());
-        s = s with { OriginalsBackupHistory = s.OriginalsBackupHistory.Prepend(entry).Take(10).ToList() };
-        settings.Save(s);
-        LoadHistory(s);
+        settings.Update(s => s with { OriginalsBackupHistory = s.OriginalsBackupHistory.Prepend(entry).Take(10).ToList() });
+        LoadHistory(settings.Load());
     }
 
     private void Show(string title, string message, Microsoft.UI.Xaml.Controls.InfoBarSeverity severity, string? folder)
