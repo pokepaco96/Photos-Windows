@@ -871,4 +871,106 @@
   <data name="SmartError_TooLong" xml:space="preserve"><value>el valor es demasiado largo.</value></data>
   <data name="Viewer_ActualSize.Label" xml:space="preserve"><value>Tamaño real (100 %)</value></data>
   <data name="Viewer_DetailShown" xml:space="preserve"><value>Detalle al {0} %</value></data>
+  <data name="Undo_Button.Content" xml:space="preserve"><value>Deshacer</value></data>
+  <data name="Undo_Button.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Deshacer (Ctrl+Z)</value></data>
+  <data name="Undo_Close.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Cerrar</value></data>
+  <data name="Undo_Close.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Cerrar</value></data>
+  <data name="Undo_Done" xml:space="preserve"><value>Deshecho: {0}</value></data>
+  <data name="Undo_Empty" xml:space="preserve"><value>No hay nada que deshacer</value></data>
+  <data name="Undo_NoLongerPossible" xml:space="preserve"><value>Ese cambio ya no se puede deshacer</value></data>
+  <data name="Undo_Failed" xml:space="preserve"><value>No se pudo deshacer</value></data>
+  <data name="Undo_ReorderAlbum" xml:space="preserve"><value>Orden del álbum cambiado</value></data>
+  <data name="Undo_Favorite_One" xml:space="preserve"><value>1 elemento añadido a Favoritos</value></data>
+  <data name="Undo_Favorite_Many" xml:space="preserve"><value>{0} elementos añadidos a Favoritos</value></data>
+  <data name="Undo_Unfavorite_One" xml:space="preserve"><value>1 elemento quitado de Favoritos</value></data>
+  <data name="Undo_Unfavorite_Many" xml:space="preserve"><value>{0} elementos quitados de Favoritos</value></data>
+  <data name="Undo_Hide_One" xml:space="preserve"><value>1 elemento ocultado</value></data>
+  <data name="Undo_Hide_Many" xml:space="preserve"><value>{0} elementos ocultados</value></data>
+  <data name="Undo_Unhide_One" xml:space="preserve"><value>1 elemento visible de nuevo</value></data>
+  <data name="Undo_Unhide_Many" xml:space="preserve"><value>{0} elementos visibles de nuevo</value></data>
+  <data name="Undo_Trash_One" xml:space="preserve"><value>1 elemento movido a Eliminados recientemente</value></data>
+  <data name="Undo_Trash_Many" xml:space="preserve"><value>{0} elementos movidos a Eliminados recientemente</value></data>
+  <data name="Undo_Restore_One" xml:space="preserve"><value>1 elemento recuperado</value></data>
+  <data name="Undo_Restore_Many" xml:space="preserve"><value>{0} elementos recuperados</value></data>
+  <data name="Undo_AddToAlbum_One" xml:space="preserve"><value>1 elemento añadido al álbum</value></data>
+  <data name="Undo_AddToAlbum_Many" xml:space="preserve"><value>{0} elementos añadidos al álbum</value></data>
+  <data name="Undo_RemoveFromAlbum_One" xml:space="preserve"><value>1 elemento quitado del álbum</value></data>
+  <data name="Undo_RemoveFromAlbum_Many" xml:space="preserve"><value>{0} elementos quitados del álbum</value></data>
+  <data name="Settings_ThemeSystem.Content" xml:space="preserve"><value>El de Windows</value></data>
+  <data name="Settings_ThemeLight.Content" xml:space="preserve"><value>Claro</value></data>
+  <data name="Settings_ThemeDark.Content" xml:space="preserve"><value>Oscuro</value></data>
+  <data name="Settings_Order.Header" xml:space="preserve"><value>Orden de la biblioteca</value></data>
+  <data name="Settings_OrderNewest.Content" xml:space="preserve"><value>Primero las más recientes</value></data>
+  <data name="Settings_OrderOldest.Content" xml:space="preserve"><value>Primero las más antiguas</value></data>
+  <data name="Settings_OrderAdded.Content" xml:space="preserve"><value>Primero las últimas añadidas</value></data>
+  <data name="Settings_OrderName.Content" xml:space="preserve"><value>Por nombre de archivo</value></data>
+  <data name="Settings_SlideshowSeconds.Header" xml:space="preserve"><value>Segundos por foto en las presentaciones</value></data>
+  <data name="Settings_BackgroundWork.Header" xml:space="preserve"><value>Trabajo en segundo plano (miniaturas e importaciones)</value></data>
+  <data name="Settings_BackgroundWorkAuto.Content" xml:space="preserve"><value>Automático: más rápido cuando no usas el PC</value></data>
+  <data name="Settings_BackgroundWorkHalf.Content" xml:space="preserve"><value>Reducido</value></data>
+  <data name="Settings_BackgroundWorkLeast.Content" xml:space="preserve"><value>Mínimo: una foto cada vez</value></data>
+  <data name="Settings_BackgroundWorkHelp.Text" xml:space="preserve"><value>Las miniaturas siguen este ajuste a partir de la próxima vez que abras Photos Windows.</value></data>
+  <data name="Library_GroupHeader.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Seleccionar todas estas fotos (con Ctrl, añadirlas o quitarlas)</value></data>
+  <data name="Edit_Straighten.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Enderezar</value></data>
+  <data name="Edit_Exposure.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Exposición</value></data>
+  <data name="Edit_Brightness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brillo</value></data>
+  <data name="Edit_Contrast.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contraste</value></data>
+  <data name="Edit_Highlights.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Altas luces</value></data>
+  <data name="Edit_Shadows.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sombras</value></data>
+  <data name="Edit_Saturation.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturación</value></data>
+  <data name="Edit_Vibrance.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Intensidad</value></data>
+  <data name="Edit_Temperature.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Calidez</value></data>
+  <data name="Edit_Tint.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Matiz</value></data>
+  <data name="Edit_BlackAndWhite.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Blanco y negro</value></data>
+  <data name="Edit_Vignette.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Viñeta</value></data>
+  <data name="Edit_Sharpness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Nitidez</value></data>
+  <data name="Reset_StraightenDegrees.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer enderezar</value></data>
+  <data name="Reset_StraightenDegrees.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer enderezar</value></data>
+  <data name="Reset_Exposure.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer exposición</value></data>
+  <data name="Reset_Exposure.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer exposición</value></data>
+  <data name="Reset_Brightness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer brillo</value></data>
+  <data name="Reset_Brightness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer brillo</value></data>
+  <data name="Reset_Contrast.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer contraste</value></data>
+  <data name="Reset_Contrast.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer contraste</value></data>
+  <data name="Reset_Highlights.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer altas luces</value></data>
+  <data name="Reset_Highlights.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer altas luces</value></data>
+  <data name="Reset_Shadows.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer sombras</value></data>
+  <data name="Reset_Shadows.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer sombras</value></data>
+  <data name="Reset_Saturation.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer saturación</value></data>
+  <data name="Reset_Saturation.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer saturación</value></data>
+  <data name="Reset_Vibrance.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer intensidad</value></data>
+  <data name="Reset_Vibrance.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer intensidad</value></data>
+  <data name="Reset_Temperature.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer calidez</value></data>
+  <data name="Reset_Temperature.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer calidez</value></data>
+  <data name="Reset_Tint.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer matiz</value></data>
+  <data name="Reset_Tint.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer matiz</value></data>
+  <data name="Reset_BlackAndWhite.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer blanco y negro</value></data>
+  <data name="Reset_BlackAndWhite.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer blanco y negro</value></data>
+  <data name="Reset_Vignette.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer viñeta</value></data>
+  <data name="Reset_Vignette.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer viñeta</value></data>
+  <data name="Reset_Sharpness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restablecer nitidez</value></data>
+  <data name="Reset_Sharpness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restablecer nitidez</value></data>
+  <data name="Editor_Preview.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vista previa</value></data>
+  <data name="Edit_RotateLeft.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Girar a la izquierda</value></data>
+  <data name="Edit_RotateRight.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Girar a la derecha</value></data>
+  <data name="Edit_FlipH.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Voltear horizontalmente</value></data>
+  <data name="Edit_FlipV.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Voltear verticalmente</value></data>
+  <data name="SearchBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Buscar</value></data>
+  <data name="Albums_Up.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Subir un nivel</value></data>
+  <data name="Albums_Grid.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Álbumes</value></data>
+  <data name="Imports_History.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Historial de importaciones</value></data>
+  <data name="Imports_Report.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Informe de la importación</value></data>
+  <data name="Library_Grouping.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Agrupar por</value></data>
+  <data name="Library_MediaFilter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tipo de archivo</value></data>
+  <data name="Filter_Favorites.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Solo favoritos</value></data>
+  <data name="Library_Zoom.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tamaño de las miniaturas</value></data>
+  <data name="Library_Grid.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fotos</value></data>
+  <data name="Info_Rating.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Valoración</value></data>
+  <data name="Info_RemoveKeyword.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Quitar palabra clave</value></data>
+  <data name="Crop_Corner0" xml:space="preserve"><value>Esquina superior izquierda del recorte</value></data>
+  <data name="Crop_Corner1" xml:space="preserve"><value>Esquina superior derecha del recorte</value></data>
+  <data name="Crop_Corner2" xml:space="preserve"><value>Esquina inferior derecha del recorte</value></data>
+  <data name="Crop_Corner3" xml:space="preserve"><value>Esquina inferior izquierda del recorte</value></data>
+  <data name="Crop_Area" xml:space="preserve"><value>Zona del recorte: se mueve con las flechas</value></data>
+  <data name="Crop_Help" xml:space="preserve"><value>Muévela con las flechas; con Mayús, en pasos más grandes</value></data>
 </root>

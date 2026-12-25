@@ -38,6 +38,7 @@ internal sealed class MarqueeSelector
     private Point _anchor;          // in the panel's coordinates (the content)
     private MarqueeMode _mode;
     private bool _onItem;
+    private bool _onEmpty;
     private bool _holding;
     private readonly KeyEventHandler _keyDown;
     private UIElement? _root;
@@ -86,15 +87,18 @@ internal sealed class MarqueeSelector
         if (!point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed) return;
         _holding = false;
         _onItem = false;
+        var onButton = false;
         for (var node = e.OriginalSource as DependencyObject; node is not null && !ReferenceEquals(node, _grid); node = VisualTreeHelper.GetParent(node))
         {
             if (node is ScrollBar) return;
             if (node is SelectorItem) _onItem = true;
+            if (node is ButtonBase) onButton = true;
         }
 
         // Where tiles can be reordered, dragging one moves it; the rectangle starts from the empty space.
         if (_onItem && _grid.CanDragItems) return;
         if (_grid.ItemsPanelRoot is not { } panel) return;
+        _onEmpty = !_onItem && !onButton; // the header of a day is a button: clicking it selects, it does not clear
         _panel = panel;
         _pressed = true;
         _pointer = e.Pointer;
@@ -148,7 +152,7 @@ internal sealed class MarqueeSelector
             Update();
             e.Handled = true;
         }
-        else if (!_onItem && _mode == MarqueeMode.Replace)
+        else if (_onEmpty && _mode == MarqueeMode.Replace)
         {
             _grid.DeselectRange(new ItemIndexRange(0, uint.MaxValue)); // a click on the empty space clears the selection
         }
@@ -332,6 +336,14 @@ internal sealed class MarqueeSelector
         move.X = left;
         move.Y = top;
         _box.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Selects a whole group: the photos of a day, from its header.</summary>
+    public void SelectGroup(IndexRange group, MarqueeMode mode)
+    {
+        if (IsActive) return;
+        _applied = Ranges(_grid.SelectedRanges);
+        Apply(IndexRanges.WithGroup(_applied, group, mode));
     }
 
     internal static IReadOnlyList<IndexRange> Ranges(IEnumerable<ItemIndexRange> ranges) =>

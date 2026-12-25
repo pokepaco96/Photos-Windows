@@ -19,6 +19,7 @@
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="I" Modifiers="Control,Shift" Invoked="OnImportAccelerator" />
             <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnSearchAccelerator" />
+            <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndoAccelerator" />
         </Grid.KeyboardAccelerators>
 
         <Grid x:Name="AppTitleBar" Padding="16,0,140,0">
@@ -169,6 +170,49 @@
                 </InfoBar>
 
                 <Frame x:Name="ContentFrame" Grid.Row="1" AutomationProperties.AutomationId="ContentFrame" />
+
+                <!-- What has just been done, and how to undo it. Clicking it does not take the focus from the photos. -->
+                <Border
+                    x:Name="UndoBar"
+                    Grid.Row="1"
+                    AutomationProperties.AutomationId="UndoNotice"
+                    Visibility="{x:Bind conv:Bind.Visible(ViewModel.Undo.IsOpen), Mode=OneWay}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="16,0,16,24"
+                    Padding="16,6,6,6"
+                    CornerRadius="8"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    PointerEntered="OnUndoBarEntered"
+                    PointerExited="OnUndoBarExited"
+                    GettingFocus="OnUndoBarGettingFocus"
+                    LosingFocus="OnUndoBarLosingFocus">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock AutomationProperties.AutomationId="UndoNotice_Text" Text="{x:Bind ViewModel.Undo.Text, Mode=OneWay}" VerticalAlignment="Center" />
+                        <Button
+                            x:Uid="Undo_Button"
+                            AutomationProperties.AutomationId="UndoNotice_Undo"
+                            Content="Undo"
+                            ToolTipService.ToolTip="Undo (Ctrl+Z)"
+                            AllowFocusOnInteraction="False"
+                            Command="{x:Bind ViewModel.Undo.UndoCommand}"
+                            Visibility="{x:Bind conv:Bind.Visible(ViewModel.Undo.CanUndo), Mode=OneWay}" />
+                        <Button
+                            x:Uid="Undo_Close"
+                            AutomationProperties.AutomationId="UndoNotice_Close"
+                            AutomationProperties.Name="Close"
+                            ToolTipService.ToolTip="Close"
+                            AllowFocusOnInteraction="False"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8"
+                            Command="{x:Bind ViewModel.Undo.CloseCommand}">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </StackPanel>
+                </Border>
             </Grid>
         </NavigationView>
     </Grid>

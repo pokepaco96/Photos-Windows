@@ -1,12 +1,16 @@
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
 using PhotosWindows.Domain;
 using Windows.Foundation;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace PhotosWindows.App.Views;
 
@@ -38,8 +42,37 @@ public sealed partial class CropOverlay : Canvas
             var corner = i;
             _corners[i].DragDelta += (_, e) => Update(r => Resize(r, corner, e.HorizontalChange / _image.Width, e.VerticalChange / _image.Height), keepSize: false);
             _corners[i].DragCompleted += (_, _) => Commit(true);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_corners[i], "Crop corner");
+            Accessible(_corners[i], Loc.Get("Crop_Corner" + i), (dx, dy) => Update(r => Resize(r, corner, dx, dy), keepSize: false));
         }
+
+        Accessible(_move, Loc.Get("Crop_Area"), (dx, dy) => Update(r => r with { X = r.X + dx, Y = r.Y + dy }, keepSize: true));
+        _move.GotFocus += (_, _) => _frame.StrokeThickness = 4; // it is transparent, and so is its focus rectangle
+        _move.LostFocus += (_, _) => _frame.StrokeThickness = 2;
+    }
+
+    /// <summary>The keyboard does the same as the mouse: Tab goes through the corners and the arrows move them, 1 % each time or 5 % with Shift.</summary>
+    private void Accessible(Thumb handle, string name, Action<double, double> move)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(handle, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(handle, Loc.Get("Crop_Help"));
+        handle.IsTabStop = true;
+        handle.UseSystemFocusVisuals = true;
+        handle.KeyDown += (_, e) =>
+        {
+            var step = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down) ? 0.05 : 0.01;
+            var (dx, dy) = e.Key switch
+            {
+                VirtualKey.Left => (-step, 0.0),
+                VirtualKey.Right => (step, 0.0),
+                VirtualKey.Up => (0.0, -step),
+                VirtualKey.Down => (0.0, step),
+                _ => (0.0, 0.0),
+            };
+            if (dx == 0 && dy == 0) return;
+            e.Handled = true;
+            move(dx, dy);
+            Commit(true);
+        };
     }
 
     public void Attach(EditorViewModel vm) => _vm = vm;

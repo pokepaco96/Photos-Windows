@@ -106,7 +106,7 @@
                         <DataTemplate x:DataType="x:String">
                             <Grid Padding="8,2" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                                 <TextBlock Text="{x:Bind}" VerticalAlignment="Center" />
-                                <Button HorizontalAlignment="Right" Padding="4" Background="Transparent" BorderThickness="0" Click="OnRemoveKeyword" Tag="{x:Bind}" AutomationProperties.Name="Remove keyword">
+                                <Button HorizontalAlignment="Right" Padding="4" Background="Transparent" BorderThickness="0" Click="OnRemoveKeyword" Tag="{x:Bind}" x:Uid="Info_RemoveKeyword" AutomationProperties.Name="Remove keyword" AutomationProperties.HelpText="{x:Bind}">
                                     <FontIcon Glyph="&#xE711;" FontSize="10" />
                                 </Button>
                             </Grid>

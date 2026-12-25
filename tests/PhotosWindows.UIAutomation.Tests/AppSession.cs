@@ -119,6 +119,15 @@ public sealed class AppSession : IDisposable
         }
     }
 
+    /// <summary>Moves and resizes the main window, in physical pixels (its whole rectangle, with the invisible borders).</summary>
+    public void MoveWindow(int x, int y, int width, int height)
+    {
+        if (!SetWindowPos(_mainHandle, 0, x, y, width, height, 0x0014)) throw new InvalidOperationException("The window could not be moved.");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
     private delegate bool WindowVisitor(nint window, nint extra);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -211,7 +220,9 @@ public sealed class AppSession : IDisposable
         while (sw.Elapsed < limit)
         {
             ThrowIfCrashed();
+            var started = sw.Elapsed;
             var value = probe();
+            if (sw.Elapsed - started is { TotalSeconds: > 2 } slow) _evidence.Log($"looking for {what} took {slow.TotalSeconds:0.0} s: the app was slow to answer");
             if (value is not null) return value;
             Thread.Sleep(200);
         }

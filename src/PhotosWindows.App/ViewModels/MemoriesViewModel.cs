@@ -74,7 +74,7 @@ public sealed partial class MemoriesViewModel(
     partial void OnPreferFavoritesChanged(bool value)
     {
         if (_initializing) return;
-        settings.Save(settings.Load() with { MemoriesPreferFavorites = value });
+        settings.Update(s => s with { MemoriesPreferFavorites = value });
         LoadAsync(false).OrTellUser();
     }
 

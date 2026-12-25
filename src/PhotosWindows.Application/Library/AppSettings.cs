@@ -23,7 +23,13 @@ public sealed record AppSettings
     /// <summary>BCP-47 language tag; empty means "follow Windows".</summary>
     public string Language { get; init; } = string.Empty;
     public int SlideshowSeconds { get; init; } = 3;
-    public int MaxBackgroundWorkers { get; init; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+    public int MaxBackgroundWorkers { get; init; } = UsualBackgroundWorkers;
+
+    /// <summary>Thumbnails made at the same time while somebody is using the PC, unless the user prefers fewer.</summary>
+    public static int UsualBackgroundWorkers { get; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+
+    /// <summary>Place and size of the window when it was last closed.</summary>
+    public SavedWindow? Window { get; init; }
     /// <summary>Memories choose favourites and edited photos first for covers and samples.</summary>
     public bool MemoriesPreferFavorites { get; init; } = true;
     /// <summary>Folder last chosen for the originals backup (a local path; kept only on this PC).</summary>
@@ -60,4 +66,7 @@ public interface ISettingsStore
 {
     AppSettings Load();
     void Save(AppSettings settings);
+
+    /// <summary>Changes some settings and keeps the others, also when something else is changing them at the same time.</summary>
+    void Update(Func<AppSettings, AppSettings> change);
 }

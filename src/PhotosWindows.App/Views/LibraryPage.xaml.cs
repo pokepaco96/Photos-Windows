@@ -237,6 +237,22 @@ public sealed partial class LibraryPage : Page
     private void PublishSelection() =>
         ViewModel.UpdateSelection(IndexRanges.Count(MarqueeSelector.Ranges(AssetsGrid.SelectedRanges)), () => MarqueeSelector.Ranges(AssetsGrid.SelectedRanges));
 
+    /// <summary>The header of a day selects its photos: Ctrl adds them or takes them out, Shift adds them.</summary>
+    private void OnGroupHeaderClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not AssetGroup group) return;
+        SelectGroup(group, IsDown(VirtualKey.Control) ? MarqueeMode.Toggle : IsDown(VirtualKey.Shift) ? MarqueeMode.Add : MarqueeMode.Replace);
+    }
+
+    private void SelectGroup(AssetGroup group, MarqueeMode mode)
+    {
+        var index = ViewModel.Groups.IndexOf(group);
+        if (index >= 0) _marquee.SelectGroup(new IndexRange(ViewModel.Groups.Take(index).Sum(g => g.Count), group.Count), mode);
+    }
+
+    private static bool IsDown(VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is AssetItemViewModel item) ViewModel.Open(item);
@@ -268,6 +284,15 @@ public sealed partial class LibraryPage : Page
                 break;
             case VirtualKey.Delete when ViewModel.HasSelection:
                 (ViewModel.IsTrash ? ViewModel.DeletePermanentlyCommand : ViewModel.TrashCommand).Execute(null);
+                e.Handled = true;
+                break;
+            // The day of the photo with the keyboard focus: the same as Ctrl + its header.
+            case VirtualKey.A when IsDown(VirtualKey.Control) && IsDown(VirtualKey.Shift):
+                if ((FocusManager.GetFocusedElement(XamlRoot) as GridViewItem)?.Content is AssetItemViewModel focused && ViewModel.Groups.FirstOrDefault(g => g.Contains(focused)) is { } day)
+                {
+                    SelectGroup(day, MarqueeMode.Toggle);
+                }
+
                 e.Handled = true;
                 break;
             case VirtualKey.Escape:

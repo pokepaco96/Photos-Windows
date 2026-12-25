@@ -22,7 +22,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly PhotosWindows.Application.Devices.PhoneImportCoordinator _devices;
 
     public ShellViewModel(LibraryManager libraries, ILibraryContext context, ISettingsStore settings, NavigationService navigation, DialogService dialogs,
-        ImportCoordinator import, ActivityCenter activity, ThumbnailProgress thumbnails, PeopleCoordinator people,
+        ImportCoordinator import, ActivityCenter activity, ThumbnailProgress thumbnails, UndoNotice undo, PeopleCoordinator people,
         PhotosWindows.Application.Devices.PhoneImportCoordinator devices, UiThread ui, ILogger<ShellViewModel> logger)
     {
         _devices = devices;
@@ -36,6 +36,7 @@ public sealed partial class ShellViewModel : ObservableObject
         _logger = logger;
         Activity = activity;
         Thumbnails = thumbnails;
+        Undo = undo;
         context.LibraryChanged += (_, library) => _ui.Post(() =>
         {
             HasLibrary = library is not null;
@@ -50,6 +51,8 @@ public sealed partial class ShellViewModel : ObservableObject
 
     /// <summary>Background thumbnail pass shown at the bottom of the navigation pane.</summary>
     public ThumbnailProgress Thumbnails { get; }
+
+    public UndoNotice Undo { get; }
 
     [ObservableProperty] public partial bool HasLibrary { get; set; }
     [ObservableProperty] public partial string LibraryName { get; set; } = string.Empty;

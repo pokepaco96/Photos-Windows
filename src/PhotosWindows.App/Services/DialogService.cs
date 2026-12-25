@@ -9,6 +9,9 @@ public sealed class DialogService(WindowContext window, ILogger<DialogService> l
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    /// <summary>A dialog is open (window-wide shortcuts do not apply).</summary>
+    public bool IsOpen => _gate.CurrentCount == 0;
+
     public async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
         await _gate.WaitAsync();

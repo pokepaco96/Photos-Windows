@@ -76,7 +76,7 @@ public sealed class ImportCoordinator(
         if (await dialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return;
 
         var mode = copy.IsChecked == true ? ImportMode.CopyToLibrary : ImportMode.AddInPlace;
-        settings.Save(settings.Load() with { DefaultImportMode = mode, ImportDuplicates = duplicates.IsChecked == true });
+        settings.Update(s => s with { DefaultImportMode = mode, ImportDuplicates = duplicates.IsChecked == true });
         var request = new ImportRequest(sources, mode, duplicates.IsChecked == true, recursive.IsChecked == true);
         await RunAsync((progress, ct) => import.ImportAsync(request, progress, ct));
         if (_space is { } space && await dialogs.ConfirmAsync(Loc.Get("Space_Title"), Loc.Format("Space_ImportMessage", SelectionActions.FormatBytes(space.RequiredBytes), SelectionActions.FormatBytes(space.AvailableBytes)), Loc.Get("Space_Continue"), destructive: true))

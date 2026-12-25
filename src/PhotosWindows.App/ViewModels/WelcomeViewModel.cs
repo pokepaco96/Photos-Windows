@@ -72,7 +72,7 @@ public sealed partial class WelcomeViewModel(LibraryManager libraries, Navigatio
         try
         {
             await open();
-            settings.Save(settings.Load() with { FirstRunCompleted = true });
+            settings.Update(s => s with { FirstRunCompleted = true });
             navigation.ToLibrary(LibraryNavigation.AllPhotos);
             navigation.ClearHistory();
         }

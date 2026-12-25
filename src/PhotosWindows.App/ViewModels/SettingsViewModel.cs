@@ -8,6 +8,7 @@ using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Backup;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Maintenance;
+using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.ViewModels;
 
@@ -23,8 +24,14 @@ public sealed partial class SettingsViewModel(
     NavigationService navigation,
     IAppPaths paths,
     PeopleCoordinator people,
+    ISettingsStore settings,
     PhotosWindows.Application.Import.ImportService import) : ObservableObject
 {
+    /// <summary>The orders offered, in the order they are listed.</summary>
+    private static readonly AssetSort[] Orders = [AssetSort.CaptureDateDescending, AssetSort.CaptureDateAscending, AssetSort.ImportDateDescending, AssetSort.FileNameAscending];
+
+    private bool _loading;
+
     private VerificationReport? _lastReport;
 
     public ObservableCollection<InfoRow> Storage { get; } = [];
@@ -52,11 +59,55 @@ public sealed partial class SettingsViewModel(
 
     public string Version => typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
-    partial void OnThemeIndexChanged(int value) => theme.Set((AppTheme)value);
+    /// <summary>Order of the photos in the library: one of <see cref="Orders"/>.</summary>
+    [ObservableProperty] public partial int OrderIndex { get; set; }
+
+    [ObservableProperty] public partial double SlideshowSeconds { get; set; }
+
+    /// <summary>Work in the background: 0 all the PC can give, 1 half of it, 2 the least.</summary>
+    [ObservableProperty] public partial int BackgroundWorkIndex { get; set; }
+
+    partial void OnThemeIndexChanged(int value)
+    {
+        if (!_loading && value >= 0) theme.Set((AppTheme)value);
+    }
+
+    partial void OnOrderIndexChanged(int value)
+    {
+        if (!_loading && value >= 0) settings.Update(s => s with { DefaultSort = Orders[value] });
+    }
+
+    partial void OnSlideshowSecondsChanged(double value)
+    {
+        if (!_loading && value is >= 1 and <= 60) settings.Update(s => s with { SlideshowSeconds = (int)Math.Round(value) });
+    }
+
+    partial void OnBackgroundWorkIndexChanged(int value)
+    {
+        if (!_loading && value >= 0) settings.Update(s => s with { MaxBackgroundWorkers = WorkersFor(value) });
+    }
+
+    private static int WorkersFor(int index) => index switch
+    {
+        0 => AppSettings.UsualBackgroundWorkers,
+        1 => Math.Max(1, AppSettings.UsualBackgroundWorkers / 2),
+        _ => 1,
+    };
+
+    private void LoadPreferences()
+    {
+        _loading = true;
+        var saved = settings.Load();
+        ThemeIndex = (int)saved.Theme;
+        OrderIndex = Math.Max(0, Array.IndexOf(Orders, saved.DefaultSort));
+        SlideshowSeconds = Math.Clamp(saved.SlideshowSeconds, 1, 60);
+        BackgroundWorkIndex = saved.MaxBackgroundWorkers >= WorkersFor(0) ? 0 : saved.MaxBackgroundWorkers >= WorkersFor(1) && WorkersFor(1) > 1 ? 1 : 2;
+        _loading = false;
+    }
 
     public async Task LoadAsync()
     {
-        ThemeIndex = (int)theme.Current;
+        LoadPreferences();
         await LoadPeopleAsync();
         if (context.Current is not { } library) return;
         LibraryName = library.Name;

@@ -132,6 +132,16 @@ public static class IndexRanges
         _ => touching,
     };
 
+    /// <summary>
+    /// What is selected after choosing a whole group (a day) from its header. Toggle takes the group out only when all of it
+    /// was selected: with some photos missing, it is completed.
+    /// </summary>
+    public static IReadOnlyList<IndexRange> WithGroup(IReadOnlyList<IndexRange> before, IndexRange group, MarqueeMode mode)
+    {
+        IReadOnlyList<IndexRange> all = group.Length > 0 ? [group] : [];
+        return mode == MarqueeMode.Toggle && Except(all, before).Count > 0 ? Combine(before, all, MarqueeMode.Add) : Combine(before, all, mode);
+    }
+
     /// <summary>Items of <paramref name="a"/> that are not in <paramref name="b"/>.</summary>
     public static IReadOnlyList<IndexRange> Except(IReadOnlyList<IndexRange> a, IReadOnlyList<IndexRange> b) => Merge(a, b, static (x, y) => x && !y);
 

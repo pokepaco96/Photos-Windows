@@ -33,4 +33,7 @@ public static class Loc
 
     public static string Format(string key, params object?[] args) =>
         string.Format(CultureInfo.CurrentCulture, Get(key), args);
+
+    /// <summary>A text that says how many: <paramref name="key"/>_One for 1, <paramref name="key"/>_Many otherwise.</summary>
+    public static string Count(string key, int count) => Format(count == 1 ? key + "_One" : key + "_Many", count);
 }

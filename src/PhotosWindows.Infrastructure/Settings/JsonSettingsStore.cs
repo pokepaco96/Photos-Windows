@@ -43,6 +43,17 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
     }
 
+    public void Update(Func<AppSettings, AppSettings> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        lock (_lock)
+        {
+            var before = Load();
+            var after = change(before);
+            if (after != before) Save(after);
+        }
+    }
+
     public void Save(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);

@@ -273,13 +273,14 @@ public sealed partial class PlacesViewModel(
     private void SavePreferences()
     {
         if (_restoring) return;
-        var s = settings.Load();
-        var prefs = CurrentFilter().ApplyTo(s.Places) with
+        settings.Update(s => s with
         {
-            ViewMode = IsListMode ? PlacesViewMode.List : PlacesViewMode.Map,
-            MapEnabled = IsMapEnabled,
-        };
-        settings.Save(s with { Places = prefs });
+            Places = CurrentFilter().ApplyTo(s.Places) with
+            {
+                ViewMode = IsListMode ? PlacesViewMode.List : PlacesViewMode.Map,
+                MapEnabled = IsMapEnabled,
+            },
+        });
     }
 
     private void UpdateMode()

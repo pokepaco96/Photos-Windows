@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -30,9 +31,71 @@ public sealed partial class MainWindow : Window
         }
 
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
-        FitToDisplay();
+        var memory = App.Services.GetRequiredService<WindowMemory>();
+        memory.Restore(AppWindow);
+        Closed += (_, _) =>
+        {
+            try
+            {
+                memory.Save();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                App.Services.GetRequiredService<ILogger<MainWindow>>().LogWarning(ex, "The place of the window could not be saved");
+            }
+        };
         _navigation.Attach(ContentFrame);
         _navigation.Navigated += (_, e) => SyncSelection(e.Page, e.Parameter);
+        App.Services.GetRequiredService<Announcer>().Attach(NavView);
+        ViewModel.Undo.PropertyChanged += (_, e) =>
+        {
+            // The part of the notice that had the keyboard focus goes away: back to where it was.
+            if (e.PropertyName is nameof(UndoNotice.IsOpen) or nameof(UndoNotice.CanUndo) && _focusBeforeUndoBar is { } before)
+            {
+                _focusBeforeUndoBar = null;
+                before.Focus(FocusState.Programmatic);
+            }
+        };
+    }
+
+    /// <summary>What had the focus before it entered the undo notice; null when it is not there.</summary>
+    private Control? _focusBeforeUndoBar;
+
+    private void OnUndoBarEntered(object sender, PointerRoutedEventArgs e) => ViewModel.Undo.IsHeld = true;
+
+    private void OnUndoBarExited(object sender, PointerRoutedEventArgs e) => ViewModel.Undo.IsHeld = _focusBeforeUndoBar is not null;
+
+    private void OnUndoBarGettingFocus(UIElement sender, GettingFocusEventArgs args)
+    {
+        if (IsInUndoBar(args.OldFocusedElement)) return;
+        _focusBeforeUndoBar = args.OldFocusedElement as Control;
+        ViewModel.Undo.IsHeld = true;
+    }
+
+    private void OnUndoBarLosingFocus(UIElement sender, LosingFocusEventArgs args)
+    {
+        if (IsInUndoBar(args.NewFocusedElement)) return;
+        _focusBeforeUndoBar = null;
+        ViewModel.Undo.IsHeld = false;
+    }
+
+    private bool IsInUndoBar(DependencyObject? element)
+    {
+        for (; element is not null; element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element))
+        {
+            if (element == UndoBar) return true;
+        }
+
+        return false;
+    }
+
+    private void OnUndoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        // Text boxes undo what was typed, and the editor its own changes.
+        if (!ViewModel.HasLibrary || ContentFrame.Content is EditorPage || App.Services.GetRequiredService<DialogService>().IsOpen
+            || FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or RichEditBox or PasswordBox) return;
+        args.Handled = true;
+        ViewModel.Undo.UndoCommand.Execute(null);
     }
 
     public ShellViewModel ViewModel { get; }
@@ -50,15 +113,6 @@ public sealed partial class MainWindow : Window
         bar.ButtonInactiveForegroundColor = dark ? Windows.UI.Color.FromArgb(255, 0x9A, 0x9A, 0x9A) : Windows.UI.Color.FromArgb(255, 0x6E, 0x6E, 0x6E);
         bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x18, fg, fg, fg);
         bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x10, fg, fg, fg);
-    }
-
-    /// <summary>Initial size: 1400×900, or 90 % of the work area on smaller displays, centred.</summary>
-    private void FitToDisplay()
-    {
-        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
-        var width = Math.Min(1400, (int)(area.Width * 0.9));
-        var height = Math.Min(900, (int)(area.Height * 0.9));
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
     }
 
     /// <summary>The app was started again: show this window instead of a second one.</summary>

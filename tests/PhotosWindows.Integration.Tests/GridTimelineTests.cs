@@ -23,14 +23,28 @@ public class GridTimelineTests
         string Title(DateTime d) => mode switch
         {
             GroupingMode.Years => d.ToString("yyyy", culture),
-            GroupingMode.Months => culture.TextInfo.ToTitleCase(d.ToString("Y", culture)),
-            _ => culture.TextInfo.ToTitleCase(d.ToString("D", culture)),
+            GroupingMode.Months => d.ToString("Y", culture),
+            _ => d.ToString("D", culture),
         };
 
         var groups = GridTimeline.Split(rows, mode, culture);
 
-        Assert.Equal(rows.GroupBy(r => Title(r.CaptureLocal)).Select(g => (g.Key, g.Count())), groups.Select(g => (g.Title, g.Count)));
+        Assert.Equal(rows.GroupBy(r => Title(r.CaptureLocal)).Select(g => (g.Key, g.Count())), groups.Select(g => (g.Title, g.Count)), TitleComparer);
         Assert.Equal(groups.Skip(1).Select(g => g.Start), groups.Take(groups.Count - 1).Select(g => g.Start + g.Count));
+    }
+
+    /// <summary>The title is the date as the language writes it, with the first letter in capitals.</summary>
+    private static readonly EqualityComparer<(string Title, int Count)> TitleComparer =
+        EqualityComparer<(string Title, int Count)>.Create((a, b) => a.Count == b.Count && string.Equals(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase) && char.IsUpper(b.Title[0]) | char.IsDigit(b.Title[0]) && a.Title[1..] == b.Title[1..], x => x.Count);
+
+    [Fact]
+    public void Titles_are_written_as_the_language_does()
+    {
+        var row = Row(1, new DateTime(2023, 11, 14));
+        string Title(GroupingMode mode, string language) => GridTimeline.Split([row], mode, CultureInfo.GetCultureInfo(language)).Single().Title;
+        Assert.Equal("Martes, 14 de noviembre de 2023", Title(GroupingMode.Days, "es-ES"));
+        Assert.Equal("Noviembre de 2023", Title(GroupingMode.Months, "es-ES"));
+        Assert.Equal("Tuesday, November 14, 2023", Title(GroupingMode.Days, "en-US"));
     }
 
     [Fact]

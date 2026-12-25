@@ -48,9 +48,12 @@ public static class GridTimeline
     private static string Title(DateTime d, GroupingMode mode, CultureInfo culture) => mode switch
     {
         GroupingMode.Years => d.ToString("yyyy", culture),
-        GroupingMode.Months => culture.TextInfo.ToTitleCase(d.ToString("Y", culture)),
-        _ => culture.TextInfo.ToTitleCase(d.ToString("D", culture)),
+        GroupingMode.Months => Capitalized(d.ToString("Y", culture), culture),
+        _ => Capitalized(d.ToString("D", culture), culture),
     };
+
+    /// <summary>Only the first letter: "Martes, 14 de noviembre", not "Martes, 14 De Noviembre".</summary>
+    private static string Capitalized(string text, CultureInfo culture) => text.Length == 0 ? text : char.ToUpper(text[0], culture) + text[1..];
 }
 
 /// <summary>Title and photos of a group as shown on screen.</summary>

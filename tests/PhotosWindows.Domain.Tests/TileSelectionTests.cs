@@ -36,6 +36,20 @@ public class TileSelectionTests
     public void Touching_returns_the_tiles_under_the_rectangle(double l, double t, double r, double b, int[] expected) =>
         Assert.Equal(expected, Items(Layout.Touching(new TileRect(l, t, r, b))));
 
+    [Theory]
+    [InlineData(MarqueeMode.Replace, new[] { 3, 4, 5 })]
+    [InlineData(MarqueeMode.Add, new[] { 0, 3, 4, 5, 8 })]
+    [InlineData(MarqueeMode.Toggle, new[] { 0, 3, 4, 5, 8 })] // one was missing: the day is completed
+    public void A_header_selects_its_group(MarqueeMode mode, int[] expected) =>
+        Assert.Equal(expected, Items(IndexRanges.WithGroup([new(0, 1), new(4, 1), new(8, 1)], new IndexRange(3, 3), mode)));
+
+    [Fact]
+    public void Ctrl_on_a_header_takes_out_a_group_that_is_all_selected()
+    {
+        Assert.Equal([0, 1, 2, 6], Items(IndexRanges.WithGroup([new(0, 7)], new IndexRange(3, 3), MarqueeMode.Toggle)));
+        Assert.Equal([2], Items(IndexRanges.WithGroup([new(2, 1)], new IndexRange(0, 0), MarqueeMode.Toggle)));
+    }
+
     [Fact]
     public void Full_rows_are_a_single_run() => Assert.Equal([new IndexRange(0, 8)], Layout.Touching(new TileRect(0, 0, 300, 380)));
 

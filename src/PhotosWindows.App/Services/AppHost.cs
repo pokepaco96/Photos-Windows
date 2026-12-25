@@ -45,8 +45,11 @@ public static class AppHost
 
         services.AddSingleton(new UiThread(dispatcher));
         services.AddSingleton<WindowContext>();
+        services.AddSingleton<WindowMemory>();
         services.AddSingleton<NavigationService>();
         services.AddSingleton<DialogService>();
+        services.AddSingleton<Announcer>();
+        services.AddSingleton<UndoNotice>();
         services.AddSingleton<ThemeService>();
         services.AddSingleton<ImageLoader>();
         services.AddSingleton<ThumbnailProgress>();

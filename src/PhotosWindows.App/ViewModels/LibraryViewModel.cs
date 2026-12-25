@@ -179,7 +179,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     {
         if ((int)ItemSize == _savedItemSize) return;
         _savedItemSize = (int)ItemSize;
-        _settings.Save(_settings.Load() with { GridItemSize = _savedItemSize });
+        _settings.Update(s => s with { GridItemSize = _savedItemSize });
     }
 
     partial void OnGroupingIndexChanged(int value) => ReloadUnlessLoading();
@@ -215,7 +215,8 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         IsManualAlbum = _album?.Kind == AlbumKind.Manual;
         IsSmartAlbum = _album?.Kind == AlbumKind.Smart;
         IsNormalScope = !IsTrash && !IsHiddenScope;
-        CanGroup = !IsManualAlbum && target.Scope is not LibraryScope.RecentlyAdded;
+        // Days, months and years only make sense when the photos come in the order they were taken.
+        CanGroup = !IsManualAlbum && target.Scope is not LibraryScope.RecentlyAdded && _settings.Load().DefaultSort is AssetSort.CaptureDateAscending or AssetSort.CaptureDateDescending;
         GroupingIndex = CanGroup ? (int)GroupingMode.Days : (int)GroupingMode.None;
         if (restore is { } state)
         {

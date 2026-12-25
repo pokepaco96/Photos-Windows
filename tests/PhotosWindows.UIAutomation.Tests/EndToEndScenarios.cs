@@ -250,18 +250,27 @@ public sealed partial class EndToEndTests
         OpenInViewer("clip.mp4");
         // MediaPlayerElement has no UIA peer of its own; its transport controls are exposed.
         App.Find("ProgressSlider", TimeSpan.FromSeconds(20));
-        Thread.Sleep(4000);
+        // The controls refresh their position only while they are on screen, and they hide a few seconds after the video
+        // starts: read once, four seconds in, it was still 0 with the video playing (run wip034c; the screenshot shows second
+        // 5). A video that does not play stays at 0 for the whole time.
+        double Position() => App.TryFind(cf => cf.ByAutomationId("ProgressSlider"))?.Patterns.RangeValue.PatternOrDefault?.Value.ValueOrDefault ?? 0;
+        var position = 0.0;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (position <= 0 && watch.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            Thread.Sleep(200);
+            position = Position();
+        }
+
         if (App.TryFind(cf => cf.ByName("Cannot play video")) is not null)
         {
             App.Screenshot("11_video_error");
             throw new InvalidOperationException("The app reported the video cannot be played (codec/Media Foundation missing?).");
         }
 
-        var slider = App.TryFind(cf => cf.ByAutomationId("ProgressSlider"));
-        var position = slider?.Patterns.RangeValue.PatternOrDefault?.Value.ValueOrDefault ?? 0;
         App.Screenshot("11_video_playing");
-        qa.Evidence.Log($"video position after 4 s: {position}");
-        if (slider is not null && position <= 0) throw new InvalidOperationException("The video position did not advance (not playing).");
+        qa.Evidence.Log($"video position after {watch.Elapsed.TotalSeconds:0.0} s: {position}");
+        if (position <= 0) throw new InvalidOperationException("The video position did not advance (not playing).");
         BackToLibrary();
     });
 

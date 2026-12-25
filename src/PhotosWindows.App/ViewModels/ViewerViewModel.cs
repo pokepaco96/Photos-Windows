@@ -31,6 +31,7 @@ public sealed partial class ViewerViewModel(
     NavigationService navigation,
     WindowContext window,
     PeopleCoordinator people,
+    UndoHistory undo,
     UiThread ui,
     ILogger<ViewerViewModel> logger) : ObservableObject
 {
@@ -127,6 +128,8 @@ public sealed partial class ViewerViewModel(
 
     public Task LoadAsync(ViewerNavigation target)
     {
+        undo.Undone -= OnUndone;
+        undo.Undone += OnUndone;
         _ids = target.Ids;
         return ShowAsync(Math.Clamp(target.Index, 0, Math.Max(0, _ids.Count - 1)));
     }
@@ -914,9 +917,33 @@ public sealed partial class ViewerViewModel(
             return;
         }
 
+        _deleted.Push((Asset.Id, Index));
         _ids = remaining;
         await ShowAsync(Math.Min(Index, remaining.Count - 1));
     }
+
+    /// <summary>Photos deleted from this viewer and where they were, to show them again if that is undone.</summary>
+    private readonly Stack<(long Id, int Index)> _deleted = new();
+
+    /// <summary>Something was undone while the viewer is open: what it shows of it changes too.</summary>
+    private void OnUndone(object? sender, UndoResult result) => ui.Post(() =>
+    {
+        if (result.Count == 0) return;
+        switch (result.Change.Kind)
+        {
+            case UndoableKind.Favorite or UndoableKind.Unfavorite when Asset is { } shown && result.Change.Ids.Contains(shown.Id):
+                IsFavorite = result.Change.Kind == UndoableKind.Unfavorite;
+                break;
+            case UndoableKind.Trash when _deleted.TryPeek(out var last) && result.Change.Ids.Contains(last.Id):
+                _deleted.Pop();
+                var ids = _ids.ToList();
+                var index = Math.Min(last.Index, ids.Count);
+                ids.Insert(index, last.Id);
+                _ids = ids;
+                ShowAsync(index).Forget();
+                break;
+        }
+    });
 
     [RelayCommand] private Task ExportAsync() => Asset is null ? Task.CompletedTask : actions.ExportAsync([Asset.Id]);
 
@@ -955,6 +982,7 @@ public sealed partial class ViewerViewModel(
 
     public void Cancel()
     {
+        undo.Undone -= OnUndone;
         _cts?.Cancel();
         ClearDetail();
         _prefetch?.Cancel();

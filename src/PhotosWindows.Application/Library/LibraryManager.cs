@@ -215,15 +215,12 @@ public sealed class LibraryManager : IDisposable
 
     public IReadOnlyList<string> GetRecentLibraries() => _settings.Load().RecentLibraries;
 
-    public void ForgetRecent(string path)
-    {
-        var settings = _settings.Load();
-        _settings.Save(settings with
+    public void ForgetRecent(string path) =>
+        _settings.Update(s => s with
         {
-            RecentLibraries = settings.RecentLibraries.Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase)).ToList(),
-            LastLibraryPath = string.Equals(settings.LastLibraryPath, path, StringComparison.OrdinalIgnoreCase) ? null : settings.LastLibraryPath,
+            RecentLibraries = s.RecentLibraries.Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase)).ToList(),
+            LastLibraryPath = string.Equals(s.LastLibraryPath, path, StringComparison.OrdinalIgnoreCase) ? null : s.LastLibraryPath,
         });
-    }
 
     public async Task<LibraryStorageReport> GetStorageReportAsync(CancellationToken cancellationToken)
     {
@@ -387,13 +384,12 @@ public sealed class LibraryManager : IDisposable
         File.Move(temp, path, overwrite: true);
     }
 
-    private void RememberRecent(string root)
-    {
-        var settings = _settings.Load();
-        var recent = new List<string> { root };
-        recent.AddRange(settings.RecentLibraries.Where(p => !string.Equals(p, root, StringComparison.OrdinalIgnoreCase)).Take(9));
-        _settings.Save(settings with { LastLibraryPath = root, RecentLibraries = recent });
-    }
+    private void RememberRecent(string root) =>
+        _settings.Update(s => s with
+        {
+            LastLibraryPath = root,
+            RecentLibraries = [root, .. s.RecentLibraries.Where(p => !string.Equals(p, root, StringComparison.OrdinalIgnoreCase)).Take(9)],
+        });
 
     private void DeleteCacheFolder(string cache, LibraryInfo library)
     {

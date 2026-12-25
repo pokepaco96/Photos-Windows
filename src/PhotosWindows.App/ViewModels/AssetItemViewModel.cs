@@ -176,9 +176,13 @@ public sealed class AssetGroup(string title, IEnumerable<AssetItemViewModel> ite
 
     public string CountText => Loc.Format("Group_Count", Count);
 
+    /// <summary>What a screen reader says for the header, which selects these photos.</summary>
+    public string AccessibleName => Title.Length == 0 ? CountText : $"{Title}, {CountText}";
+
     protected override void OnCollectionChanged(System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         base.OnCollectionChanged(e);
         OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(CountText)));
+        OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(AccessibleName)));
     }
 }

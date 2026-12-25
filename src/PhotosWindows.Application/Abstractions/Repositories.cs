@@ -92,10 +92,14 @@ public interface IAssetRepository
     Task<IReadOnlyList<AssetFile>> FindFilesByHashAsync(string sha256, CancellationToken cancellationToken);
     Task AttachFileAsync(AssetFile file, CancellationToken cancellationToken);
 
-    Task SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken cancellationToken);
-    Task SetHiddenAsync(IReadOnlyCollection<long> ids, bool hidden, CancellationToken cancellationToken);
-    Task MoveToTrashAsync(IReadOnlyCollection<long> ids, DateTime deletedUtc, CancellationToken cancellationToken);
-    Task RestoreFromTrashAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
+    // Each of these says which photos it really changed: those, and no others, are what undoing it has to put back.
+    Task<IReadOnlyList<long>> SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken cancellationToken);
+    Task<IReadOnlyList<long>> SetHiddenAsync(IReadOnlyCollection<long> ids, bool hidden, CancellationToken cancellationToken);
+    Task<IReadOnlyList<long>> MoveToTrashAsync(IReadOnlyCollection<long> ids, DateTime deletedUtc, CancellationToken cancellationToken);
+    Task<IReadOnlyList<TrashedAsset>> RestoreFromTrashAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
+
+    /// <summary>Puts photos back in Recently Deleted with the date they had there. Returns how many.</summary>
+    Task<int> ReturnToTrashAsync(IReadOnlyCollection<TrashedAsset> assets, CancellationToken cancellationToken);
 
     /// <summary>Deletes catalog rows (asset, files, memberships, edits). Returns the files that were referenced.</summary>
     Task<IReadOnlyList<AssetFile>> RemoveFromCatalogAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
@@ -147,6 +151,12 @@ public interface IKeywordRepository
     Task DeleteAsync(long keywordId, CancellationToken cancellationToken);
 }
 
+/// <summary>A photo of Recently Deleted and since when it is there.</summary>
+public sealed record TrashedAsset(long Id, DateTime DeletedUtc);
+
+/// <summary>A photo of an album: its place in it and when it was added.</summary>
+public sealed record AlbumEntry(long AssetId, long Position, DateTime AddedUtc);
+
 public interface IAlbumRepository
 {
     Task<IReadOnlyList<Album>> GetAlbumsAsync(CancellationToken cancellationToken);
@@ -162,17 +172,28 @@ public interface IAlbumRepository
     /// <summary>Deletes the folder; contained albums and sub-folders move to the parent folder.</summary>
     Task DeleteFolderAsync(long id, CancellationToken cancellationToken);
     Task MoveFolderAsync(long id, long? parentId, CancellationToken cancellationToken);
-    /// <summary>Appends assets not already in the album; returns how many were added.</summary>
-    Task<int> AddAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
-    Task RemoveAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
-    /// <summary>Moves the given asset to <paramref name="newIndex"/> within the manual order.</summary>
-    Task MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken);
+    /// <summary>Appends assets not already in the album; returns the ones added.</summary>
+    Task<IReadOnlyList<long>> AddAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
+    /// <summary>Returns the ones that were in the album, with the place they had.</summary>
+    Task<IReadOnlyList<AlbumEntry>> RemoveAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Puts photos back in an album in the place they had: those that are no longer in it, and those that are but in another
+    /// place. Returns how many; 0 when the album no longer exists.
+    /// </summary>
+    Task<int> PutBackAsync(long albumId, IReadOnlyCollection<AlbumEntry> entries, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the given asset to <paramref name="newIndex"/> within the manual order. Returns the photos whose place changed,
+    /// with the place they had.
+    /// </summary>
+    Task<IReadOnlyList<AlbumEntry>> MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken);
 
     /// <summary>
     /// Saves the order the user sees. <paramref name="assetIds"/> may be only part of the album (a filter is on, or some
-    /// photos are hidden or deleted): the others keep their place.
+    /// photos are hidden or deleted): the others keep their place. Returns the photos whose place changed, with the one they had.
     /// </summary>
-    Task SetOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken cancellationToken);
+    Task<IReadOnlyList<AlbumEntry>> SetOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> GetAlbumAssetIdsAsync(long albumId, CancellationToken cancellationToken);
     Task<IReadOnlyList<Album>> GetAlbumsContainingAsync(long assetId, CancellationToken cancellationToken);
 }

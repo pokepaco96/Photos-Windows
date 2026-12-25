@@ -85,7 +85,7 @@ public sealed class ThumbnailService
         var workers = settings.Load().MaxBackgroundWorkers;
         _parallelism = Math.Clamp(workers, 1, 8);
         // Someone who asked for fewer workers than usual always has those.
-        _pc = workers >= new AppSettings().MaxBackgroundWorkers ? pc : null;
+        _pc = workers >= AppSettings.UsualBackgroundWorkers ? pc : null;
         _backgroundVideos = new SemaphoreSlim(_parallelism);
         _viewer = new Lane(2, DecodePriority.Viewer);
         _interactive = new Lane(Math.Max(2, _parallelism), DecodePriority.Interactive);

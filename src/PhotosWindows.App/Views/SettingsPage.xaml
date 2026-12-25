@@ -12,10 +12,19 @@
             <!-- Appearance -->
             <TextBlock x:Uid="Settings_Appearance" AutomationProperties.AutomationId="Settings_Appearance" Text="Appearance" Style="{StaticResource SectionHeaderStyle}" />
             <RadioButtons x:Uid="Settings_Theme" AutomationProperties.AutomationId="Settings_Theme" Header="Theme" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
-                <x:String>System</x:String>
-                <x:String>Light</x:String>
-                <x:String>Dark</x:String>
+                <RadioButton x:Uid="Settings_ThemeSystem" AutomationProperties.AutomationId="Settings_ThemeSystem" Content="System" />
+                <RadioButton x:Uid="Settings_ThemeLight" AutomationProperties.AutomationId="Settings_ThemeLight" Content="Light" />
+                <RadioButton x:Uid="Settings_ThemeDark" AutomationProperties.AutomationId="Settings_ThemeDark" Content="Dark" />
             </RadioButtons>
+            <ComboBox x:Uid="Settings_Order" AutomationProperties.AutomationId="Settings_Order" Header="Order of the library" MinWidth="280" SelectedIndex="{x:Bind ViewModel.OrderIndex, Mode=TwoWay}">
+                <ComboBoxItem x:Uid="Settings_OrderNewest" Content="Newest first" />
+                <ComboBoxItem x:Uid="Settings_OrderOldest" Content="Oldest first" />
+                <ComboBoxItem x:Uid="Settings_OrderAdded" Content="Last added first" />
+                <ComboBoxItem x:Uid="Settings_OrderName" Content="By file name" />
+            </ComboBox>
+            <NumberBox x:Uid="Settings_SlideshowSeconds" AutomationProperties.AutomationId="Settings_SlideshowSeconds" Header="Seconds per photo in slideshows" MinWidth="280" HorizontalAlignment="Left"
+                       Minimum="1" Maximum="60" SmallChange="1" LargeChange="5" SpinButtonPlacementMode="Inline" ValidationMode="InvalidInputOverwritten"
+                       Value="{x:Bind ViewModel.SlideshowSeconds, Mode=TwoWay}" />
 
             <!-- Library -->
             <TextBlock x:Uid="Settings_Library" AutomationProperties.AutomationId="Settings_Library" Text="Library" Style="{StaticResource SectionHeaderStyle}" />
@@ -49,6 +58,14 @@
                 <Button x:Uid="Settings_ResetCache" AutomationProperties.AutomationId="Settings_ResetCache" Content="Use default location" Command="{x:Bind ViewModel.ResetCacheLocationCommand}" />
                 <Button x:Uid="Settings_ClearCacheButton" AutomationProperties.AutomationId="Settings_ClearCacheButton" Content="Clear cache" Command="{x:Bind ViewModel.ClearCacheCommand}" />
             </StackPanel>
+
+            <!-- Work in the background -->
+            <ComboBox x:Uid="Settings_BackgroundWork" AutomationProperties.AutomationId="Settings_BackgroundWork" Header="Work in the background (thumbnails and imports)" MinWidth="280" Margin="0,8,0,0" SelectedIndex="{x:Bind ViewModel.BackgroundWorkIndex, Mode=TwoWay}">
+                <ComboBoxItem x:Uid="Settings_BackgroundWorkAuto" Content="Automatic: faster while you are not using the PC" />
+                <ComboBoxItem x:Uid="Settings_BackgroundWorkHalf" Content="Reduced" />
+                <ComboBoxItem x:Uid="Settings_BackgroundWorkLeast" Content="Least: one photo at a time" />
+            </ComboBox>
+            <TextBlock x:Uid="Settings_BackgroundWorkHelp" AutomationProperties.AutomationId="Settings_BackgroundWorkHelp" Text="Thumbnails follow this setting from the next time Photos Windows is opened." TextWrapping="Wrap" Opacity="0.8" />
 
             <!-- Backup -->
             <TextBlock x:Uid="Settings_Backup" AutomationProperties.AutomationId="Settings_Backup" Text="Backup and restore" Style="{StaticResource SectionHeaderStyle}" />

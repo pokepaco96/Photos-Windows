@@ -60,7 +60,7 @@ public sealed partial class EndToEndTests
             .ToList();
     }
 
-    private int SelectedCount() => App.TryFindById("SelectionText") is { } e && Regex.Match(e.Name, @"[\d,.]+") is { Success: true } m
+    private int SelectedCount() => App.TryFindById("SelectionText") is { } e && Regex.Match(e.Properties.Name.ValueOrDefault ?? string.Empty, @"[\d,.]+") is { Success: true } m
         ? int.Parse(m.Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture) : 0;
 
     private double GridPosition() => App.Find("AssetsGrid").Patterns.Scroll.Pattern.VerticalScrollPercent.Value;

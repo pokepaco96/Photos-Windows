@@ -32,10 +32,12 @@ public sealed class OrganizationService
     private readonly IFileDeleter _deleter;
     private readonly ThumbnailService _thumbnails;
     private readonly IClock _clock;
+    private readonly UndoHistory _undo;
     private readonly ILogger<OrganizationService> _logger;
 
-    public OrganizationService(ILibraryContext context, IAssetRepository assets, IAlbumRepository albums, IKeywordRepository keywords, IFileDeleter deleter, ThumbnailService thumbnails, IClock clock, ILogger<OrganizationService> logger)
+    public OrganizationService(ILibraryContext context, IAssetRepository assets, IAlbumRepository albums, IKeywordRepository keywords, IFileDeleter deleter, ThumbnailService thumbnails, IClock clock, UndoHistory undo, ILogger<OrganizationService> logger)
     {
+        _undo = undo;
         _context = context;
         _assets = assets;
         _albums = albums;
@@ -51,29 +53,47 @@ public sealed class OrganizationService
 
     private void Changed() => LibraryContentChanged?.Invoke(this, EventArgs.Empty);
 
+    /// <summary>Tells everybody about a change already made and remembers how to take it back.</summary>
+    private void Done(LibraryInfo library, UndoableKind kind, IReadOnlyList<long> changed, Func<CancellationToken, Task<int>> revert)
+    {
+        Changed();
+        _undo.Add(new UndoableChange(kind, changed), library, async ct =>
+        {
+            var count = await revert(ct).ConfigureAwait(false);
+            if (count > 0) Changed();
+            return count;
+        });
+    }
+
     // ---- Flags ----
     public async Task SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken ct)
     {
-        await _assets.SetFavoriteAsync(ids, favorite, ct).ConfigureAwait(false);
-        Changed();
+        var library = _context.RequireCurrent();
+        var changed = await _assets.SetFavoriteAsync(ids, favorite, ct).ConfigureAwait(false);
+        Done(library, favorite ? UndoableKind.Favorite : UndoableKind.Unfavorite, changed,
+            async c => (await _assets.SetFavoriteAsync(changed, !favorite, c).ConfigureAwait(false)).Count);
     }
 
     public async Task SetHiddenAsync(IReadOnlyCollection<long> ids, bool hidden, CancellationToken ct)
     {
-        await _assets.SetHiddenAsync(ids, hidden, ct).ConfigureAwait(false);
-        Changed();
+        var library = _context.RequireCurrent();
+        var changed = await _assets.SetHiddenAsync(ids, hidden, ct).ConfigureAwait(false);
+        Done(library, hidden ? UndoableKind.Hide : UndoableKind.Unhide, changed,
+            async c => (await _assets.SetHiddenAsync(changed, !hidden, c).ConfigureAwait(false)).Count);
     }
 
     public async Task MoveToTrashAsync(IReadOnlyCollection<long> ids, CancellationToken ct)
     {
-        await _assets.MoveToTrashAsync(ids, _clock.UtcNow, ct).ConfigureAwait(false);
-        Changed();
+        var library = _context.RequireCurrent();
+        var changed = await _assets.MoveToTrashAsync(ids, _clock.UtcNow, ct).ConfigureAwait(false);
+        Done(library, UndoableKind.Trash, changed, async c => (await _assets.RestoreFromTrashAsync(changed, c).ConfigureAwait(false)).Count);
     }
 
     public async Task RestoreAsync(IReadOnlyCollection<long> ids, CancellationToken ct)
     {
-        await _assets.RestoreFromTrashAsync(ids, ct).ConfigureAwait(false);
-        Changed();
+        var library = _context.RequireCurrent();
+        var changed = await _assets.RestoreFromTrashAsync(ids, ct).ConfigureAwait(false);
+        Done(library, UndoableKind.Restore, changed.Select(a => a.Id).ToList(), c => _assets.ReturnToTrashAsync(changed, c));
     }
 
     public async Task<DeletionPlan> PlanPermanentDeletionAsync(IReadOnlyCollection<long> ids, bool includeReferencedFiles, CancellationToken ct)
@@ -249,29 +269,34 @@ public sealed class OrganizationService
 
     public async Task<int> AddToAlbumAsync(long albumId, IReadOnlyCollection<long> ids, CancellationToken ct)
     {
+        var library = _context.RequireCurrent();
         var added = await _albums.AddAssetsAsync(albumId, ids, ct).ConfigureAwait(false);
-        Changed();
-        return added;
+        Done(library, UndoableKind.AddToAlbum, added, async c => (await _albums.RemoveAssetsAsync(albumId, added, c).ConfigureAwait(false)).Count);
+        return added.Count;
     }
 
     public async Task RemoveFromAlbumAsync(long albumId, IReadOnlyCollection<long> ids, CancellationToken ct)
     {
-        await _albums.RemoveAssetsAsync(albumId, ids, ct).ConfigureAwait(false);
-        Changed();
+        var library = _context.RequireCurrent();
+        var removed = await _albums.RemoveAssetsAsync(albumId, ids, ct).ConfigureAwait(false);
+        Done(library, UndoableKind.RemoveFromAlbum, removed.Select(e => e.AssetId).ToList(), c => _albums.PutBackAsync(albumId, removed, c));
     }
 
     /// <summary>Saves the order shown on screen, which may be only part of the album (see <see cref="IAlbumRepository.SetOrderAsync"/>).</summary>
     public async Task SetAlbumOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken ct)
     {
-        await _albums.SetOrderAsync(albumId, assetIds, ct).ConfigureAwait(false);
-        Changed();
+        var library = _context.RequireCurrent();
+        Reordered(library, albumId, await _albums.SetOrderAsync(albumId, assetIds, ct).ConfigureAwait(false));
     }
 
     public async Task MoveInAlbumAsync(long albumId, long assetId, int newIndex, CancellationToken ct)
     {
-        await _albums.MoveAssetAsync(albumId, assetId, newIndex, ct).ConfigureAwait(false);
-        Changed();
+        var library = _context.RequireCurrent();
+        Reordered(library, albumId, await _albums.MoveAssetAsync(albumId, assetId, newIndex, ct).ConfigureAwait(false));
     }
+
+    private void Reordered(LibraryInfo library, long albumId, IReadOnlyList<AlbumEntry> before) =>
+        Done(library, UndoableKind.ReorderAlbum, before.Select(e => e.AssetId).ToList(), c => _albums.PutBackAsync(albumId, before, c));
 
     private static void ValidateSmart(SmartAlbumDefinition definition)
     {

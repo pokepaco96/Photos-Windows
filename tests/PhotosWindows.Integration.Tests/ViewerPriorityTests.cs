@@ -108,7 +108,8 @@ public class ViewerPriorityTests
         await using var _ = host;
         var thumbs = host.Get<ThumbnailService>();
         thumbs.GenerationTimeout = TimeSpan.FromMilliseconds(300);
-        thumbs.SlotWriteOff = TimeSpan.FromMilliseconds(700);
+        // Well over what the pass takes on a busy PC: with 700 ms the first slot was sometimes back before the pass ended.
+        thumbs.SlotWriteOff = TimeSpan.FromSeconds(3);
 
         await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(2, thumbs.Stats.DecodesPastTimeout);

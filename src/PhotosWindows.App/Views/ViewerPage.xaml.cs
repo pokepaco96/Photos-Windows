@@ -306,7 +306,7 @@ public sealed partial class ViewerPage : Page
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.OriginalSource is TextBox) return;
+        if (e.OriginalSource is TextBox || IsDown(VirtualKey.Control) || IsDown(VirtualKey.Menu)) return; // Ctrl+F searches and Ctrl+Z undoes: they are not F and Z
         e.Handled = true;
         switch (e.Key)
         {
@@ -323,6 +323,8 @@ public sealed partial class ViewerPage : Page
             default: e.Handled = false; break; // Escape: see OnEscapeInvoked
         }
     }
+
+    private static bool IsDown(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     private void OnEscapeInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {

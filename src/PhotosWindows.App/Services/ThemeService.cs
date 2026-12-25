@@ -11,7 +11,7 @@ public sealed class ThemeService(ISettingsStore settings, WindowContext window)
 
     public void Set(AppTheme theme)
     {
-        settings.Save(settings.Load() with { Theme = theme });
+        settings.Update(s => s with { Theme = theme });
         Apply(theme);
     }
 

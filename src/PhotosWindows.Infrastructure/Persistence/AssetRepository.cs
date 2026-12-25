@@ -267,17 +267,40 @@ public sealed class AssetRepository : IAssetRepository
             (await c.QueryAsync<FileRow>("SELECT * FROM asset_files WHERE sha256 = @sha256", new { sha256 }).ConfigureAwait(false)).Select(r => r.ToFile()).ToList(),
             cancellationToken);
 
-    public Task SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET is_favorite = @v WHERE id IN (SELECT value FROM json_each(@ids))", new { v = favorite ? 1 : 0, ids = Json(ids) }, t), cancellationToken);
+    public Task<IReadOnlyList<long>> SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken cancellationToken) =>
+        UpdateChangedAsync("UPDATE assets SET is_favorite = @v WHERE is_favorite <> @v AND id IN (SELECT value FROM json_each(@ids)) RETURNING id", new { v = favorite ? 1 : 0, ids = Json(ids) }, cancellationToken);
 
-    public Task SetHiddenAsync(IReadOnlyCollection<long> ids, bool hidden, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET is_hidden = @v WHERE id IN (SELECT value FROM json_each(@ids))", new { v = hidden ? 1 : 0, ids = Json(ids) }, t), cancellationToken);
+    public Task<IReadOnlyList<long>> SetHiddenAsync(IReadOnlyCollection<long> ids, bool hidden, CancellationToken cancellationToken) =>
+        UpdateChangedAsync("UPDATE assets SET is_hidden = @v WHERE is_hidden <> @v AND id IN (SELECT value FROM json_each(@ids)) RETURNING id", new { v = hidden ? 1 : 0, ids = Json(ids) }, cancellationToken);
 
-    public Task MoveToTrashAsync(IReadOnlyCollection<long> ids, DateTime deletedUtc, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET deleted_utc = @d WHERE deleted_utc IS NULL AND id IN (SELECT value FROM json_each(@ids))", new { d = DbFormat.Utc(deletedUtc), ids = Json(ids) }, t), cancellationToken);
+    public Task<IReadOnlyList<long>> MoveToTrashAsync(IReadOnlyCollection<long> ids, DateTime deletedUtc, CancellationToken cancellationToken) =>
+        UpdateChangedAsync("UPDATE assets SET deleted_utc = @d WHERE deleted_utc IS NULL AND id IN (SELECT value FROM json_each(@ids)) RETURNING id", new { d = DbFormat.Utc(deletedUtc), ids = Json(ids) }, cancellationToken);
 
-    public Task RestoreFromTrashAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET deleted_utc = NULL WHERE id IN (SELECT value FROM json_each(@ids))", new { ids = Json(ids) }, t), cancellationToken);
+    private Task<IReadOnlyList<long>> UpdateChangedAsync(string update, object parameters, CancellationToken cancellationToken) =>
+        _db.WriteAsync<IReadOnlyList<long>>(async (c, t) => (await c.QueryAsync<long>(update, parameters, t).ConfigureAwait(false)).ToList(), cancellationToken);
+
+    public Task<IReadOnlyList<TrashedAsset>> RestoreFromTrashAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken) =>
+        _db.WriteAsync<IReadOnlyList<TrashedAsset>>(async (c, t) =>
+        {
+            var p = new { ids = Json(ids) };
+            var trashed = (await c.QueryAsync<(long Id, string Deleted)>("SELECT id, deleted_utc FROM assets WHERE deleted_utc IS NOT NULL AND id IN (SELECT value FROM json_each(@ids))", p, t).ConfigureAwait(false))
+                .Select(r => new TrashedAsset(r.Id, DbFormat.ParseUtc(r.Deleted))).ToList();
+            await c.ExecuteAsync("UPDATE assets SET deleted_utc = NULL WHERE deleted_utc IS NOT NULL AND id IN (SELECT value FROM json_each(@ids))", p, t).ConfigureAwait(false);
+            return trashed;
+        }, cancellationToken);
+
+    public Task<int> ReturnToTrashAsync(IReadOnlyCollection<TrashedAsset> assets, CancellationToken cancellationToken) =>
+        _db.WriteAsync(async (c, t) =>
+        {
+            var changed = 0;
+            foreach (var sameDate in assets.GroupBy(a => a.DeletedUtc))
+            {
+                changed += await c.ExecuteAsync("UPDATE assets SET deleted_utc = @d WHERE deleted_utc IS NULL AND id IN (SELECT value FROM json_each(@ids))",
+                    new { d = DbFormat.Utc(sameDate.Key), ids = Json(sameDate.Select(a => a.Id).ToList()) }, t).ConfigureAwait(false);
+            }
+
+            return changed;
+        }, cancellationToken);
 
     public Task<IReadOnlyList<AssetFile>> RemoveFromCatalogAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken) =>
         _db.WriteAsync<IReadOnlyList<AssetFile>>(async (c, t) =>

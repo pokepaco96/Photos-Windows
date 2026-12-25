@@ -7,6 +7,13 @@
     NavigationCacheMode="Disabled">
 
     <Page.Resources>
+        <!-- The title of a day: it looks like text and lights up under the pointer. -->
+        <Style x:Key="GroupHeaderStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="Margin" Value="-6,0,0,0" />
+        </Style>
         <DataTemplate x:Key="TileTemplate" x:DataType="vm:AssetItemViewModel">
             <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                 <FontIcon Glyph="&#xEB9F;" FontSize="28" Opacity="0.35" Visibility="{x:Bind ThumbnailFailed, Mode=OneWay}" />
@@ -49,7 +56,7 @@
                     <ComboBoxItem x:Uid="Group_Years" AutomationProperties.AutomationId="Group_Years" Content="Years" />
                     <ComboBoxItem x:Uid="Group_None" AutomationProperties.AutomationId="Group_None" Content="All" />
                 </ComboBox>
-                <ComboBox AutomationProperties.AutomationId="MediaFilterCombo" SelectedIndex="{x:Bind ViewModel.MediaFilterIndex, Mode=TwoWay}" MinWidth="110" AutomationProperties.Name="Media type">
+                <ComboBox x:Uid="Library_MediaFilter" AutomationProperties.AutomationId="MediaFilterCombo" SelectedIndex="{x:Bind ViewModel.MediaFilterIndex, Mode=TwoWay}" MinWidth="110" AutomationProperties.Name="Media type">
                     <ComboBoxItem x:Uid="Filter_All" AutomationProperties.AutomationId="Filter_All" Content="Photos and videos" />
                     <ComboBoxItem x:Uid="Filter_Photos" AutomationProperties.AutomationId="Filter_Photos" Content="Photos" />
                     <ComboBoxItem x:Uid="Filter_Videos" AutomationProperties.AutomationId="Filter_Videos" Content="Videos" />
@@ -114,6 +121,7 @@
 
         <GridView
             x:Name="AssetsGrid"
+            x:Uid="Library_Grid"
             AutomationProperties.AutomationId="AssetsGrid"
             Grid.Row="2"
             Margin="-4,0,-24,0"
@@ -144,10 +152,13 @@
                 <GroupStyle>
                     <GroupStyle.HeaderTemplate>
                         <DataTemplate x:DataType="vm:AssetGroup">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="{x:Bind Title}" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" VerticalAlignment="Bottom" Margin="0,0,0,3" />
-                            </StackPanel>
+                            <Button x:Uid="Library_GroupHeader" AutomationProperties.AutomationId="Library_GroupHeader" Style="{StaticResource GroupHeaderStyle}" Click="OnGroupHeaderClick"
+                                    AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" ToolTipService.ToolTip="Select all these photos (with Ctrl, add them or take them out)">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <TextBlock Text="{x:Bind Title}" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" VerticalAlignment="Bottom" Margin="0,0,0,3" />
+                                </StackPanel>
+                            </Button>
                         </DataTemplate>
                     </GroupStyle.HeaderTemplate>
                 </GroupStyle>
