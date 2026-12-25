@@ -195,5 +195,53 @@ public class ViewerPriorityTests
         Assert.Empty(Directory.EnumerateFiles(host.Get<ILibraryContext>().Current!.ThumbnailsPath, "*.tmp", SearchOption.AllDirectories));
     }
 
+    /// <summary>Poster frames that wait until they are told to go on.</summary>
+    private sealed class HeldVideoFrames : IVideoFrameExtractor
+    {
+        public TaskCompletionSource GoOn { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public System.Collections.Concurrent.ConcurrentBag<string> Started { get; } = [];
+
+        public async Task<RasterImage?> ExtractPosterFrameAsync(string path, int maxLongSide, CancellationToken cancellationToken)
+        {
+            Started.Add(Path.GetFileName(path));
+            await GoOn.Task;
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task Tiles_that_went_by_while_scrolling_are_never_decoded()
+    {
+        var frames = new HeldVideoFrames();
+        await using var host = new TestHost(s => s.AddSingleton<IVideoFrameExtractor>(frames));
+        await host.CreateLibraryAsync();
+        var dir = host.SourceDir("lib");
+        for (var i = 0; i < 24; i++) Fixtures.QuickTime(Path.Combine(dir, $"v{i:00}.mov"), TimeSpan.FromMinutes(1), new DateTime(2020, 1, 1).AddDays(i));
+        await host.Import.ImportAsync(new ImportRequest([dir], ImportMode.AddInPlace), null, CancellationToken.None);
+        var tiles = (await host.AllAsync()).OrderBy(a => a.FileName).ToList();
+        var thumbs = host.Get<ThumbnailService>();
+
+        // The first ones take every slot of the grid, and the next ones wait for their turn...
+        using var scrolledAway = new CancellationTokenSource();
+        var first = new List<Task>();
+        while (thumbs.Stats.InteractiveWaiting == 0)
+        {
+            first.Add(thumbs.GetOrCreateAsync(tiles[first.Count].Id, ThumbnailSize.Small, CancellationToken.None));
+            while (thumbs.Stats is var s && s.InteractiveBusy + s.InteractiveWaiting < first.Count) await Task.Delay(1);
+        }
+
+        var wentBy = tiles.Skip(first.Count).Take(5).Select(t => thumbs.GetOrCreateAsync(t.Id, ThumbnailSize.Small, scrolledAway.Token)).ToList();
+        while (thumbs.Stats.InteractiveWaiting < 6) await Task.Delay(5);
+
+        // ...but the user goes on scrolling, and stops at another one.
+        scrolledAway.Cancel();
+        foreach (var tile in wentBy) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tile);
+        var stopped = thumbs.GetOrCreateAsync(tiles[^1].Id, ThumbnailSize.Small, CancellationToken.None);
+        frames.GoOn.SetResult();
+        await Task.WhenAll(first.Append(stopped)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(tiles.Take(first.Count).Append(tiles[^1]).Select(t => t.FileName).Order(), frames.Started.Order());
+    }
+
     private static CancellationToken ViewerCancellation(CancellationTokenSource cts) => cts.Token;
 }
