@@ -93,6 +93,17 @@ internal sealed class RenderGeometry
             Math.Clamp((int)Math.Ceiling(bottom - 1e-6) + margin - y, 1, _sourceHeight - y));
     }
 
+    /// <summary>
+    /// The first pixel of the output within <paramref name="area"/>, when the output is a piece of the source as it is: neither
+    /// turned nor mirrored, and with the same size.
+    /// </summary>
+    public (int X, int Y)? PlainPiece(PixelArea area)
+    {
+        if (!_exact || _total.M11 != 1 || _total.M22 != 1 || _total.M12 != 0 || _total.M21 != 0) return null;
+        var (x, y) = ((int)Math.Round(-_total.Dx) - area.X, (int)Math.Round(-_total.Dy) - area.Y);
+        return x >= 0 && y >= 0 && x + Width <= area.Width && y + Height <= area.Height ? (x, y) : null;
+    }
+
     /// <summary>How the output of <see cref="Draw(SKBitmap, PixelArea)"/> is stored.</summary>
     public SKImageInfo OutputInfo(SKBitmap source) =>
         new(Width, Height, SKColorType.Bgra8888, source.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Premul);

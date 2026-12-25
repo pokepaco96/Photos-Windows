@@ -107,6 +107,18 @@ public sealed class SkiaImageRenderer : IImageRenderer
         var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
+            if (source.ColorType == SKColorType.Bgra8888 && geometry.PlainPiece(area) is var (left, top))
+            {
+                // Most changes in the editor: straight from the photo to the picture.
+                unsafe
+                {
+                    var first = (byte*)source.GetPixels() + (long)top * source.RowBytes + left * 4L;
+                    ToneProcessor.Apply(first, source.RowBytes, (byte*)pinned.AddrOfPinnedObject(), info.Width, info.Height, recipe, geometry.Placement);
+                }
+
+                return new RasterImage(info.Width, info.Height, pixels) { IsOpaque = true };
+            }
+
             using var view = new SKBitmap();
             if (!view.InstallPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes)) throw new MediaDecodeException("There is not enough memory for the picture.");
             geometry.Draw(source, area, view);
@@ -433,7 +445,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
 
         var pixels = raster.Pixels;
         if (raster.Profile is { } profile && SpaceOf(profile) is { } space && NeedsConversion(space)) pixels = ToSrgb(pixels, raster.Width, raster.Height, space);
-        if (IsOpaque(pixels))
+        if (raster.IsOpaque || IsOpaque(pixels))
         {
             // Skia reads the decoded pixels where they are: copying them doubled the memory of every decoded photo.
             var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);

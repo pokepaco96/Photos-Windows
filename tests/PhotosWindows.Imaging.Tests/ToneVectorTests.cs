@@ -1,5 +1,6 @@
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.Imaging.Tests;
@@ -105,6 +106,78 @@ public class ToneVectorTests
                 Assert.True(expected.AsSpan().SequenceEqual(actual), $"{width}×{height}, vectors {vectors}");
             }
         }
+    }
+
+    [Fact]
+    public unsafe void In_place_and_from_one_picture_to_another_give_the_same_whatever_the_groups_of_rows()
+    {
+        var random = new Random(11);
+        var before = ToneProcessor.MinBandPixels;
+        try
+        {
+            for (var round = 0; round < 300; round++)
+            {
+                var (width, height) = (random.Next(1, 70), random.Next(1, 90));
+                var recipe = EditRecipe.Identity with
+                {
+                    Exposure = random.Next(2) * 0.4, Shadows = random.Next(2) * 0.5, Brightness = random.Next(2) * 0.3, Vignette = random.Next(2) * 0.6, Sharpness = random.Next(3) * 0.5,
+                };
+                var source = Picture(random, width, height, transparent: round % 3 == 0);
+                ToneProcessor.MinBandPixels = int.MaxValue; // one group
+                var expected = Apply(source, width, height, recipe, vectors: true);
+
+                ToneProcessor.MinBandPixels = random.Next(1, 400);
+                Assert.True(expected.AsSpan().SequenceEqual(Apply(source, width, height, recipe, vectors: true)), $"in place, round {round}: {width}×{height}, {recipe}");
+
+                // The source is a piece of a wider picture, which must stay as it was.
+                var stride = (width + 5) * 4;
+                var wide = new byte[stride * height];
+                random.NextBytes(wide);
+                for (var y = 0; y < height; y++) source.AsSpan(y * width * 4, width * 4).CopyTo(wide.AsSpan(y * stride));
+                var same = (byte[])wide.Clone();
+                var actual = new byte[source.Length];
+                fixed (byte* from = wide, to = actual) ToneProcessor.Apply(from, stride, to, width, height, recipe);
+                Assert.True(expected.AsSpan().SequenceEqual(actual), $"to another, round {round}: {width}×{height}, {recipe}");
+                Assert.True(same.AsSpan().SequenceEqual(wide));
+            }
+        }
+        finally
+        {
+            ToneProcessor.MinBandPixels = before;
+        }
+    }
+
+    [Fact]
+    public async Task The_direct_way_of_the_editor_gives_the_same_as_drawing_the_photo_first()
+    {
+        var random = new Random(12);
+        IImageRenderer renderer = new SkiaImageRenderer([]);
+        var direct = 0;
+        for (var round = 0; round < 300; round++)
+        {
+            var (width, height) = (random.Next(2, 120), random.Next(2, 90));
+            var source = new RasterImage(width, height, Picture(random, width, height, transparent: false), random.Next(3) == 0 ? random.Next(2, 9) : 1);
+            var (w, h) = (0.2 + random.NextDouble() * 0.8, 0.2 + random.NextDouble() * 0.8);
+            var recipe = EditRecipe.Identity with
+            {
+                Crop = random.Next(3) == 0 ? NormalizedRect.Full : new NormalizedRect(random.NextDouble() * (1 - w), random.NextDouble() * (1 - h), w, h),
+                QuarterTurns = random.Next(4) == 0 ? random.Next(4) : 0, FlipHorizontal = random.Next(6) == 0,
+                Exposure = random.Next(2) * 0.4, Vignette = random.Next(2) * 0.6, Sharpness = random.Next(2) * 0.5,
+            };
+            using var bitmap = SkiaImageRenderer.ToBitmap(source);
+            var geometry = new RenderGeometry(width, height, source.Orientation, recipe.Normalize(), 1600);
+            var whole = new PixelArea(0, 0, width, height);
+            if (geometry.PlainPiece(whole) is not null) direct++;
+            using var drawn = geometry.Draw(bitmap, whole);
+            var expected = Apply(drawn.GetPixelSpan().ToArray(), drawn.Width, drawn.Height, recipe with { Vignette = 0, Sharpness = 0 }, vectors: true);
+            ToneProcessor.Apply(expected, drawn.Width, drawn.Height, EditRecipe.Identity with { Vignette = recipe.Vignette, Sharpness = recipe.Sharpness }, geometry.Placement);
+
+            var actual = await renderer.RenderPixelsAsync(source, recipe, 1600, CancellationToken.None);
+            Assert.Equal((drawn.Width, drawn.Height), (actual.Width, actual.Height));
+            Assert.True(expected.AsSpan().SequenceEqual(actual.Pixels), $"round {round}: {width}×{height}, {source.Orientation}, {recipe}");
+        }
+
+        Assert.InRange(direct, 60, 250); // both ways were tried
     }
 
     [Fact]

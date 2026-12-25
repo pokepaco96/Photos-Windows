@@ -33,7 +33,7 @@ public static partial class ToneProcessor
 
     /// <summary>Processes the pixels of a row in groups of eight and returns how many were done.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)] // fast from the first photo, without a slow first version
-    private static unsafe int ToneRow(byte* row, int width, in ToneParams p, float* tableR, float* tableG, float* tableB, double* inverse, double* value, double* series)
+    private static unsafe int ToneRow(byte* source, byte* dest, int width, in ToneParams p, float* tableR, float* tableG, float* tableB, double* inverse, double* value, double* series)
     {
         var (one, zero, half) = (Vector256.Create(1f), Vector256<float>.Zero, Vector256.Create(0.5f));
         var (lumaR, lumaG, lumaB) = (Vector256.Create(LumaR), Vector256.Create(LumaG), Vector256.Create(LumaB));
@@ -48,11 +48,10 @@ public static partial class ToneProcessor
         var x = 0;
         for (; x <= width - 8; x += 8)
         {
-            var at = (uint*)(row + x * 4);
-            var packed = Vector256.Load(at);
+            var packed = Vector256.Load((uint*)(source + x * 4));
             if ((packed & alpha) != alpha)
             {
-                TonePixels(row, x, x + 8, in p);
+                TonePixels(source, dest, x, x + 8, in p);
                 continue;
             }
 
@@ -108,7 +107,7 @@ public static partial class ToneProcessor
                 b += (l - b) * amount;
             }
 
-            Vector256.Store(Pack(ToBytes(Limit(r, zero, one) * 255f), ToBytes(Limit(g, zero, one) * 255f), ToBytes(Limit(b, zero, one) * 255f), alpha), at);
+            Vector256.Store(Pack(ToBytes(Limit(r, zero, one) * 255f), ToBytes(Limit(g, zero, one) * 255f), ToBytes(Limit(b, zero, one) * 255f), alpha), (uint*)(dest + x * 4));
         }
 
         return x;

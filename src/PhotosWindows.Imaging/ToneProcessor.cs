@@ -1,4 +1,5 @@
 using System.Buffers;
+using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.Imaging;
@@ -19,57 +20,162 @@ public static partial class ToneProcessor
     private static readonly float[] LinearToSrgb = BuildEncodeLut();
 
     /// <param name="placement">Where these pixels are in the finished picture when they are only a part of it.</param>
-    public static void Apply(Span<byte> bgra, int width, int height, EditRecipe recipe, RenderPlacement? placement = null)
+    public static unsafe void Apply(Span<byte> bgra, int width, int height, EditRecipe recipe, RenderPlacement? placement = null)
     {
         if (bgra.Length < width * height * 4) throw new ArgumentException("Buffer too small.", nameof(bgra));
+        fixed (byte* pixels = bgra) Apply(pixels, width * 4, pixels, width, height, recipe, placement);
+    }
+
+    /// <summary>
+    /// From one picture to another, or in place. Each group of rows is finished in one go, with only the three it is working on
+    /// aside, so the source is never changed and no copy of it is needed: that copy was a quarter of the time.
+    /// </summary>
+    internal static unsafe void Apply(byte* source, int sourceStride, byte* dest, int width, int height, EditRecipe recipe, RenderPlacement? placement = null)
+    {
         var r = recipe.Normalize();
-        if (r.HasTone)
+        var work = new RowWork(r, width, placement ?? new RenderPlacement(0, 0, width, height));
+        var stride = width * 4;
+        var k = width >= 3 && height >= 3 ? (float)r.Sharpness * 0.9f : 0;
+        var inPlace = source == dest; // then both have the same rows
+        if (inPlace && work.IsCopy && k <= 0) return;
+
+        // One photo of many made at once in the background: their threads are already using the PC.
+        // Otherwise many small groups: the threads do not all go at the same speed, and the last one is waited for.
+        var bands = HeavyDecodeGate.CurrentPriority == DecodePriority.Background ? 1 : (int)Math.Clamp((long)width * height / MinBandPixels, 1, Math.Min(height, Environment.ProcessorCount * 8));
+        int Start(int band) => (int)((long)height * band / bands);
+
+        // The rows beside each group, which other threads will have changed by the time they are needed.
+        var saved = inPlace && k > 0 && bands > 1 ? ArrayPool<byte>.Shared.Rent(bands * 2 * stride) : null;
+        for (var band = 1; saved is not null && band < bands; band++)
         {
-            ApplyTone(bgra, width, height, r);
+            new ReadOnlySpan<byte>(source + (long)(Start(band) - 1) * stride, stride * 2).CopyTo(saved.AsSpan(band * 2 * stride));
         }
 
-        if (r.Vignette > 0)
-        {
-            ApplyVignette(bgra, width, height, (float)r.Vignette, placement ?? new RenderPlacement(0, 0, width, height));
-        }
+        var (from, to) = ((nint)source, (nint)dest);
+        if (bands == 1) Band(0);
+        else Parallel.For(0, bands, Band);
+        if (saved is not null) ArrayPool<byte>.Shared.Return(saved);
 
-        if (r.Sharpness > 0)
+        void Band(int band)
         {
-            ApplySharpen(bgra, width, height, (float)r.Sharpness);
+            var (top, bottom) = (Start(band), Start(band + 1));
+            if (k <= 0)
+            {
+                for (var y = top; y < bottom; y++) work.Do((byte*)from + (long)y * sourceStride, (byte*)to + (long)y * stride, y);
+                return;
+            }
+
+            var buffer = ArrayPool<byte>.Shared.Rent(stride * 3);
+            fixed (byte* rows = buffer, beside = saved)
+            {
+                var above = rows;
+                var current = rows + stride;
+                var below = rows + stride * 2;
+                if (top > 0) work.Do(beside is null ? (byte*)from + (long)(top - 1) * sourceStride : beside + (long)band * 2 * stride, above, top - 1);
+                work.Do((byte*)from + (long)top * sourceStride, current, top);
+                for (var y = top; y < bottom; y++)
+                {
+                    var next = y + 1;
+                    if (next < height) work.Do(next == bottom && beside is not null ? beside + ((band + 1L) * 2 + 1) * stride : (byte*)from + (long)next * sourceStride, below, next);
+                    var row = (byte*)to + (long)y * stride;
+                    if (y == 0 || next == height) Buffer.MemoryCopy(current, row, stride, stride); // the edges stay as they are
+                    else SharpenPixels(above, current, below, row, width, k, work.Vectors);
+                    var done = above;
+                    above = current;
+                    current = below;
+                    below = done;
+                }
+            }
+
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
-    private static unsafe void ApplyTone(Span<byte> bgra, int width, int height, EditRecipe r)
+    /// <summary>For tests: smaller groups of rows.</summary>
+    internal static int MinBandPixels { get; set; } = 8 * 1024;
+
+    /// <summary>Everything that needs one row only: tone, colour and vignette.</summary>
+    private sealed class RowWork
     {
-        var p = new ToneParams(r);
-        var vectors = UseVectors;
-        var (tableR, tableG, tableB) = vectors ? (ChannelTable(p.GainR, in p), ChannelTable(p.GainG, in p), ChannelTable(p.GainB, in p)) : ([], [], []);
-        var powers = vectors && p.PowerPerPixel ? new PowerTable(p.BrightnessGamma) : null;
-        fixed (byte* basePtr = bgra)
+        private readonly bool _tone;
+        private readonly ToneParams _params;
+        private readonly float[] _tableR = [], _tableG = [], _tableB = [];
+        private readonly PowerTable? _powers;
+        private readonly int _width;
+        private readonly RenderPlacement _place;
+        private readonly float _vignette, _centreX, _centreY, _farthest;
+
+        public RowWork(EditRecipe r, int width, RenderPlacement place)
         {
-            var ptr = (IntPtr)basePtr;
-            Parallel.For(0, height, y =>
+            Vectors = UseVectors;
+            (_width, _place) = (width, place);
+            _tone = r.HasTone;
+            if (_tone)
             {
-                var row = (byte*)ptr + (long)y * width * 4;
-                var done = 0;
-                if (vectors)
+                _params = new ToneParams(r);
+                if (Vectors)
                 {
-                    fixed (float* tr = tableR, tg = tableG, tb = tableB)
-                    fixed (double* inverse = powers?.Inverse, value = powers?.Value, series = powers?.Series) done = ToneRow(row, width, in p, tr, tg, tb, inverse, value, series);
+                    (_tableR, _tableG, _tableB) = (ChannelTable(_params.GainR, in _params), ChannelTable(_params.GainG, in _params), ChannelTable(_params.GainB, in _params));
+                    if (_params.PowerPerPixel) _powers = new PowerTable(_params.BrightnessGamma);
+                }
+            }
+
+            (_centreX, _centreY) = ((place.WholeWidth - 1) / 2f, (place.WholeHeight - 1) / 2f);
+            _farthest = MathF.Sqrt(_centreX * _centreX + _centreY * _centreY);
+            _vignette = _farthest > 0 ? (float)r.Vignette : 0;
+        }
+
+        public bool Vectors { get; }
+
+        public bool IsCopy => !_tone && _vignette <= 0;
+
+        /// <summary>Row number <paramref name="y"/>, from <paramref name="source"/> to <paramref name="dest"/>, which may be the same.</summary>
+        public unsafe void Do(byte* source, byte* dest, int y)
+        {
+            if (_tone)
+            {
+                var done = 0;
+                if (Vectors)
+                {
+                    fixed (float* r = _tableR, g = _tableG, b = _tableB)
+                    fixed (double* inverse = _powers?.Inverse, value = _powers?.Value, series = _powers?.Series) done = ToneRow(source, dest, _width, in _params, r, g, b, inverse, value, series);
                 }
 
-                TonePixels(row, done, width, in p);
-            });
+                TonePixels(source, dest, done, _width, in _params);
+            }
+            else if (source != dest)
+            {
+                Buffer.MemoryCopy(source, dest, _width * 4L, _width * 4L);
+            }
+
+            if (_vignette <= 0) return;
+            var dy = y + _place.Y - _centreY;
+            for (var x = Vectors ? VignetteRow(dest, _width, _vignette, _place.X, _centreX, dy, _farthest) : 0; x < _width; x++)
+            {
+                var dx = x + _place.X - _centreX;
+                var d = MathF.Sqrt(dx * dx + dy * dy) / _farthest;
+                var factor = 1f - _vignette * 0.85f * SmoothStep(0.35f, 1.05f, d);
+                var px = dest + x * 4;
+                px[0] = ToByte(px[0] * factor);
+                px[1] = ToByte(px[1] * factor);
+                px[2] = ToByte(px[2] * factor);
+            }
         }
     }
 
-    private static unsafe void TonePixels(byte* row, int from, int to, in ToneParams p)
+    private static unsafe void TonePixels(byte* source, byte* dest, int from, int to, in ToneParams p)
     {
         for (var x = from; x < to; x++)
         {
-            var px = row + x * 4;
+            var px = source + x * 4;
+            var result = dest + x * 4;
             var a = px[3];
-            if (a == 0) continue;
+            if (a == 0)
+            {
+                *(uint*)result = *(uint*)px;
+                continue;
+            }
+
             float bf = px[0], gf = px[1], rf = px[2];
             if (a < 255)
             {
@@ -80,9 +186,10 @@ public static partial class ToneProcessor
 
             var (ro, go, bo) = Process(Math.Min(rf, 255f), Math.Min(gf, 255f), Math.Min(bf, 255f), in p);
             var scale = a / 255f;
-            px[0] = ToByte(bo * scale);
-            px[1] = ToByte(go * scale);
-            px[2] = ToByte(ro * scale);
+            result[0] = ToByte(bo * scale);
+            result[1] = ToByte(go * scale);
+            result[2] = ToByte(ro * scale);
+            result[3] = a;
         }
     }
 
@@ -159,87 +266,12 @@ public static partial class ToneProcessor
         return (Math.Clamp(r, 0f, 1f) * 255f, Math.Clamp(g, 0f, 1f) * 255f, Math.Clamp(b, 0f, 1f) * 255f);
     }
 
-    private static unsafe void ApplyVignette(Span<byte> bgra, int width, int height, float amount, RenderPlacement placement)
-    {
-        var cx = (placement.WholeWidth - 1) / 2f;
-        var cy = (placement.WholeHeight - 1) / 2f;
-        var maxDist = MathF.Sqrt(cx * cx + cy * cy);
-        if (maxDist <= 0) return;
-        var vectors = UseVectors;
-        fixed (byte* basePtr = bgra)
-        {
-            var ptr = (IntPtr)basePtr;
-            Parallel.For(0, height, y =>
-            {
-                var row = (byte*)ptr + (long)y * width * 4;
-                var dy = y + placement.Y - cy;
-                for (var x = vectors ? VignetteRow(row, width, amount, placement.X, cx, dy, maxDist) : 0; x < width; x++)
-                {
-                    var dx = x + placement.X - cx;
-                    var d = MathF.Sqrt(dx * dx + dy * dy) / maxDist;
-                    var factor = 1f - amount * 0.85f * SmoothStep(0.35f, 1.05f, d);
-                    var px = row + x * 4;
-                    px[0] = ToByte(px[0] * factor);
-                    px[1] = ToByte(px[1] * factor);
-                    px[2] = ToByte(px[2] * factor);
-                }
-            });
-        }
-    }
-
-    /// <summary>
-    /// 3×3 unsharp-style sharpening. Edges are left untouched. It works in place: each group of rows keeps a copy of the two
-    /// it is reading, and of its neighbours' rows it needs, instead of a copy of the whole photo (183 MB for 48 MP).
-    /// </summary>
-    private static unsafe void ApplySharpen(Span<byte> bgra, int width, int height, float amount)
-    {
-        if (width < 3 || height < 3) return;
-        var stride = width * 4;
-        var k = amount * 0.9f;
-        var vectors = UseVectors;
-        var rows = height - 2; // from the second to the last but one
-        var bands = Math.Clamp(rows / 16, 1, Environment.ProcessorCount * 2);
-        int Start(int band) => 1 + (int)((long)rows * band / bands);
-        var saved = ArrayPool<byte>.Shared.Rent(bands * 2 * stride);
-        for (var band = 0; band < bands; band++)
-        {
-            bgra.Slice((Start(band) - 1) * stride, stride).CopyTo(saved.AsSpan(band * 2 * stride));
-            bgra.Slice(Start(band + 1) * stride, stride).CopyTo(saved.AsSpan((band * 2 + 1) * stride));
-        }
-
-        fixed (byte* basePtr = bgra)
-        {
-            var ptr = (IntPtr)basePtr;
-            Parallel.For(0, bands, band =>
-            {
-                var buffer = ArrayPool<byte>.Shared.Rent(stride);
-                fixed (byte* start = saved, own = buffer)
-                {
-                    var above = start + (long)band * 2 * stride; // reused for the copies once its row is not needed
-                    var after = above + stride;
-                    var current = own;
-                    var end = Start(band + 1);
-                    for (var y = Start(band); y < end; y++)
-                    {
-                        var dest = (byte*)ptr + (long)y * stride;
-                        Buffer.MemoryCopy(dest, current, stride, stride);
-                        SharpenPixels(above, current, y + 1 < end ? dest + stride : after, dest, width, k, vectors);
-                        var done = above;
-                        above = current;
-                        current = done;
-                    }
-                }
-
-                ArrayPool<byte>.Shared.Return(buffer);
-            });
-        }
-
-        ArrayPool<byte>.Shared.Return(saved);
-    }
-
+    /// <summary>3×3 unsharp-style sharpening of one row. The pixels at both ends stay as they are.</summary>
     private static unsafe void SharpenPixels(byte* above, byte* row, byte* below, byte* dest, int width, float k, bool vectors)
     {
         var last = (width - 1) * 4;
+        *(uint*)dest = *(uint*)row;
+        *(uint*)(dest + last) = *(uint*)(row + last);
         for (var i = vectors ? SharpenRow(above, row, below, dest, 4, last, k) : 4; i < last; i += 4)
         {
             for (var c = i; c < i + 3; c++)
@@ -249,6 +281,8 @@ public static partial class ToneProcessor
                 // Never exceed alpha in premultiplied buffers.
                 dest[c] = (byte)Math.Clamp((int)MathF.Round(value), 0, row[i + 3]);
             }
+
+            dest[i + 3] = row[i + 3];
         }
     }
 
