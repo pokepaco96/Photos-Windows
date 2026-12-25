@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
@@ -188,5 +189,94 @@ public sealed partial class EndToEndTests
         App.SetText("Settings_SlideshowSeconds", "3");
         Top();
         if (FirstTile() != newest) throw new InvalidOperationException("Back to the usual order the library does not start with the newest photo.");
+    });
+
+    /// <summary>
+    /// The grid keeps its own selection because WinUI took 18 s to select 50,000 photos. WinUI then never takes out what is left
+    /// over when a selection made with Shift shrinks, and in an album it would move one photo when two are dragged.
+    /// </summary>
+    [Fact, Step(90)]
+    public void S90_Extend_shrink_and_reorder() => Run(90, "Library: Shift extends and shrinks the selection, Ctrl+A selects everything and Escape nothing; in an album, two photos are dragged to another place together", ["library"], null, () =>
+    {
+        static Point Center((string Name, Rectangle Bounds, bool Selected) t) => new(t.Bounds.Left + t.Bounds.Width / 2, t.Bounds.Top + t.Bounds.Height / 2);
+        List<(string Name, Rectangle Bounds, bool Selected)> InOrder() => TilesOnScreen().OrderBy(t => t.Bounds.Top).ThenBy(t => t.Bounds.Left).ToList();
+        void ClickAt(Point at, params VirtualKeyShort[] keys)
+        {
+            foreach (var key in keys) Keyboard.Press(key);
+            Thread.Sleep(150);
+            Press(at);
+            Release();
+            foreach (var key in keys) Keyboard.Release(key);
+            Thread.Sleep(300);
+        }
+
+        void Expect(int first, int last, string when)
+        {
+            var wrong = InOrder().Select((t, i) => (t, i)).Where(x => x.t.Selected != (x.i >= first && x.i <= last)).Select(x => $"{x.i} {x.t.Name}").ToList();
+            if (wrong.Count > 0 || SelectedCount() != last - first + 1) throw new InvalidOperationException($"{when}: {SelectedCount()} selected instead of tiles {first} to {last}; wrong: {string.Join(", ", wrong.Take(5))}");
+        }
+
+        Nav("Nav_All");
+        WaitLibraryIdle();
+        App.SetSlider("Library_Zoom", 90); // enough photos on screen also when every day has one
+        App.Find("AssetsGrid").Patterns.Scroll.PatternOrDefault?.SetScrollPercent(-1, 0);
+        Thread.Sleep(900);
+        var tiles = InOrder();
+        ClickAt(Center(tiles[1]));
+        ClickAt(Center(tiles[3]), VirtualKeyShort.SHIFT);
+        Expect(1, 3, "Shift + click");
+        ClickAt(Center(tiles[2]), VirtualKeyShort.SHIFT);
+        Expect(1, 2, "Shift + click nearer");
+        ClickAt(Center(tiles[0]), VirtualKeyShort.SHIFT);
+        Expect(0, 1, "Shift + click on the other side");
+        AppSession.Keys(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+        Thread.Sleep(500);
+        var all = Regex.Matches(App.TextOf("LibrarySubtitle"), @"\d+").Sum(m => int.Parse(m.Value, CultureInfo.InvariantCulture));
+        if (SelectedCount() != all || InOrder().Any(t => !t.Selected)) throw new InvalidOperationException($"Ctrl+A selected {SelectedCount()} of {all}.");
+        App.Screenshot("90_all");
+        AppSession.Keys(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(400);
+        if (SelectedCount() != 0 || InOrder().Any(t => t.Selected)) throw new InvalidOperationException($"Escape left {SelectedCount()} selected.");
+
+        // An album made by hand with the first four.
+        Nav("Nav_Albums");
+        App.Click("Albums_NewAlbumButton");
+        App.SetText("PromptTextBox", "Orden QA");
+        App.DialogButton("PrimaryButton");
+        App.Find("AlbumCard_Orden QA");
+        Nav("Nav_All");
+        WaitLibraryIdle();
+        ClickAt(Center(InOrder()[0]));
+        ClickAt(Center(InOrder()[3]), VirtualKeyShort.SHIFT);
+        Command("Cmd_AddToAlbum");
+        App.SelectComboIndex("AlbumPicker_Combo", App.Find("AlbumPicker_Combo").AsComboBox().Items.ToList().FindIndex(i => i.Name.Contains("Orden QA", StringComparison.Ordinal)));
+        App.DialogButton("PrimaryButton");
+        Nav("Nav_Albums");
+        App.MouseClick(App.Find("AlbumCard_Orden QA"));
+        App.WaitUntil(() => App.TextOf("PageTitle") == "Orden QA", "the album to open");
+        WaitLibraryIdle();
+        App.WaitUntil(() => TilesOnScreen().Count == 4, "the four photos of the album");
+        Thread.Sleep(500);
+        var before = InOrder();
+        ClickAt(Center(before[0]));
+        ClickAt(Center(before[1]), VirtualKeyShort.SHIFT);
+        Expect(0, 1, "In the album, Shift + click");
+        Press(Center(before[0]));
+        DragTo(Center(before[0]), new Point(before[3].Bounds.Left + before[3].Bounds.Width - 8, Center(before[3]).Y), 900);
+        Thread.Sleep(900);
+        App.Screenshot("90_dragging");
+        Release();
+        Thread.Sleep(1200);
+        var after = InOrder().Select(t => t.Name).ToList();
+        qa.Evidence.Log("before: " + string.Join(", ", before.Select(t => t.Name)) + " | after: " + string.Join(", ", after));
+        var (one, two) = (after.IndexOf(before[0].Name), after.IndexOf(before[1].Name));
+        if (one < 1 || two != one + 1 || after.Count != 4) throw new InvalidOperationException("The two photos were not moved together: " + string.Join(", ", after));
+        App.Screenshot("90_moved");
+        Nav("Nav_Albums");
+        App.MouseClick(App.Find("AlbumCard_Orden QA"));
+        App.WaitUntil(() => TilesOnScreen().Count == 4, "the album again");
+        Thread.Sleep(500);
+        if (!InOrder().Select(t => t.Name).SequenceEqual(after)) throw new InvalidOperationException("The order was not saved: " + string.Join(", ", InOrder().Select(t => t.Name)));
+        App.SetSlider("Library_Zoom", 180);
     });
 }

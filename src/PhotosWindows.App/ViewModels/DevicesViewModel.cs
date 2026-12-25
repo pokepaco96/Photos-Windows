@@ -71,7 +71,7 @@ public sealed partial class DevicesViewModel(
     private bool _left;
 
     public ObservableCollection<DeviceOption> Devices { get; } = [];
-    public BulkObservableCollection<DeviceItemViewModel> Items { get; } = [];
+    public SelectableCollection<DeviceItemViewModel> Items { get; } = [];
     public ObservableCollection<string> ResultLines { get; } = [];
 
     [ObservableProperty] public partial DeviceOption? SelectedDevice { get; set; }

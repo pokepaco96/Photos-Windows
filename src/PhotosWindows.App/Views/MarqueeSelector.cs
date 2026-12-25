@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using PhotosWindows.App.ViewModels;
 using PhotosWindows.Domain;
 using Windows.Foundation;
 using Windows.System;
@@ -108,7 +109,7 @@ internal sealed class MarqueeSelector
         _mode = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control) ? MarqueeMode.Toggle
             : e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ? MarqueeMode.Add
             : MarqueeMode.Replace;
-        _before = Ranges(_grid.SelectedRanges);
+        _before = Ranges(_grid);
     }
 
     private void OnMoved(object sender, PointerRoutedEventArgs e)
@@ -154,7 +155,7 @@ internal sealed class MarqueeSelector
         }
         else if (_onEmpty && _mode == MarqueeMode.Replace)
         {
-            _grid.DeselectRange(new ItemIndexRange(0, uint.MaxValue)); // a click on the empty space clears the selection
+            Select([]); // a click on the empty space clears the selection
         }
 
         End();
@@ -317,8 +318,17 @@ internal sealed class MarqueeSelector
     {
         var remove = IndexRanges.Except(_applied, selection);
         var add = IndexRanges.Except(selection, _applied);
-        foreach (var r in remove) _grid.DeselectRange(new ItemIndexRange(r.First, (uint)r.Length));
-        foreach (var r in add) _grid.SelectRange(new ItemIndexRange(r.First, (uint)r.Length));
+        GridSelection.FromCode = true;
+        try
+        {
+            foreach (var r in remove) _grid.DeselectRange(new ItemIndexRange(r.First, (uint)r.Length));
+            foreach (var r in add) _grid.SelectRange(new ItemIndexRange(r.First, (uint)r.Length));
+        }
+        finally
+        {
+            GridSelection.FromCode = false;
+        }
+
         _applied = selection;
         return remove.Count > 0 || add.Count > 0;
     }
@@ -341,13 +351,18 @@ internal sealed class MarqueeSelector
     /// <summary>Selects a whole group: the photos of a day, from its header.</summary>
     public void SelectGroup(IndexRange group, MarqueeMode mode)
     {
-        if (IsActive) return;
-        _applied = Ranges(_grid.SelectedRanges);
-        Apply(IndexRanges.WithGroup(_applied, group, mode));
+        if (!IsActive) Select(IndexRanges.WithGroup(Ranges(_grid), group, mode));
     }
 
-    internal static IReadOnlyList<IndexRange> Ranges(IEnumerable<ItemIndexRange> ranges) =>
-        IndexRanges.Normalize(ranges.Select(r => new IndexRange(r.FirstIndex, (int)r.Length)));
+    /// <summary>These positions and no others.</summary>
+    public void Select(IReadOnlyList<IndexRange> selection)
+    {
+        _applied = Ranges(_grid);
+        Apply(selection);
+    }
+
+    internal static IReadOnlyList<IndexRange> Ranges(GridView grid) =>
+        IndexRanges.Normalize(grid.SelectedRanges.Select(r => new IndexRange(r.FirstIndex, (int)r.Length)));
 
     internal static T? Descendant<T>(DependencyObject root) where T : DependencyObject
     {

@@ -41,6 +41,6 @@ public sealed partial class DevicesPage : Page
 
     private void PublishSelection()
     {
-        if (!_marquee.IsActive) ViewModel.UpdateSelection(ItemsGrid.SelectedItems.OfType<DeviceItemViewModel>().ToList());
+        if (!_marquee.IsActive) ViewModel.UpdateSelection(MarqueeSelector.Ranges(ItemsGrid).SelectMany(r => Enumerable.Range(r.First, r.Length)).Select(i => ViewModel.Items[i]).ToList());
     }
 }

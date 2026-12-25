@@ -13,7 +13,7 @@ namespace PhotosWindows.App.Views;
 
 public sealed partial class LibraryPage : Page
 {
-    private readonly CollectionViewSource _source = new() { IsSourceGrouped = true };
+    private readonly PhotoGridSource _byDay;
     private readonly List<GroupStyle> _groupStyles;
 
     public LibraryPage()
@@ -24,8 +24,9 @@ public sealed partial class LibraryPage : Page
         // The page disposes it in OnNavigatedFrom.
         ViewModel = ActivatorUtilities.CreateInstance<LibraryViewModel>(App.Services);
         InitializeComponent();
-        _source.Source = ViewModel.Groups;
-        AssetsGrid.ItemsSource = _source.View;
+        // Given to the grid by ConfigureReorder, never before a manual album: a grid goes on asking the first source that kept
+        // its own selection, and then dragging two photos of the album to another place moved only one.
+        _byDay = new PhotoGridSource(ViewModel.Groups);
         _groupStyles = [.. AssetsGrid.GroupStyle];
         _marquee = new MarqueeSelector(AssetsGrid, SelectionBox, () => ViewModel.Groups.Select(g => g.Count).ToList());
         _marquee.SelectionUpdated += (_, _) => PublishSelection();
@@ -125,11 +126,8 @@ public sealed partial class LibraryPage : Page
         // of going back to the top.
         var item = _visibleBefore.Select(ViewModel.Find).FirstOrDefault(i => i is not null);
         _visibleBefore = [];
-        foreach (var range in _selectedBefore.Count > 0 ? ViewModel.RangesOf(_selectedBefore.ToHashSet()) : [])
-        {
-            AssetsGrid.SelectRange(new ItemIndexRange(range.First, (uint)range.Length));
-        }
-
+        if (_selectedBefore.Count > 0) _marquee.Select(ViewModel.RangesOf(_selectedBefore.ToHashSet()));
+        PublishSelection();
         _selectedBefore = [];
         if (item is not null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => AssetsGrid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading));
     }
@@ -186,9 +184,9 @@ public sealed partial class LibraryPage : Page
             if (!ReferenceEquals(AssetsGrid.ItemsSource, source)) AssetsGrid.ItemsSource = source;
             AssetsGrid.GroupStyle.Clear();
         }
-        else if (!ReferenceEquals(AssetsGrid.ItemsSource, _source.View))
+        else if (!ReferenceEquals(AssetsGrid.ItemsSource, _byDay))
         {
-            AssetsGrid.ItemsSource = _source.View;
+            AssetsGrid.ItemsSource = _byDay;
             AssetsGrid.GroupStyle.Clear();
             foreach (var style in _groupStyles) AssetsGrid.GroupStyle.Add(style);
         }
@@ -235,7 +233,9 @@ public sealed partial class LibraryPage : Page
     /// asks for them: listing every selected photo on each change made selecting n photos cost n².
     /// </summary>
     private void PublishSelection() =>
-        ViewModel.UpdateSelection(IndexRanges.Count(MarqueeSelector.Ranges(AssetsGrid.SelectedRanges)), () => MarqueeSelector.Ranges(AssetsGrid.SelectedRanges));
+        ViewModel.UpdateSelection(IndexRanges.Count(MarqueeSelector.Ranges(AssetsGrid)), () => MarqueeSelector.Ranges(AssetsGrid));
+
+    private AssetItemViewModel? FirstSelected => MarqueeSelector.Ranges(AssetsGrid) is [var first, ..] ? (AssetItemViewModel)AssetsGrid.Items[first.First] : null;
 
     /// <summary>The header of a day selects its photos: Ctrl adds them or takes them out, Shift adds them.</summary>
     private void OnGroupHeaderClick(object sender, RoutedEventArgs e)
@@ -261,16 +261,15 @@ public sealed partial class LibraryPage : Page
     private void OnRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         // Right-clicking an unselected tile acts on that tile only.
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is AssetItemViewModel item && AssetsGrid.ContainerFromItem(item) is not GridViewItem { IsSelected: true })
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is AssetItemViewModel item && AssetsGrid.ContainerFromItem(item) is GridViewItem { IsSelected: false } tile)
         {
-            AssetsGrid.SelectedItems.Clear();
-            AssetsGrid.SelectedItems.Add(item);
+            _marquee.Select([new IndexRange(AssetsGrid.IndexFromContainer(tile), 1)]);
         }
     }
 
     private void OnOpenSelected(object sender, RoutedEventArgs e)
     {
-        if (AssetsGrid.SelectedItems.OfType<AssetItemViewModel>().FirstOrDefault() is { } item) ViewModel.Open(item);
+        if (FirstSelected is { } item) ViewModel.Open(item);
     }
 
     /// <summary>PreviewKeyDown: the focused GridViewItem handles Enter itself, so KeyDown never saw it (UI run #12).</summary>
@@ -278,7 +277,7 @@ public sealed partial class LibraryPage : Page
     {
         switch (e.Key)
         {
-            case VirtualKey.Enter when AssetsGrid.SelectedItems.OfType<AssetItemViewModel>().FirstOrDefault() is { } item:
+            case VirtualKey.Enter when FirstSelected is { } item:
                 ViewModel.Open(item);
                 e.Handled = true;
                 break;
@@ -296,7 +295,7 @@ public sealed partial class LibraryPage : Page
                 e.Handled = true;
                 break;
             case VirtualKey.Escape:
-                AssetsGrid.SelectedItems.Clear();
+                _marquee.Select([]);
                 e.Handled = true;
                 break;
         }
