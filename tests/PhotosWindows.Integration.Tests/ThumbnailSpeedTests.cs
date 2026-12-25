@@ -15,8 +15,12 @@ public class ThumbnailSpeedTests
     private sealed class FakePc : IPcActivity
     {
         public volatile bool Free;
+        private int _allowed;
 
-        public bool IsFree => Free;
+        /// <summary>How many times it has said that the PC is free.</summary>
+        public int Allowed => Volatile.Read(ref _allowed);
+
+        public bool IsFree => Free && Interlocked.Increment(ref _allowed) > 0;
     }
 
     private static async Task ImportAsync(TestHost host, int photos)
@@ -58,17 +62,17 @@ public class ThumbnailSpeedTests
         Assert.InRange(renderer!.PeakConcurrent, 1, usual);
 
         // Nobody is: all of them, and more photos in each batch.
+        var before = renderer.Started;
         pc.Free = true;
         var batch = host.Thumbnails.ProcessPendingAsync(20, CancellationToken.None);
         while (renderer.PeakConcurrent <= usual) await Task.Delay(5).WaitAsync(TimeSpan.FromSeconds(20));
         Assert.InRange(renderer.PeakConcurrent, usual + 1, Math.Max(usual, Environment.ProcessorCount));
 
-        // The mouse moves: nothing new is started, although most of the batch is left.
+        // The mouse moves: nothing new is started, although most of the batch is left. Each photo asks first, and those that
+        // had their answer already may still be on their way to the decoder.
         pc.Free = false;
-        await Task.Delay(20);
-        var started = renderer.Started;
         await batch.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.InRange(renderer.Started - started, 0, 1);
+        Assert.InRange(renderer.Started - before, 1, pc.Allowed);
         Assert.True((await host.AllAsync()).Count(a => a.ThumbnailState == ThumbnailState.Pending) > 40);
     }
 
