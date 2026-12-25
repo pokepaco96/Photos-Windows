@@ -83,6 +83,7 @@ public sealed partial class DevicesViewModel(
     [ObservableProperty] public partial int TypeIndex { get; set; }
     [ObservableProperty] public partial int SortIndex { get; set; }
     [ObservableProperty] public partial int SelectedCount { get; set; }
+    [ObservableProperty] public partial string SelectionText { get; set; } = string.Empty;
     [ObservableProperty] public partial bool CanImportSelection { get; set; }
     [ObservableProperty] public partial bool CanImportAll { get; set; }
     /// <summary>False = keep on the device (default); true = delete after a verified copy.</summary>
@@ -226,9 +227,13 @@ public sealed partial class DevicesViewModel(
     {
         _selection = selected;
         SelectedCount = selected.Count;
+        ShowCount(selected.Count);
         UpdateCommands();
         ShowPreviewAsync(selected.Count == 1 ? selected[0] : null).Forget();
     }
+
+    /// <summary>Only the text: while a rectangle is being dragged the number changes with it, and nothing else.</summary>
+    public void ShowCount(int selected) => SelectionText = selected == 0 ? string.Empty : Loc.Format("Selection_Count", selected);
 
     private IReadOnlyList<DeviceItemViewModel> _selection = [];
 

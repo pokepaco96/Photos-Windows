@@ -39,7 +39,9 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
     {
         get
         {
-            var parts = new List<string> { IsVideo ? Loc.Get("Tile_Video") : Loc.Get("Tile_Photo"), Summary.CaptureLocal.ToString("f", CultureInfo.CurrentCulture), Summary.FileName };
+            var parts = new List<string> { IsVideo ? Loc.Get("Tile_Video") : IsLive ? Loc.Get("Tile_Live") : Loc.Get("Tile_Photo"), Summary.CaptureLocal.ToString("f", CultureInfo.CurrentCulture), Summary.FileName };
+            if (DurationText.Length > 0) parts.Add(DurationText);
+            if (IsRaw) parts.Add("RAW");
             if (IsFavorite) parts.Add(Loc.Get("Tile_Favorite"));
             if (IsEdited) parts.Add(Loc.Get("Tile_Edited"));
             if (IsUnavailable) parts.Add(Loc.Get("Tile_Unavailable"));

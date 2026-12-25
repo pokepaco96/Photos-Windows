@@ -15,16 +15,17 @@
             <Setter Property="Margin" Value="-6,0,0,0" />
         </Style>
         <DataTemplate x:Key="TileTemplate" x:DataType="vm:AssetItemViewModel">
-            <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
+            <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4">
                 <FontIcon Glyph="&#xEB9F;" FontSize="28" Opacity="0.35" Visibility="{x:Bind ThumbnailFailed, Mode=OneWay}" />
-                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
+                <!-- The tile says everything in its own name: for a screen reader, these would only be more steps to go through. -->
+                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="4"
                             Padding="4,2" CornerRadius="4" Background="{ThemeResource BadgeBackgroundBrush}" Visibility="{x:Bind HasBadges, Mode=OneWay}">
                     <FontIcon Glyph="&#xEB52;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsFavorite, Mode=OneWay}" />
                     <FontIcon Glyph="&#xE714;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsVideo}" />
-                    <TextBlock Text="{x:Bind DurationText}" Foreground="White" FontSize="11" Margin="4,0,0,0" Visibility="{x:Bind IsVideo}" />
+                    <TextBlock Text="{x:Bind DurationText}" Foreground="White" FontSize="11" Margin="4,0,0,0" Visibility="{x:Bind IsVideo}" AutomationProperties.AccessibilityView="Raw" />
                     <FontIcon Glyph="&#xE8B8;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsLive}" />
-                    <TextBlock Text="RAW" Foreground="White" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,0" Visibility="{x:Bind IsRaw}" />
+                    <TextBlock Text="RAW" Foreground="White" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,0" Visibility="{x:Bind IsRaw}" AutomationProperties.AccessibilityView="Raw" />
                     <FontIcon Glyph="&#xE70F;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsEdited, Mode=OneWay}" />
                     <FontIcon Glyph="&#xE7BA;" Style="{StaticResource BadgeIconStyle}" Foreground="Orange" Visibility="{x:Bind IsUnavailable, Mode=OneWay}" />
                 </StackPanel>

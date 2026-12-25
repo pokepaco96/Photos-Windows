@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
+using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.Views;
 
@@ -41,6 +42,8 @@ public sealed partial class DevicesPage : Page
 
     private void PublishSelection()
     {
-        if (!_marquee.IsActive) ViewModel.UpdateSelection(MarqueeSelector.Ranges(ItemsGrid).SelectMany(r => Enumerable.Range(r.First, r.Length)).Select(i => ViewModel.Items[i]).ToList());
+        var ranges = MarqueeSelector.Ranges(ItemsGrid);
+        if (_marquee.IsActive) ViewModel.ShowCount(IndexRanges.Count(ranges));
+        else ViewModel.UpdateSelection(ranges.SelectMany(r => Enumerable.Range(r.First, r.Length)).Select(i => ViewModel.Items[i]).ToList());
     }
 }

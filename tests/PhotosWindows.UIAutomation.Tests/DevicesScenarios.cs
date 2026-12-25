@@ -1,5 +1,8 @@
+using System.Drawing;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 
 namespace PhotosWindows.UIAutomation.Tests;
 
@@ -185,5 +188,92 @@ public sealed partial class EndToEndTests
         OpenSettings();
         App.WaitFor(() => App.TryFind(cf => cf.ByName("System").And(cf.ByControlType(ControlType.RadioButton))), "the System theme option").Patterns.SelectionItem.Pattern.Select();
         if (unnamed.Count > 0) throw new InvalidOperationException("Devices buttons without an accessible name: " + string.Join(", ", unnamed.Distinct()));
+    });
+
+    [Fact, Step(96)]
+    public void S96_Devices_select_by_dragging() => Run(96, "Devices: drag a rectangle to select photos (replace, Escape, Ctrl, Shift, edge scrolling) and import exactly those", ["devices-ready"], null, () =>
+    {
+        const string Grid = "Devices_Items", Text = "Devices_SelectionText";
+        var folder = qa.Inside(Path.Combine(SimReadOnly, "DCIM", "300APPLE"));
+        Directory.CreateDirectory(folder);
+        for (var i = 0; i < 120; i++) QaDataset.Jpeg(Path.Combine(folder, $"IMG_{5000 + i}.JPG"), 5000 + i, new DateTime(2025, 6, 1, 8, 0, 0).AddMinutes(i), null, null, null, [], 320, 240);
+        var before = Directory.EnumerateFiles(SimReadOnly, "*", SearchOption.AllDirectories).ToDictionary(f => f, QaDataset.Sha256);
+
+        List<(string Name, Rectangle Bounds, bool Selected)> Tiles() => TilesOnScreen(Grid, "DeviceTile_");
+        void Expect(int count, string what) => App.WaitUntil(() => SelectedCount(Text) == count, $"{what}: {count} selected (now {SelectedCount(Text)})", TimeSpan.FromSeconds(4));
+
+        OpenDevices();
+        SelectDevice("Simulated read-only device (QA)");
+        App.WaitUntil(() => Tiles().Count > 8, "the photos of the device");
+        var first = Tiles().OrderBy(t => t.Bounds.Top).ThenBy(t => t.Bounds.Left).First().Bounds;
+        var from = new Point(first.Left + first.Width / 2, first.Top + first.Height / 2);
+        var to = new Point(from.X + 2 * first.Width, from.Y + first.Height / 4);
+        var little = new Point(from.X + 20, from.Y + 20);
+        try
+        {
+            Press(from);
+            DragTo(from, to);
+            App.Screenshot("96_dragging");
+            Expect(3, "while dragging");
+            Release();
+            Expect(3, "after releasing");
+            AssertSelectionMatches(Tiles(), SelectedCount(Text), Rectangle.FromLTRB(from.X, from.Y, to.X, to.Y), "three photos of the device");
+
+            // Escape with the button down puts the three back.
+            Press(from);
+            DragTo(from, little);
+            AppSession.Keys(VirtualKeyShort.ESCAPE);
+            Release();
+            Expect(3, "after Escape");
+
+            using (Keyboard.Pressing(VirtualKeyShort.CONTROL))
+            {
+                Press(from);
+                DragTo(from, little);
+                Release();
+            }
+
+            Expect(2, "Ctrl takes the first one out");
+            using (Keyboard.Pressing(VirtualKeyShort.SHIFT))
+            {
+                Press(from);
+                DragTo(from, little);
+                Release();
+            }
+
+            Expect(3, "Shift puts it back");
+
+            // One photo opens the preview, which makes the grid narrower: only when the drag has ended.
+            Press(from);
+            DragTo(from, little);
+            if (App.Exists("Devices_PreviewTitle")) throw new InvalidOperationException("The preview opened in the middle of the drag, and moved the photos under the pointer.");
+            Release();
+            Expect(1, "a drag that touches one photo");
+            App.WaitUntil(() => App.Exists("Devices_PreviewTitle"), "the preview of the only selected photo");
+
+            // Below the grid it scrolls by itself.
+            var area = App.Find(Grid).BoundingRectangle;
+            Press(from);
+            var below = new Point(from.X + first.Width, area.Bottom + 30);
+            DragTo(from, below);
+            App.WaitUntil(() => GridPosition(Grid) > 50, "the grid to scroll while dragging below it", TimeSpan.FromSeconds(20));
+            var inside = new Point(below.X, area.Bottom - first.Height);
+            DragTo(below, inside);
+            Thread.Sleep(400);
+            App.Screenshot("96_after_scrolling");
+            Release();
+        }
+        finally
+        {
+            Mouse.Up(MouseButton.Left);
+        }
+
+        var selected = SelectedCount(Text);
+        if (selected <= Tiles().Count(t => t.Selected)) throw new InvalidOperationException($"Only the {selected} photos on screen were selected.");
+        App.Click("Devices_ImportSelection");
+        var result = DeviceResult();
+        qa.Evidence.Log($"import of {selected} dragged: {result}");
+        if (!result.Contains($"{selected} imported", StringComparison.Ordinal) || !result.Contains("0 already in the library", StringComparison.Ordinal)) throw new InvalidOperationException($"{selected} photos were selected and the import says: {result}");
+        if (before.Any(f => QaDataset.Sha256(f.Key) != f.Value)) throw new InvalidOperationException("The device changed.");
     });
 }

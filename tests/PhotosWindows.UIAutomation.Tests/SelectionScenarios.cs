@@ -50,26 +50,27 @@ public sealed partial class EndToEndTests
         Thread.Sleep(300);
     }
 
-    private List<(string Name, Rectangle Bounds, bool Selected)> TilesOnScreen()
+    private List<(string Name, Rectangle Bounds, bool Selected)> TilesOnScreen(string gridId = "AssetsGrid", string prefix = "Tile_")
     {
-        var grid = App.Find("AssetsGrid").BoundingRectangle;
+        var grid = App.Find(gridId).BoundingRectangle;
         return App.FindAll(cf => cf.ByControlType(ControlType.ListItem))
-            .Where(e => (e.Properties.AutomationId.ValueOrDefault ?? string.Empty).StartsWith("Tile_", StringComparison.Ordinal))
+            .Where(e => (e.Properties.AutomationId.ValueOrDefault ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal))
             .Select(e => (e.AutomationId, e.BoundingRectangle, e.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true))
             .Where(t => !t.BoundingRectangle.IsEmpty && t.BoundingRectangle.Bottom > grid.Top && t.BoundingRectangle.Top < grid.Bottom)
             .ToList();
     }
 
-    private int SelectedCount() => App.TryFindById("SelectionText") is { } e && Regex.Match(e.Properties.Name.ValueOrDefault ?? string.Empty, @"[\d,.]+") is { Success: true } m
+    private int SelectedCount(string id = "SelectionText") => App.TryFindById(id) is { } e && Regex.Match(e.Properties.Name.ValueOrDefault ?? string.Empty, @"[\d,.]+") is { Success: true } m
         ? int.Parse(m.Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture) : 0;
 
-    private double GridPosition() => App.Find("AssetsGrid").Patterns.Scroll.Pattern.VerticalScrollPercent.Value;
+    private double GridPosition(string gridId = "AssetsGrid") => App.Find(gridId).Patterns.Scroll.Pattern.VerticalScrollPercent.Value;
 
-    private void AssertSelectionMatches(Rectangle dragged, string when)
+    private void AssertSelectionMatches(Rectangle dragged, string when) => AssertSelectionMatches(TilesOnScreen(), SelectedCount(), dragged, when);
+
+    private void AssertSelectionMatches(List<(string Name, Rectangle Bounds, bool Selected)> tiles, int count, Rectangle dragged, string when)
     {
-        var tiles = TilesOnScreen();
         var wrong = tiles.Where(t => t.Selected != t.Bounds.IntersectsWith(dragged)).Select(t => $"{t.Name} {t.Bounds} selected={t.Selected}").ToList();
-        qa.Evidence.Log($"{when}: {tiles.Count(t => t.Selected)} of {tiles.Count} tiles on screen selected, text says {SelectedCount()}");
+        qa.Evidence.Log($"{when}: {tiles.Count(t => t.Selected)} of {tiles.Count} tiles on screen selected, text says {count}");
         if (tiles.Count == 0 || wrong.Count > 0) throw new InvalidOperationException($"{when}: the selection does not match the rectangle {dragged}: {string.Join("; ", wrong.Take(4))}");
     }
 

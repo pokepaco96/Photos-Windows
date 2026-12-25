@@ -1024,4 +1024,5 @@
   <data name="Editor_Versions.Label" xml:space="preserve"><value>Ediciones anteriores</value></data>
   <data name="Editor_VersionNone" xml:space="preserve"><value>Original, sin ediciones</value></data>
   <data name="Edit_Turned" xml:space="preserve"><value>Giro</value></data>
+  <data name="Tile_Live" xml:space="preserve"><value>Foto con movimiento</value></data>
 </root>
