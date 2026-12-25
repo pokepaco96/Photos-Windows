@@ -219,7 +219,6 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         _album = target.AlbumId is { } id ? await _organization.GetAlbumAsync(id, CancellationToken.None) : null;
         _person = target.PersonId is { } pid ? await _people.People.GetPersonAsync(pid, CancellationToken.None) : null;
         IsPerson = _person is not null;
-        PeopleAvailable = await _people.IsAvailableAsync();
         IsManualAlbum = _album?.Kind == AlbumKind.Manual;
         IsSmartAlbum = _album?.Kind == AlbumKind.Smart;
         IsNormalScope = !IsTrash && !IsHiddenScope;
@@ -240,8 +239,11 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             ?? target.Keyword
             ?? target.Camera
             ?? (target.SearchText is { } q ? Loc.Format("Search_Title", q) : Loc.Get("Scope_" + target.Scope));
+        LookForPeopleAsync().OrTellUser(); // only for one of the commands of the menu: the photos do not wait
         await ReloadAsync();
     }
+
+    private async Task LookForPeopleAsync() => PeopleAvailable = await _people.IsAvailableAsync();
 
     private AssetQuery BuildQuery() => _target.Query(_album, MediaFilterIndex switch { 1 => MediaType.Photo, 2 => MediaType.Video, _ => null }, FavoritesOnly == true, _settings.Load().DefaultSort);
 
@@ -258,24 +260,25 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         try
         {
             var query = BuildQuery();
-            var rows = await (_firstPhotos.Take(query) ?? _assets.QueryAsync(query, cts.Token));
-            if (cts.IsCancellationRequested) return;
-            var queryMs = sw.ElapsedMilliseconds;
             var mode = CanGroup ? (GroupingMode)GroupingIndex : GroupingMode.None;
-            var shown = _shown ?? new GridContents(Groups.SelectMany(g => g).Select(i => i.Summary).ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Select(i => i.Id).ToList())).ToList(), []);
-            var years = CanGroup && rows.Count >= DateBar.MinPhotos;
-            var (next, groups, tiles) = await Task.Run(() =>
+            var queryMs = 0L;
+            if (_firstPhotos.Take(query, mode) is not { } grid)
             {
-                var update = GridUpdate.Plan(shown, rows, mode, years, CultureInfo.CurrentCulture, cts.Token);
-                var (all, byId) = update.Changes is null ? CreateTiles(update.Contents) : ([], []);
-                return (update, all, byId);
-            }, cts.Token);
-            if (cts.IsCancellationRequested) return;
+                var found = await _assets.QueryAsync(query, cts.Token);
+                if (cts.IsCancellationRequested) return;
+                queryMs = sw.ElapsedMilliseconds;
+                var shown = _shown ?? new GridContents(Groups.SelectMany(g => g).Select(i => i.Summary).ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Select(i => i.Id).ToList())).ToList(), []);
+                grid = await Task.Run(() => PreparedGrid.Make(shown, found, mode, CanGroup, CultureInfo.CurrentCulture, cts.Token), cts.Token);
+                if (cts.IsCancellationRequested) return;
+            }
+
+            var next = grid.Update;
+            var rows = next.Contents.Rows;
             var groupMs = sw.ElapsedMilliseconds;
 
-            GridChanging?.Invoke(this, next.Changes is null ? groups.Count : null);
+            GridChanging?.Invoke(this, next.Changes is null ? grid.Groups.Count : null);
             _shown = null; // if a change fails half way, the next comparison looks at the grid itself
-            if (next.Changes is null) ReplaceGrid(groups, tiles);
+            if (next.Changes is null) ReplaceGrid(grid.Groups, grid.Tiles);
             else UpdateGrid(next, next.Changes);
             _shown = next.Contents;
             StartupClock.Mark("grid");
@@ -300,21 +303,6 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         {
             if (_loadCts == cts) IsLoading = false;
         }
-    }
-
-    /// <summary>A tile for each photo, when the whole grid is replaced.</summary>
-    private static (List<AssetGroup> Groups, Dictionary<long, AssetItemViewModel> Tiles) CreateTiles(GridContents contents)
-    {
-        var tiles = new Dictionary<long, AssetItemViewModel>(contents.Rows.Count);
-        var groups = new List<AssetGroup>(contents.Groups.Count);
-        var start = 0;
-        foreach (var group in contents.Groups)
-        {
-            groups.Add(new AssetGroup(group.Title, Enumerable.Range(start, group.Ids.Count).Select(i => tiles[contents.Rows[i].Id] = new AssetItemViewModel(contents.Rows[i]))));
-            start += group.Ids.Count;
-        }
-
-        return (groups, tiles);
     }
 
     private void ReplaceGrid(List<AssetGroup> groups, Dictionary<long, AssetItemViewModel> tiles)

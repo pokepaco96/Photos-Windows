@@ -22,6 +22,9 @@ public sealed partial class MainWindow : Window
         ViewModel = App.Services.GetRequiredService<ShellViewModel>();
         _navigation = App.Services.GetRequiredService<NavigationService>();
         InitializeComponent();
+        StartupClock.Mark("xaml");
+        // The view gives the pane its default width (320) until its first layout ends, and then lays out everything again.
+        NavView.TemplateSettings.SetValue(NavigationViewTemplateSettings.OpenPaneLengthProperty, NavView.OpenPaneLength);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         if (Content is FrameworkElement root)

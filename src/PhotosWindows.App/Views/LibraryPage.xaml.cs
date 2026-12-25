@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -26,6 +27,11 @@ public sealed partial class LibraryPage : Page
         // The page disposes it in OnNavigatedFrom.
         ViewModel = ActivatorUtilities.CreateInstance<LibraryViewModel>(App.Services);
         InitializeComponent();
+        StartupClock.Mark("page");
+        // The first layout already knows the size of the tiles. Set afterwards, the grid first made the hundreds of tiles of
+        // 48 pixels that fit in the window, and then the ones that are seen: the first photo took 130 ms more.
+        AssetsGrid.ItemsPanel = PanelFor(ViewModel.ItemSize);
+        ViewModel.DisplayScale = App.MainWindow.Content?.XamlRoot?.RasterizationScale ?? 1;
         // Given to the grid by ConfigureReorder, never before a manual album: a grid goes on asking the first source that kept
         // its own selection, and then dragging two photos of the album to another place moved only one.
         _byDay = new PhotoGridSource(ViewModel.Groups);
@@ -284,6 +290,12 @@ public sealed partial class LibraryPage : Page
         ViewModel.Dispose();
     }
 
+    private static ItemsPanelTemplate PanelFor(double tile) => (ItemsPanelTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(string.Create(CultureInfo.InvariantCulture, $"""
+        <ItemsPanelTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <ItemsWrapGrid Orientation="Horizontal" AreStickyGroupHeadersEnabled="True" CacheLength="2" ItemWidth="{tile}" ItemHeight="{tile}" />
+        </ItemsPanelTemplate>
+        """));
+
     private void ApplyItemSize()
     {
         if (AssetsGrid.ItemsPanelRoot is ItemsWrapGrid panel)
@@ -341,7 +353,9 @@ public sealed partial class LibraryPage : Page
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(args.ItemContainer, item.AutomationName);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "Tile_" + item.Summary.FileName);
             // Phase 1 runs after the layout pass, so fast scrolling does not start loads for tiles that are only passing by.
-            args.RegisterUpdateCallback(1, OnContainerContentChanging);
+            // Nothing is passing by in the first layout: its photos do not wait for a grid without them to be drawn.
+            if (AssetsGrid.IsLoaded) args.RegisterUpdateCallback(1, OnContainerContentChanging);
+            else ViewModel.LoadTileAsync(item).Forget();
         }
         else
         {

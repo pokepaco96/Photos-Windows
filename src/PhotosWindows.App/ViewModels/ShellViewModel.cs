@@ -111,7 +111,8 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             await _libraries.OpenAsync(last, CancellationToken.None);
             StartupClock.Mark("library");
-            _firstPhotos.Read();
+            await _firstPhotos.ReadAsync();
+            StartupClock.Mark("photos");
         });
     }
 

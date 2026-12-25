@@ -1,6 +1,7 @@
 using System.Globalization;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.WindowsAPI;
+using PhotosWindows.Application.Common;
 using SkiaSharp;
 
 namespace PhotosWindows.UIAutomation.Tests;
@@ -26,7 +27,20 @@ public sealed partial class EndToEndTests
 
         App.Screenshot("01_welcome");
         App.DumpTree("01_welcome");
+        CheckStartupLibraries();
     });
+
+    /// <summary>The app opens its libraries ahead from a list: one that is missing in it makes the first start wait, without anything failing.</summary>
+    private void CheckStartupLibraries()
+    {
+        using var process = System.Diagnostics.Process.GetProcessById(App.App.ProcessId);
+        var folder = Path.GetDirectoryName(process.MainModule!.FileName)!;
+        string[] names = StartupLibraries.Names.Split(' ');
+        var gone = names.Where(n => !File.Exists(Path.Combine(folder, n + ".dll"))).ToList();
+        var loaded = process.Modules.Cast<System.Diagnostics.ProcessModule>().Select(m => m.FileName).Where(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileNameWithoutExtension);
+        var missing = loaded.Except(names.Concat(StartupLibraries.Earlier.Split(' ')), StringComparer.OrdinalIgnoreCase).ToList();
+        if (gone.Count + missing.Count > 0) throw new InvalidOperationException($"StartupLibraries is old. Not in it: {string.Join(' ', missing)}. No longer in the app: {string.Join(' ', gone)}.");
+    }
 
     [Fact, Step(2)]
     public void S02_Create_library() => Run(2, "Create a library (name dialog + real folder picker)", ["app"], "library", () =>

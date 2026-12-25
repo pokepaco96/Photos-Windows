@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.UI.Dispatching;
 using PhotosWindows.App.ViewModels;
 using PhotosWindows.Imaging;
 using PhotosWindows.Infrastructure;
@@ -20,7 +19,7 @@ public static class AppHost
     /// <summary>Settings, recent libraries and logs: %LOCALAPPDATA%\PhotosWindows, or the portable/alternate profile folder.</summary>
     public static DefaultAppPaths Paths { get; } = new(Environment.GetEnvironmentVariable(DataDirVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? Path.GetFullPath(dir) : null);
 
-    public static IServiceProvider Build(DispatcherQueue dispatcher)
+    public static IServiceProvider Build()
     {
         var paths = Paths;
         var services = new ServiceCollection();
@@ -43,7 +42,7 @@ public static class AppHost
 
         services.AddPhotosWindowsMachineLearning();
 
-        services.AddSingleton(new UiThread(dispatcher));
+        services.AddSingleton<UiThread>();
         services.AddSingleton<WindowContext>();
         services.AddSingleton<WindowMemory>();
         services.AddSingleton<NavigationService>();

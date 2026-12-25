@@ -6,6 +6,7 @@ using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;
+using Windows.Storage.Streams;
 
 namespace PhotosWindows.App.ViewModels;
 
@@ -14,6 +15,7 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
 {
     private CancellationTokenSource? _loading;
     private int _decodedWidth;
+    private (CachedPicture? Picture, IRandomAccessStream? Stream) _read;
 
     public AssetSummary Summary { get; private set; } = summary;
 
@@ -65,6 +67,9 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
     /// <summary>The bitmap comes from a thumbnail that is being made again (see CachedPicture.IsOutdated).</summary>
     public bool IsOutdated { get; private set; }
 
+    /// <summary>The thumbnail, already read: the first time the tile is shown it only has to be decoded.</summary>
+    public void Prepare(CachedPicture picture, IRandomAccessStream stream) => _read = (picture, stream);
+
     /// <summary>Loads again, keeping the current bitmap until the new one is ready.</summary>
     public Task ReloadThumbnailAsync(ThumbnailService thumbnails, double tilePixels) => LoadAsync(thumbnails, tilePixels);
 
@@ -83,7 +88,9 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 // The lookup and the read happen on the thread pool; the UI thread only creates the bitmap.
-                var (picture, stream) = await ImageLoader.ReadAsync(() => thumbnails.TryGetCached(summary, ThumbnailSize.Small), cts.Token);
+                var (picture, stream) = _read;
+                _read = default;
+                if (stream is null) (picture, stream) = await ImageLoader.ReadAsync(() => thumbnails.TryGetCached(summary, ThumbnailSize.Small), cts.Token);
                 if (stream is null)
                 {
                     picture = await thumbnails.GetOrCreateAsync(summary.Id, ThumbnailSize.Small, cts.Token);

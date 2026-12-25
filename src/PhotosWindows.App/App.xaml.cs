@@ -14,7 +14,6 @@ public partial class App : Microsoft.UI.Xaml.Application
     public App()
     {
         StartupClock.Mark("app");
-        ApplyQaLanguage();
         InitializeComponent();
         UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += (_, e) =>
@@ -31,12 +30,10 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        Services = AppHost.Build(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+        StartupClock.Mark("launched");
+        Services = Program.Services.GetAwaiter().GetResult();
+        Services.GetRequiredService<UiThread>().Attach(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         _logger = Services.GetRequiredService<ILogger<App>>();
-        _logger.LogInformation("Photos Windows {Version} starting", typeof(App).Assembly.GetName().Version);
-        StartupClock.Mark("services");
-        Services.GetRequiredService<BackgroundProcessing>(); // from here on it works on whatever library is opened
-        Services.GetRequiredService<ShellViewModel>().StartOpening();
 
         // XAML problems (missing resources, failed bindings) are reported with their details in the local log.
         DebugSettings.IsXamlResourceReferenceTracingEnabled = true;
@@ -69,6 +66,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         try
         {
+            await Program.Opening;
             await window.InitializeAsync();
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or Microsoft.UI.Xaml.Markup.XamlParseException or InvalidOperationException)
@@ -76,23 +74,6 @@ public partial class App : Microsoft.UI.Xaml.Application
             _logger?.LogCritical(ex, "Start-up failed");
             FatalStartupError(ex);
         }
-    }
-
-    /// <summary>
-    /// QA only: PW_QA_LANGUAGE (en-US or es-ES) runs the app in that language whatever the Windows display language, so
-    /// the UI automation suite, written against the English strings, also runs on a Spanish desktop. Unset, nothing
-    /// changes. Set before any resource or XAML is loaded.
-    /// </summary>
-    private static void ApplyQaLanguage()
-    {
-        var language = Environment.GetEnvironmentVariable("PW_QA_LANGUAGE");
-        if (language is not ("en-US" or "es-ES")) return;
-        Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = language;
-        var culture = System.Globalization.CultureInfo.GetCultureInfo(language);
-        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;
-        System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = culture;
-        System.Globalization.CultureInfo.CurrentCulture = culture;
-        System.Globalization.CultureInfo.CurrentUICulture = culture;
     }
 
     /// <summary>Last-resort message when the UI cannot be shown at all (instead of exiting silently).</summary>

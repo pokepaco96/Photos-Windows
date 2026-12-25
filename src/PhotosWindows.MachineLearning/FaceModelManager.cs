@@ -12,7 +12,7 @@ namespace PhotosWindows.MachineLearning;
 public sealed class FaceModelManager : IFaceModelManager, IDisposable
 {
     private readonly string _folder;
-    private readonly HttpClient _http;
+    private readonly Lazy<HttpClient> _http; // made when a model is downloaded: the app starts without the network libraries
     private readonly ILogger<FaceModelManager> _logger;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (long Length, DateTime Modified, bool Valid)> _verified = new(StringComparer.Ordinal);
@@ -21,10 +21,14 @@ public sealed class FaceModelManager : IFaceModelManager, IDisposable
     {
         _folder = Path.Combine(paths.AppDataPath, "models");
         _logger = logger;
-        _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        _http.Timeout = TimeSpan.FromMinutes(10);
-        // A generic client name; nothing that identifies the user or the library.
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("PhotosWindows/0.1");
+        _http = new Lazy<HttpClient>(() =>
+        {
+            var http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+            http.Timeout = TimeSpan.FromMinutes(10);
+            // A generic client name; nothing that identifies the user or the library.
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PhotosWindows/0.1");
+            return http;
+        });
     }
 
     public IReadOnlyList<ModelDescriptor> Models => FaceModelCatalog.All;
@@ -68,7 +72,7 @@ public sealed class FaceModelManager : IFaceModelManager, IDisposable
             var partial = Path.Combine(_folder, model.FileName + ".partial");
             try
             {
-                using var response = await _http.GetAsync(model.Source, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                using var response = await _http.Value.GetAsync(model.Source, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
                 await using (var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
@@ -149,7 +153,10 @@ public sealed class FaceModelManager : IFaceModelManager, IDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        if (_http.IsValueCreated) _http.Value.Dispose();
+    }
 
     /// <summary>Checks the downloaded/copied file and moves it into place; a mismatch is deleted, never used.</summary>
     private void Accept(ModelDescriptor model, string partial)

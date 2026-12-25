@@ -28,6 +28,14 @@
     <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(Platform)' != 'ARM64'">win-x64</RuntimeIdentifier>
   </PropertyGroup>
+  <!--
+    The published app comes compiled for the processor: the first photo is seen in two thirds of the time, for 50 MB more
+    on disk. That of the whole Windows API too, although little of it is used: the antivirus looks at it the first time
+    in 0.15 s, and in 0.54 s when it is not.
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
   <ItemGroup>
     <!--
       The garbage collector gives memory back instead of keeping it. Decoded photos are 12 MB each: going through 120 photos

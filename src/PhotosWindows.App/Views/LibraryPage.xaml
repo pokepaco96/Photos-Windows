@@ -141,6 +141,13 @@
                 PreviewKeyDown="OnGridKeyDown"
                 DragItemsCompleted="OnDragItemsCompleted"
                 AutomationProperties.Name="Photos">
+                <GridView.ItemContainerTransitions>
+                    <TransitionCollection>
+                        <AddDeleteThemeTransition />
+                        <ContentThemeTransition />
+                        <ReorderThemeTransition />
+                    </TransitionCollection>
+                </GridView.ItemContainerTransitions>
                 <GridView.ItemContainerStyle>
                     <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
                         <Setter Property="Margin" Value="2" />
@@ -148,11 +155,6 @@
                         <Setter Property="VerticalContentAlignment" Value="Stretch" />
                     </Style>
                 </GridView.ItemContainerStyle>
-                <GridView.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <ItemsWrapGrid Orientation="Horizontal" AreStickyGroupHeadersEnabled="True" CacheLength="2" />
-                    </ItemsPanelTemplate>
-                </GridView.ItemsPanel>
                 <GridView.GroupStyle>
                     <GroupStyle>
                         <GroupStyle.HeaderTemplate>

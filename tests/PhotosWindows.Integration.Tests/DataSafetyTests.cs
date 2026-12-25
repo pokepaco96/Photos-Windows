@@ -196,7 +196,7 @@ public class DataSafetyTests
     [Fact]
     public async Task A_disk_that_fills_up_stops_the_import_which_continues_later_without_losing_anything()
     {
-        var full = false;
+        var (full, smallDisk) = (false, true);
         await using var host = new TestHost(s => s.Intercept<IAssetRepository>((method, _) =>
         {
             if (method == "InsertAsync" && full) throw new IOException("There is not enough space on the disk.", unchecked((int)0x80070070));
@@ -205,7 +205,7 @@ public class DataSafetyTests
         settings.Save(settings.Load() with { MaxBackgroundWorkers = 1 });
         var library = await host.CreateLibraryAsync();
         var dir = Photos(host, "in", 12);
-        host.Import.AssetImported += (_, _) => full = true;
+        host.Import.AssetImported += (_, _) => full = smallDisk;
 
         await Assert.ThrowsAsync<InsufficientSpaceException>(() => host.ImportAsync(dir, ImportMode.CopyToLibrary));
 
@@ -213,8 +213,7 @@ public class DataSafetyTests
         Assert.Equal((ImportJobStatus.Interrupted, 0), (job.Status, job.Failed));
         Assert.Empty(Directory.EnumerateFiles(library.OriginalsPath, "*" + PathSafety.PartialSuffix, SearchOption.AllDirectories));
 
-        full = false;
-        host.Import.AssetImported += (_, _) => full = false;
+        (full, smallDisk) = (false, false); // there is room now
         await host.Import.ResumeAsync(job.Id, null, CancellationToken.None);
         Assert.Equal(12, (await host.AllAsync()).Count);
         Assert.Equal(12, Directory.EnumerateFiles(library.OriginalsPath, "*.jpg", SearchOption.AllDirectories).Count());
