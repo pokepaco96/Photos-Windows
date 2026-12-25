@@ -93,6 +93,32 @@ jobs:
           PW_TEST_ASSETS: ${{ runner.temp }}/pw-test-assets
         run: dotnet test PhotosWindows.Core.slnf -c Release --no-build --logger "trx" --results-directory TestResults --blame-hang-timeout 5m
 
+      # The layer that talks to Windows (WIC, Media Foundation, the shell). Runners have no HEVC codec: those tests say
+      # so and are reported as not executed; everything else has to pass.
+      - name: Media Foundation and ffmpeg (clips for the video tests)
+        shell: pwsh
+        run: |
+          if (Get-Command Install-WindowsFeature -ErrorAction SilentlyContinue) {
+            $f = Get-WindowsFeature Server-Media-Foundation
+            if ($f -and -not $f.Installed) { Install-WindowsFeature Server-Media-Foundation | Out-String | Write-Host }
+          }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Out-Null }
+
+      - name: Test the Windows layer
+        shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+          dotnet test tests/PhotosWindows.Platform.Windows.Tests -c Release --logger "trx" --results-directory TestResults --blame-hang-timeout 5m
+
+      # Finds what has become many times slower; the margins are wide on purpose (tools/perf-lab/PerformanceGuard.cs).
+      - name: Performance guard
+        shell: pwsh
+        run: |
+          dotnet run -c Release --project tools/perf-lab -- guard --data "$env:RUNNER_TEMP/lab/data" --work "$env:RUNNER_TEMP/lab/work" | Tee-Object -FilePath guard.md
+          $code = $LASTEXITCODE
+          Get-Content guard.md >> $env:GITHUB_STEP_SUMMARY
+          exit $code
+
       # Fixed: TRX filenames may contain brackets [1].
       # Use -LiteralPath to prevent wildcard interpretation.
       - name: Test summary

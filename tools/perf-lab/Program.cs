@@ -6,9 +6,12 @@ using System.Text.Json;
 //
 //   dotnet run -c Release --project tools/perf-lab -- run --data D:\lab\data --work D:\lab\work [--ops editor,grid] [--items 4000,50000,100000] [--reps 7] [--json out.json]
 //   dotnet run -c Release --project tools/perf-lab -- compare --before old\PerfLab.exe --after new\PerfLab.exe --data D:\lab\data --work D:\lab\work [--rounds 5] [--ops ...] [--json out.json]
+//   dotnet run -c Release --project tools/perf-lab -- guard --data D:\lab\data --work D:\lab\work
 //
 // "compare" alternates both programs (one process each time, and each round starts with the other one), so what the PC is
 // doing meanwhile affects both the same. Every sample counts: median, 95th percentile and range.
+// "guard" is for GitHub Actions: it fails when something takes several times longer than it should (PerformanceGuard).
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture; // the operations are found by their names, with numbers in them
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 for (var i = 1; i < args.Length; i++)
 {
@@ -33,8 +36,10 @@ switch (args.Length > 0 ? args[0] : "")
     case "compare":
         await CompareAsync();
         break;
+    case "guard":
+        return await PerformanceGuard.RunAsync(Required("data"), Required("work"));
     default:
-        Console.Error.WriteLine("usage: run | compare (see Program.cs)");
+        Console.Error.WriteLine("usage: run | compare | guard (see Program.cs)");
         return 2;
 }
 
