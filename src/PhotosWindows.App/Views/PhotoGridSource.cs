@@ -60,7 +60,7 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
         if (item is not AssetItemViewModel photo) return -1;
         for (var g = 0; g < _shown.Count; g++)
         {
-            if (_shown[g].Photos.IndexOf(photo) is >= 0 and var i) return _starts[g] + i;
+            if (_shown[g].IndexOf(photo) is >= 0 and var i) return _starts[g] + i;
         }
 
         return -1;
@@ -69,10 +69,12 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
     private void Measure()
     {
         if (_starts.Length != _shown.Count + 1) _starts = new int[_shown.Count + 1];
-        for (var g = 0; g < _shown.Count; g++) _starts[g + 1] = _starts[g] + _shown[g].Photos.Count;
+        for (var g = 0; g < _shown.Count; g++) _starts[g + 1] = _starts[g] + _shown[g].Count;
     }
 
-    // ---------------- Changes: the same order of notices as the view WinUI makes from a CollectionViewSource ----------------
+    // ---------------- Changes ----------------
+    // Told so that after each notice the days, their photos and the total agree: a day comes empty and then gets its photos one
+    // by one, and goes the other way round. A day of three that came all at once closed the app (E_UNEXPECTED).
 
     private void OnGroupsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -88,7 +90,7 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
                 Reset();
                 _selection.Clear();
                 _groupVector.Raise(CollectionChange.Reset, 0);
-                Raise(CollectionChange.Reset, 0);
+                VectorChanged?.Invoke(this, new VectorChange(CollectionChange.Reset, 0));
                 break;
         }
     }
@@ -102,60 +104,64 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
         Measure();
     }
 
-    private void Watch(int at, AssetGroup photos)
+    private Group Watch(int at, AssetGroup photos)
     {
         var group = new Group(photos);
         photos.CollectionChanged += OnPhotosChanged;
         _shown.Insert(at, group);
         _groupVector.Insert(at, group);
+        return group;
     }
 
     private void InsertGroup(int at, AssetGroup photos)
     {
-        Watch(at, photos);
+        var group = Watch(at, photos);
+        group.Told = 0;
         Measure();
-        var start = _starts[at];
-        _selection.Inserted(start, photos.Count);
         _groupVector.Raise(CollectionChange.ItemInserted, at);
-        for (var i = 0; i < photos.Count; i++) Raise(CollectionChange.ItemInserted, start + i);
+        for (var i = 0; i < photos.Count; i++) Tell(at, CollectionChange.ItemInserted, i);
     }
 
     private void RemoveGroup(int at)
     {
         var photos = _shown[at].Photos;
         photos.CollectionChanged -= OnPhotosChanged;
-        var start = _starts[at];
+        for (var i = photos.Count - 1; i >= 0; i--) Tell(at, CollectionChange.ItemRemoved, i);
         _shown.RemoveAt(at);
         _groupVector.RemoveAt(at);
         Measure();
-        _selection.Removed(start, photos.Count);
         _groupVector.Raise(CollectionChange.ItemRemoved, at);
-        for (var i = 0; i < photos.Count; i++) Raise(CollectionChange.ItemRemoved, start);
+    }
+
+    /// <summary>One photo more or less in a day: in its place in the day and in the whole grid.</summary>
+    private void Tell(int group, CollectionChange change, int photo)
+    {
+        var by = change == CollectionChange.ItemInserted ? 1 : -1;
+        _shown[group].Told += by;
+        for (var g = group + 1; g < _starts.Length; g++) _starts[g] += by;
+        var index = _starts[group] + photo;
+        if (by > 0) _selection.Inserted(index, 1);
+        else _selection.Removed(index, 1);
+        _shown[group].Raise(change, photo);
+        VectorChanged?.Invoke(this, new VectorChange(change, (uint)index));
     }
 
     private void OnPhotosChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         var g = _shown.FindIndex(s => ReferenceEquals(s.Photos, sender));
         if (g < 0) return;
-        Measure();
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add when e.NewItems is { Count: 1 }:
-                _selection.Inserted(_starts[g] + e.NewStartingIndex, 1);
-                _shown[g].Raise(CollectionChange.ItemInserted, e.NewStartingIndex);
-                Raise(CollectionChange.ItemInserted, _starts[g] + e.NewStartingIndex);
+                Tell(g, CollectionChange.ItemInserted, e.NewStartingIndex);
                 break;
             case NotifyCollectionChangedAction.Remove when e.OldItems is { Count: 1 }:
-                _selection.Removed(_starts[g] + e.OldStartingIndex, 1);
-                _shown[g].Raise(CollectionChange.ItemRemoved, e.OldStartingIndex);
-                Raise(CollectionChange.ItemRemoved, _starts[g] + e.OldStartingIndex);
+                Tell(g, CollectionChange.ItemRemoved, e.OldStartingIndex);
                 break;
             default:
                 throw new NotSupportedException("The photos of a group change one at a time.");
         }
     }
-
-    private void Raise(CollectionChange change, int index) => VectorChanged?.Invoke(this, new VectorChange(change, (uint)index));
 
     // ---------------- Selection, asked and told by the grid ----------------
 
@@ -259,10 +265,14 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
     private sealed partial class Group(AssetGroup photos) : Vector, ICollectionViewGroup
     {
         public AssetGroup Photos => photos;
+
+        /// <summary>How many of its photos the grid knows: fewer than there are while the day comes or goes.</summary>
+        public int Told { get; set; } = photos.Count;
+
         object ICollectionViewGroup.Group => photos;
         public IObservableVector<object> GroupItems => this;
-        public override int Count => photos.Count;
+        public override int Count => Told;
         public override object this[int index] { get => photos[index]; set => throw new NotSupportedException(); }
-        public override int IndexOf(object item) => item is AssetItemViewModel i ? photos.IndexOf(i) : -1;
+        public override int IndexOf(object item) => item is AssetItemViewModel i && photos.IndexOf(i) is var at && at < Told ? at : -1;
     }
 }

@@ -329,7 +329,8 @@ public sealed partial class ViewerPage : Page
     private void OnEscapeInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (FocusManager.GetFocusedElement(XamlRoot) is TextBox) return; // Escape while typing a keyword
-        if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0) return; // a dialog or menu closes first
+        // A dialog or a menu closes first. The description of a button under the mouse is a popup too: with one, Escape did nothing.
+        if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is not ToolTip)) return;
         args.Handled = true;
         if (App.Services.GetRequiredService<WindowContext>().IsFullScreen) ViewModel.ExitFullScreen();
         else if (Frame.CanGoBack) Frame.GoBack();
