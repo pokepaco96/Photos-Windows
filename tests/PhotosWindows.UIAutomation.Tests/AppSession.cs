@@ -376,6 +376,21 @@ public sealed class AppSession : IDisposable
         Thread.Sleep(250);
     }
 
+    /// <summary>Shift and an arrow of the keyboard. Those of <see cref="Keys"/> are the ones of the numeric pad, for which Windows lets go of Shift.</summary>
+    public static void ShiftArrow(VirtualKeyShort arrow)
+    {
+        const uint Extended = 1, Up = 2;
+        keybd_event((byte)VirtualKeyShort.SHIFT, 0, 0, 0);
+        keybd_event((byte)arrow, 0, Extended, 0);
+        keybd_event((byte)arrow, 0, Extended | Up, 0);
+        keybd_event((byte)VirtualKeyShort.SHIFT, 0, Up, 0);
+        Wait.UntilInputIsProcessed();
+        Thread.Sleep(150);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
+
     /// <summary>Clicks a ContentDialog button (template parts PrimaryButton / SecondaryButton / CloseButton).</summary>
     public void DialogButton(string part = "PrimaryButton")
     {

@@ -30,3 +30,4 @@
 | Editor | Tab y flechas al recortar | Mover la zona del recorte o cada una de sus esquinas (con Mayús, en pasos más grandes) |
 | Editor | Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
 | Editor | Ctrl+S | Guardar (Listo) |
+| Editor | Esc | Salir del recorte; si no se está recortando, salir sin guardar (pregunta si hay cambios) |

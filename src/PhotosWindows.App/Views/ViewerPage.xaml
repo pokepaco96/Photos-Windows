@@ -5,6 +5,8 @@
     xmlns:vm="using:PhotosWindows.App.ViewModels"
     xmlns:conv="using:PhotosWindows.App.Converters"
     IsTabStop="True"
+    AutomationProperties.AutomationId="Viewer_Page"
+    AutomationProperties.Name="{x:Bind ViewModel.Asset.FileName, Mode=OneWay, FallbackValue=''}"
     UseSystemFocusVisuals="False"
     KeyDown="OnKeyDown"
     PreviewKeyDown="OnPreviewKeyDown"

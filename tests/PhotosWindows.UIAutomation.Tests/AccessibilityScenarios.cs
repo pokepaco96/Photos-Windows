@@ -9,7 +9,7 @@ namespace PhotosWindows.UIAutomation.Tests;
 public sealed partial class EndToEndTests
 {
     private static string Describe(AutomationElement e) =>
-        $"{e.Properties.ControlType.ValueOrDefault} '{e.Properties.Name.ValueOrDefault}' [{e.Properties.AutomationId.ValueOrDefault}]";
+        $"{e.Properties.ControlType.ValueOrDefault} '{e.Properties.Name.ValueOrDefault}' [{e.Properties.AutomationId.ValueOrDefault}{e.Properties.ClassName.ValueOrDefault switch { { Length: > 0 } c => " " + c, _ => "" }}]";
 
     private static string Key(AutomationElement e) => string.Join(".", e.Properties.RuntimeId.ValueOrDefault ?? []);
 
@@ -23,6 +23,7 @@ public sealed partial class EndToEndTests
     {
         var visited = new HashSet<string>();
         var nameless = new List<string>();
+        var order = new List<string>();
         string? first = null;
         var stops = 0;
         for (; stops < 150; stops++)
@@ -34,7 +35,8 @@ public sealed partial class EndToEndTests
             if (key == first) break;
             first ??= key;
             visited.Add(key);
-            if (string.IsNullOrWhiteSpace(focused.Properties.Name.ValueOrDefault)) nameless.Add(Describe(focused));
+            order.Add(Describe(focused));
+            if (string.IsNullOrWhiteSpace(focused.Properties.Name.ValueOrDefault)) nameless.Add(Describe(focused) + " after " + order.ElementAtOrDefault(order.Count - 2));
         }
 
         bool WasVisited(AutomationElement e)
@@ -59,8 +61,129 @@ public sealed partial class EndToEndTests
         var missed = App.MainWindow.FindAllDescendants()
             .Where(e => Reachable.Contains(e.Properties.ControlType.ValueOrDefault) && e.Properties.IsEnabled.ValueOrDefault && e.Properties.IsKeyboardFocusable.ValueOrDefault && !e.Properties.IsOffscreen.ValueOrDefault)
             .Where(e => !WasVisited(e) && !InAList(e)).Select(Describe).ToList();
+        if (missed.Count + nameless.Count > 0) qa.Evidence.Log("in this order: " + string.Join(" > ", order));
         return (missed, nameless, stops);
     }
+
+    /// <summary>Size and mean colour of what is seen of the photo in the editor, whose background is nearly black.</summary>
+    private (int Width, int Height, int Red, int Green, int Blue) EditorPicture()
+    {
+        App.MainWindow.SetForeground();
+        Thread.Sleep(900);
+        using var image = FlaUI.Core.Capturing.Capture.Rectangle(App.Find("Editor_Preview").BoundingRectangle);
+        var bitmap = image.Bitmap;
+        int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+        long red = 0, green = 0, blue = 0, count = 0;
+        for (var y = 0; y < bitmap.Height; y += 2)
+        {
+            for (var x = 0; x < bitmap.Width; x += 2)
+            {
+                var c = bitmap.GetPixel(x, y);
+                if (Math.Max(c.R, Math.Max(c.G, c.B)) < 40) continue;
+                (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x), Math.Max(bottom, y));
+                (red, green, blue, count) = (red + c.R, green + c.G, blue + c.B, count + 1);
+            }
+        }
+
+        if (count == 0) throw new InvalidOperationException("Nothing is seen of the photo in the editor.");
+        var seen = (right - left + 2, bottom - top + 2, (int)(red / count), (int)(green / count), (int)(blue / count));
+        qa.Evidence.Log($"picture of the editor: {seen}");
+        return seen;
+    }
+
+    [Fact, Step(99)]
+    public void S99_Editor_without_a_mouse() => Run(99, "Viewer and editor with the keyboard alone: turn, crop, straighten, compare and save, and what is seen of the photo follows", ["imported-copy"], null, () =>
+    {
+        void Walk(string where)
+        {
+            var (missed, nameless, stops) = WalkWithTab();
+            qa.Evidence.Log($"{where}: {stops} stops of Tab; never reached: {string.Join(", ", missed)}; without a name: {string.Join(", ", nameless)}");
+            if (stops >= 150 || missed.Count + nameless.Count > 0) throw new InvalidOperationException($"{where}: {stops} stops; not reached with Tab: {string.Join(", ", missed)}; without a name: {string.Join(", ", nameless)}");
+        }
+
+        void Press(string id)
+        {
+            App.Find(id).Focus();
+            AppSession.Keys(VirtualKeyShort.SPACE);
+        }
+
+        static void Expect(bool right, string what)
+        {
+            if (!right) throw new InvalidOperationException(what);
+        }
+
+        static bool Near(double a, double b) => Math.Abs(a - b) < 0.03;
+
+        Nav("Nav_All");
+        WaitLibraryIdle();
+        Tile("IMG_0003.jpg").Focus();
+        AppSession.Keys(VirtualKeyShort.RETURN);
+        App.WaitUntil(() => App.Exists("Viewer_FileName"), "Enter to open the photo");
+        Thread.Sleep(1000);
+        Walk("viewer");
+        AppSession.Keys(VirtualKeyShort.KEY_E);
+        App.Find("Edit_Exposure", TimeSpan.FromSeconds(30));
+        Thread.Sleep(1000);
+        Walk("editor");
+
+        var whole = EditorPicture();
+        Press("Edit_RotateRight");
+        var turned = EditorPicture();
+        Expect(whole.Width > whole.Height && Near((double)whole.Width / whole.Height, (double)turned.Height / turned.Width), $"A turned photo is seen {turned.Width}×{turned.Height}; it was {whole.Width}×{whole.Height}.");
+        App.Screenshot("99_turned");
+        App.Find("Edit_Exposure").Focus();
+        AppSession.Keys(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+        Expect(EditorPicture() is var back && Near((double)back.Width / back.Height, (double)whole.Width / whole.Height), "Undoing the turn is not seen.");
+
+        // The handles of the crop come one after the other; the arrows move the one with the focus.
+        Press("Editor_Crop");
+        Thread.Sleep(500);
+        var handles = new List<string>();
+        for (var i = 0; i < 80 && handles.Count < 5; i++)
+        {
+            AppSession.Keys(VirtualKeyShort.TAB);
+            if (App.Automation.FocusedElement()?.Name is { } name && name.Contains("crop", StringComparison.OrdinalIgnoreCase) && !handles.Contains(name) && name is not ("Crop" or "Reset crop")) handles.Add(name);
+        }
+
+        qa.Evidence.Log("handles of the crop: " + string.Join(" > ", handles));
+        Expect(handles.Count(h => h.Contains("corner", StringComparison.Ordinal)) == 4 && handles.Any(h => h.StartsWith("Crop area", StringComparison.Ordinal)), "Tab does not go through the crop area and its four corners: " + string.Join(", ", handles));
+        for (var i = 0; i < 5 && App.Automation.FocusedElement()?.Name is not "Bottom right corner of the crop"; i++) AppSession.Keys(VirtualKeyShort.SHIFT, VirtualKeyShort.TAB);
+        for (var i = 0; i < 10; i++) AppSession.ShiftArrow(VirtualKeyShort.LEFT);
+        App.Screenshot("99_cropping");
+        AppSession.Keys(VirtualKeyShort.ESCAPE);
+        var cropped = EditorPicture();
+        Expect(App.Exists("Edit_Exposure") && Near((double)cropped.Width / cropped.Height, whole.Width * 0.5 / whole.Height), $"Half of the photo is seen {cropped.Width}×{cropped.Height}; the whole was {whole.Width}×{whole.Height}.");
+        App.Screenshot("99_cropped");
+
+        App.Find("Edit_Straighten").Focus();
+        for (var i = 0; i < 5; i++) AppSession.Keys(VirtualKeyShort.RIGHT);
+        Expect(App.SliderValue("Edit_Straighten") > 0, "The arrows do not straighten.");
+        App.Find("Edit_Exposure").Focus();
+        AppSession.Keys(VirtualKeyShort.END);
+        var bright = EditorPicture();
+        Expect(bright.Red + bright.Green + bright.Blue > cropped.Red + cropped.Green + cropped.Blue + 60, "The exposure is not seen.");
+        Press("Editor_Compare");
+        var original = EditorPicture();
+        Expect(Near((double)original.Width / original.Height, (double)whole.Width / whole.Height) && Math.Abs(original.Red - whole.Red) <= 2 && Math.Abs(original.Green - whole.Green) <= 2, $"Before / after shows {original}; the photo was {whole}.");
+        Press("Editor_Compare");
+        Expect(Math.Abs(EditorPicture().Red - bright.Red) <= 2, "Going back from the comparison is not seen.");
+
+        // Escape leaves the editor, and asks because there are changes.
+        AppSession.Keys(VirtualKeyShort.ESCAPE);
+        App.DialogButton("CloseButton");
+        Expect(App.Exists("Edit_Exposure"), "Saying no to leaving without saving left the editor.");
+        AppSession.Keys(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_S);
+        App.WaitUntil(() => App.Exists("Viewer_Compare"), "Ctrl+S to save and go back to the viewer", TimeSpan.FromSeconds(20));
+        AppSession.Keys(VirtualKeyShort.KEY_E);
+        App.Find("Edit_Exposure", TimeSpan.FromSeconds(30));
+        var saved = EditorPicture();
+        Expect(Math.Abs(saved.Red - bright.Red) <= 2 && Near((double)saved.Width / saved.Height, (double)bright.Width / bright.Height), $"The saved edit opens as {saved}; it was {bright}.");
+        App.Find("Edit_Exposure").Focus();
+        AppSession.Keys(VirtualKeyShort.ESCAPE);
+        App.WaitUntil(() => App.Exists("Viewer_FileName"), "Escape to leave the editor, with nothing to ask");
+        AppSession.Keys(VirtualKeyShort.ESCAPE);
+        App.WaitUntil(() => App.Exists("AssetsGrid"), "Escape to go back to the library");
+    });
 
     [Fact, Step(97)]
     public void S97_Without_a_mouse() => Run(97, "Keyboard: every page is walked with Tab and everything with the focus has a name; after deleting, the next photo has the focus", ["library"], null, () =>

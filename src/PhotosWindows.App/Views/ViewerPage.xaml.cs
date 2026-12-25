@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
@@ -48,6 +49,9 @@ public sealed partial class ViewerPage : Page
     {
         if (IsLoaded) Focus(FocusState.Programmatic);
     }
+
+    /// <summary>With the focus in the page, a screen reader says which photo it is: a page has nothing to say by itself.</summary>
+    protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 
     /// <summary>Pages below this one in the back stack: the key of its saved position.</summary>
     private int _depth;

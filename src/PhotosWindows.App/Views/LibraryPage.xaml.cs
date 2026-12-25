@@ -441,7 +441,8 @@ public sealed partial class LibraryPage : Page
                 SelectGroup(group, IsDown(VirtualKey.Control) ? MarqueeMode.Toggle : IsDown(VirtualKey.Shift) ? MarqueeMode.Add : MarqueeMode.Replace);
                 e.Handled = true;
                 break;
-            case VirtualKey.Enter when FirstSelected is { } item:
+            // The arrows move the focus without selecting: Enter opens the photo where it is, not another that was selected before.
+            case VirtualKey.Enter when ((FocusManager.GetFocusedElement(XamlRoot) as GridViewItem)?.Content as AssetItemViewModel ?? FirstSelected) is { } item:
                 ViewModel.Open(item);
                 e.Handled = true;
                 break;
