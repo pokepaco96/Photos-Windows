@@ -20,3 +20,6 @@ Formato breve: contexto, decisión, alternativas, consecuencias. Un ADR aceptado
 | [0014](0014-originals-backup.md) | Copia de originales en carpetas AÑO/MES, separada de la copia de biblioteca | Aceptado |
 | [0015](0015-thumbnail-lanes.md) | Carriles de miniaturas interactivo y de fondo, con límite de tiempo por generación | Aceptado |
 | [0016](0016-thumbnail-generation-ownership.md) | Dueño de cada decodificación: trabajo abandonado que no se ejecuta, carril del visor, huecos retenidos hasta el final | Aceptado |
+| [0017](0017-selection-by-dragging.md) | Selección arrastrando: posiciones calculadas y rangos | Aceptado |
+| [0018](0018-pinned-library.md) | Un trabajo largo se queda en la biblioteca en la que empezó | Aceptado |
+| [0019](0019-catalog-writer-queue.md) | Cola de escritura en el catálogo y miniaturas pequeñas en su propia base de datos | Aceptado |
