@@ -10,6 +10,7 @@
         <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndo" />
         <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="OnRedo" />
         <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSave" />
+        <KeyboardAccelerator Key="Escape" Invoked="OnEscape" />
     </Page.KeyboardAccelerators>
 
     <Grid Background="{ThemeResource ViewerBackgroundBrush}">
@@ -52,7 +53,7 @@
         </CommandBar>
 
         <Grid x:Name="PreviewHost" Grid.Row="1" Margin="16" SizeChanged="OnPreviewSizeChanged">
-            <Image x:Name="PreviewImage" x:Uid="Editor_Preview" AutomationProperties.AutomationId="Editor_Preview" Source="{x:Bind ViewModel.Preview, Mode=OneWay}" Stretch="Uniform" AutomationProperties.Name="Preview" />
+            <views:EditorScreen x:Name="Screen" x:Uid="Editor_Preview" AutomationProperties.AutomationId="Editor_Preview" Source="{x:Bind ViewModel.Preview, Mode=OneWay}" AutomationProperties.Name="Preview" />
             <views:CropOverlay x:Name="Crop" AutomationProperties.AutomationId="Editor_CropOverlay" Visibility="{x:Bind ViewModel.IsCropMode, Mode=OneWay}" />
             <InfoBar AutomationProperties.AutomationId="Editor_Error" IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}" IsClosable="False" Severity="Error" VerticalAlignment="Top" Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" />
         </Grid>

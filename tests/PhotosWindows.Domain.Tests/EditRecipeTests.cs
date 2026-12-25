@@ -116,4 +116,29 @@ public class EditRecipeTests
             Assert.Empty(changed.DifferencesFrom(changed));
         }
     }
+
+    [Fact]
+    public void Every_adjustment_is_either_shape_or_colour()
+    {
+        // One more adjustment that nobody puts in its place would not be seen in the editor.
+        var notes = new[] { nameof(EditRecipe.FormatVersion), nameof(EditRecipe.AspectRatio), nameof(EditRecipe.PresetName) };
+        var all = new EditRecipe
+        {
+            QuarterTurns = 1, FlipHorizontal = true, FlipVertical = true, StraightenDegrees = 3, Crop = new NormalizedRect(0.1, 0.1, 0.5, 0.5), AspectRatio = "1:1", PresetName = "x",
+            Exposure = 0.1, Brightness = 0.2, Contrast = 0.3, Highlights = 0.4, Shadows = 0.5, Saturation = 0.6, Vibrance = 0.7, Temperature = 0.8, Tint = 0.9, BlackAndWhite = 0.11,
+            Sharpness = 0.12, Vignette = 0.13,
+        };
+        foreach (var property in typeof(EditRecipe).GetProperties().Where(p => p.SetMethod is not null && !p.GetMethod!.IsStatic && !notes.Contains(p.Name)))
+        {
+            object? Of(EditRecipe recipe) => property.GetValue(recipe);
+            Assert.False(Equals(Of(all), Of(EditRecipe.Identity)), $"the test does not set {property.Name}");
+            var (shape, colours) = (Equals(Of(all.ShapeOnly()), Of(all)), Equals(Of(all.ColoursOnly()), Of(all)));
+            Assert.True(shape != colours, $"{property.Name}: shape {shape}, colours {colours}");
+            Assert.Equal(Of(EditRecipe.Identity), Of(shape ? all.ColoursOnly() : all.ShapeOnly()));
+        }
+
+        Assert.False(all.ColoursOnly().HasGeometry);
+        Assert.False(all.ShapeOnly().HasTone);
+        Assert.Equal(new EditRecipe().ShapeOnly(), EditRecipe.Identity);
+    }
 }

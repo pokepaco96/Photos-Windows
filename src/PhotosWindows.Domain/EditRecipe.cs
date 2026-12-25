@@ -84,6 +84,18 @@ public sealed record EditRecipe
 
     public bool IsIdentity => !HasGeometry && !HasTone && Sharpness == 0 && Vignette == 0;
 
+    /// <summary>Which pixels are seen and where, with the colours of the photo.</summary>
+    public EditRecipe ShapeOnly() => Identity with
+    {
+        QuarterTurns = QuarterTurns, FlipHorizontal = FlipHorizontal, FlipVertical = FlipVertical, StraightenDegrees = StraightenDegrees, Crop = Crop,
+    };
+
+    /// <summary>The rest: what is done to the pixels of <see cref="ShapeOnly()"/>.</summary>
+    public EditRecipe ColoursOnly() => this with
+    {
+        QuarterTurns = 0, FlipHorizontal = false, FlipVertical = false, StraightenDegrees = 0, Crop = NormalizedRect.Full, AspectRatio = Identity.AspectRatio, PresetName = null,
+    };
+
     /// <summary>Returns a copy with every value inside its valid range. Guards against corrupt or hand-edited catalogs.</summary>
     public EditRecipe Normalize()
     {

@@ -180,6 +180,33 @@ public class ToneVectorTests
         Assert.InRange(direct, 60, 250); // both ways were tried
     }
 
+    /// <summary>The editor keeps the photo turned and cropped, and does only the colours again. What is saved is done in one go.</summary>
+    [Fact]
+    public async Task First_the_shape_and_then_the_colours_is_the_same_as_both_at_once()
+    {
+        var random = new Random(31);
+        IImageRenderer renderer = new SkiaImageRenderer([]);
+        for (var round = 0; round < 300; round++)
+        {
+            var (width, height) = (random.Next(2, 160), random.Next(2, 120));
+            var source = new RasterImage(width, height, Picture(random, width, height, transparent: false), random.Next(3) == 0 ? random.Next(2, 9) : 1);
+            var (w, h) = (0.2 + random.NextDouble() * 0.8, 0.2 + random.NextDouble() * 0.8);
+            var recipe = EditRecipe.Identity with
+            {
+                Crop = random.Next(3) == 0 ? NormalizedRect.Full : new NormalizedRect(random.NextDouble() * (1 - w), random.NextDouble() * (1 - h), w, h),
+                QuarterTurns = random.Next(4), FlipHorizontal = random.Next(2) == 0, FlipVertical = random.Next(2) == 0, StraightenDegrees = random.Next(2) * (random.NextDouble() * 20 - 10),
+                Exposure = random.Next(2) * 0.4, Brightness = random.Next(2) * -0.3, Shadows = random.Next(2) * 0.5, Vibrance = random.Next(2) * 0.6, Vignette = random.Next(2) * 0.6, Sharpness = random.Next(2) * 0.5,
+            };
+            var size = random.Next(40, 200);
+            var together = await renderer.RenderPixelsAsync(source, recipe, size, CancellationToken.None);
+            var shaped = await renderer.RenderPixelsAsync(source, recipe.ShapeOnly(), size, CancellationToken.None);
+            var both = await renderer.RenderPixelsAsync(shaped, recipe.ColoursOnly(), size, CancellationToken.None);
+            Assert.Equal((together.Width, together.Height), (both.Width, both.Height));
+            Assert.True(shaped.IsOpaque);
+            Assert.True(together.Pixels.AsSpan().SequenceEqual(both.Pixels), $"round {round}: {width}×{height}, {source.Orientation}, {size}, {recipe}");
+        }
+    }
+
     [Fact]
     public void A_part_of_the_picture_has_the_vignette_of_its_place()
     {

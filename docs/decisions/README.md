@@ -23,3 +23,4 @@ Formato breve: contexto, decisión, alternativas, consecuencias. Un ADR aceptado
 | [0017](0017-selection-by-dragging.md) | Selección arrastrando: posiciones calculadas y rangos | Aceptado |
 | [0018](0018-pinned-library.md) | Un trabajo largo se queda en la biblioteca en la que empezó | Aceptado |
 | [0019](0019-catalog-writer-queue.md) | Cola de escritura en el catálogo y miniaturas pequeñas en su propia base de datos | Aceptado |
+| [0020](0020-editor-preview-on-the-graphics-card.md) | Vista previa del editor en la tarjeta gráfica; Rust, medido y no adoptado | Aceptado |

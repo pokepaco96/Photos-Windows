@@ -18,7 +18,7 @@ public static partial class ToneProcessor
     /// Exposure, white balance and the way back to sRGB depend on one channel only, so each has 256 possible results. Also
     /// the brightness, when nothing that mixes channels comes before it.
     /// </summary>
-    private static float[] ChannelTable(float gain, in ToneParams p)
+    internal static float[] ChannelTable(float gain, in ToneParams p)
     {
         var table = new float[256];
         var withBrightness = p.BrightnessInTable;

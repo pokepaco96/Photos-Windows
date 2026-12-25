@@ -13,6 +13,7 @@ public sealed partial class EditorPage : Page
     {
         ViewModel = App.Services.GetRequiredService<EditorViewModel>();
         InitializeComponent();
+        ViewModel.Screen = Screen;
         Crop.Attach(ViewModel);
         ViewModel.CropChanged += (_, _) => UpdateCropLayout();
         // Releasing the mouse ends a slider gesture: the next drag becomes a new undo step.
@@ -68,6 +69,14 @@ public sealed partial class EditorPage : Page
     private void OnRedo(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         ViewModel.RedoCommand.Execute(null);
+        args.Handled = true;
+    }
+
+    /// <summary>Out of the crop first, and then out of the editor, which asks if there are changes.</summary>
+    private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (ViewModel.IsCropMode) ViewModel.ToggleCropCommand.Execute(null);
+        else ViewModel.CancelCommand.Execute(null);
         args.Handled = true;
     }
 

@@ -22,15 +22,28 @@ public sealed record VersionItem(int Version, string Text, EditRecipe Recipe)
 
 public sealed record AspectItem(string Key, string DisplayName, double? Ratio);
 
+/// <summary>Where the editor shows its preview.</summary>
+public interface IEditorScreen
+{
+    /// <summary>
+    /// Shows a photo, already turned and cropped, with these colours. False when it cannot be done here (there is no graphics
+    /// card): the pixels have to be worked out and given as an image.
+    /// </summary>
+    Task<bool> TryShowAsync(RasterImage photo, EditRecipe colours);
+
+    void Close();
+}
+
 /// <summary>
-/// Non-destructive editor. The original is decoded once at preview resolution; every change re-runs only the
-/// recipe on that buffer. Saving stores the recipe in the catalog; the original file is never written.
+/// Non-destructive editor. The original is decoded once at preview resolution, and turned and cropped only when that changes;
+/// every other change re-runs only the colours. Saving stores the recipe in the catalog; the original file is never written.
 /// </summary>
 public sealed partial class EditorViewModel(EditingService editing, IAssetRepository assets, NavigationService navigation, DialogService dialogs) : ObservableObject
 {
     private const int PreviewSize = 1600;
     private EditSession? _session;
     private RasterImage? _source;
+    private (EditRecipe Recipe, RasterImage Photo)? _shaped;
     private Task _rendering = Task.CompletedTask;
     private bool _renderWanted;
     private bool _syncing;
@@ -89,6 +102,8 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
         get => SelectedAspect;
         set => SelectedAspect = value as AspectItem;
     }
+
+    public IEditorScreen? Screen { get; set; }
 
     public long AssetId => _session?.AssetId ?? 0;
 
@@ -171,8 +186,9 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
     public void Leave()
     {
         _load.Cancel();
-        _source = null;
+        (_source, _shaped) = (null, null);
         ShowPreview(null);
+        Screen?.Close();
     }
 
     private void SyncFromRecipe()
@@ -291,18 +307,32 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
             if (IsCropMode && !IsComparing) recipe = recipe with { Crop = NormalizedRect.Full }; // show the whole frame while cropping
             try
             {
-                var picture = await editing.RenderPreviewAsync(source, recipe, PreviewSize, CancellationToken.None);
+                var photo = await ShapeAsync(source, recipe.ShapeOnly());
                 if (_source != source) continue; // the page was left
-                var preview = await ImageLoader.UpdateAsync(Preview, picture);
-                if (_source != source)
+                if (Screen is not null && await Screen.TryShowAsync(photo, recipe.ColoursOnly()))
                 {
-                    (preview as IDisposable)?.Dispose();
-                    continue;
+                    if (_source != source) continue;
+                    ShowPreview(null);
+                }
+                else
+                {
+                    // With transparency, both things at once: the colours of what is nearly transparent do not survive two steps.
+                    var picture = photo.IsOpaque
+                        ? await editing.RenderPreviewAsync(photo, recipe.ColoursOnly(), PreviewSize, CancellationToken.None)
+                        : await editing.RenderPreviewAsync(source, recipe, PreviewSize, CancellationToken.None);
+                    if (_source != source) continue;
+                    var preview = await ImageLoader.UpdateAsync(Preview, picture);
+                    if (_source != source)
+                    {
+                        (preview as IDisposable)?.Dispose();
+                        continue;
+                    }
+
+                    ShowPreview(preview);
                 }
 
-                ShowPreview(preview);
-                PreviewPixelWidth = picture.Width;
-                PreviewPixelHeight = picture.Height;
+                PreviewPixelWidth = photo.Width;
+                PreviewPixelHeight = photo.Height;
                 HasError = false;
                 CropChanged?.Invoke(this, EventArgs.Empty);
             }
@@ -312,6 +342,16 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
                 if (_source == source) ShowError(ex);
             }
         }
+    }
+
+    /// <summary>The photo turned and cropped. It is kept, because most changes in a row are of the colours only.</summary>
+    private async Task<RasterImage> ShapeAsync(RasterImage source, EditRecipe shape)
+    {
+        if (!shape.HasGeometry && source is { IsOpaque: true, Orientation: 1 } && Math.Max(source.Width, source.Height) <= PreviewSize) return source;
+        if (_shaped is { } kept && kept.Recipe == shape) return kept.Photo;
+        var photo = await editing.RenderPreviewAsync(source, shape, PreviewSize, CancellationToken.None);
+        if (_source == source) _shaped = (shape, photo);
+        return photo;
     }
 
     private void ShowPreview(ImageSource? preview)
