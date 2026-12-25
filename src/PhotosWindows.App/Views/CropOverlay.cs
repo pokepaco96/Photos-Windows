@@ -121,10 +121,13 @@ public sealed partial class CropOverlay : Canvas
     private void Layout()
     {
         if (_image.Width <= 0) return;
-        var x = _image.X + _crop.X * _image.Width;
-        var y = _image.Y + _crop.Y * _image.Height;
-        var w = _crop.Width * _image.Width;
-        var h = _crop.Height * _image.Height;
+        // On whole pixels: two shades that meet inside one leave a thin line across the photo.
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        double Snap(double v) => Math.Round(v * scale) / scale;
+        var x = Snap(_image.X + _crop.X * _image.Width);
+        var y = Snap(_image.Y + _crop.Y * _image.Height);
+        var w = Snap(_image.X + (_crop.X + _crop.Width) * _image.Width) - x;
+        var h = Snap(_image.Y + (_crop.Y + _crop.Height) * _image.Height) - y;
 
         Place(_shade[0], _image.X, _image.Y, _image.Width, y - _image.Y);
         Place(_shade[1], _image.X, y + h, _image.Width, _image.Bottom - (y + h));

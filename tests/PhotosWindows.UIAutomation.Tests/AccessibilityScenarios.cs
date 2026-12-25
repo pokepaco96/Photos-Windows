@@ -185,6 +185,100 @@ public sealed partial class EndToEndTests
         App.WaitUntil(() => App.Exists("AssetsGrid"), "Escape to go back to the library");
     });
 
+    /// <summary>Faults found reading the whole code for version 0.3.0; each of these did something else before.</summary>
+    [Fact, Step(100)]
+    public void S100_Arrows_and_shapes() => Run(100, "Keyboard: the stars take the arrows, a crop of a fixed shape keeps it at the edges, an area of the map keeps the focus; only smart albums have rules", ["places-open", "imported-copy"], null, () =>
+    {
+        static void Expect(bool right, string what)
+        {
+            if (!right) throw new InvalidOperationException(what);
+        }
+
+        // The arrows on the stars change the stars, not the photo.
+        Nav("Nav_All");
+        WaitLibraryIdle();
+        OpenInViewer("IMG_0002.jpg");
+        App.Click("Viewer_Info");
+        App.Find("Info_Rating").Focus();
+        for (var i = 0; i < 3; i++) AppSession.Keys(VirtualKeyShort.RIGHT);
+        Thread.Sleep(400);
+        Expect(App.TextOf("Viewer_FileName") == "IMG_0002.jpg", "The arrows on the stars went to another photo: " + App.TextOf("Viewer_FileName"));
+        App.Screenshot("100_stars");
+        App.Click("Info_Save");
+        Thread.Sleep(600);
+        App.Click("Viewer_Info");
+        App.Find("Viewer_Edit").Focus();
+        AppSession.Keys(VirtualKeyShort.RIGHT);
+        App.WaitUntil(() => App.TextOf("Viewer_FileName") != "IMG_0002.jpg", "the arrow to go to the next photo from anywhere else");
+        AppSession.Keys(VirtualKeyShort.LEFT);
+        App.WaitUntil(() => App.TextOf("Viewer_FileName") == "IMG_0002.jpg", "the arrow to come back");
+
+        // A square is a square also when its corner is taken past the edge of the photo.
+        AppSession.Keys(VirtualKeyShort.KEY_E);
+        App.Find("Edit_Exposure", TimeSpan.FromSeconds(30));
+        Thread.Sleep(1000);
+        App.SelectComboIndex("Edit_Aspect", 2); // 1:1
+        App.SetChecked("Editor_Crop", true);
+        Thread.Sleep(500);
+        App.Find("Editor_Crop").Focus();
+        for (var i = 0; i < 80 && App.Automation.FocusedElement()?.Name is not "Bottom right corner of the crop"; i++) AppSession.Keys(VirtualKeyShort.TAB);
+        Expect(App.Automation.FocusedElement()?.Name is "Bottom right corner of the crop", "Tab does not get to the corner of the crop.");
+        for (var i = 0; i < 12; i++) AppSession.ShiftArrow(VirtualKeyShort.LEFT);
+        for (var i = 0; i < 30; i++) AppSession.ShiftArrow(VirtualKeyShort.DOWN);
+        App.Screenshot("100_square");
+        AppSession.Keys(VirtualKeyShort.ESCAPE);
+        var square = EditorPicture();
+        Expect(Math.Abs(square.Width - square.Height) <= 6, $"The square is seen {square.Width}×{square.Height}.");
+        App.Find("Edit_Exposure").Focus();
+        AppSession.Keys(VirtualKeyShort.ESCAPE);
+        App.DialogButton("PrimaryButton");
+        App.WaitUntil(() => App.Exists("Viewer_FileName"), "to leave the editor without saving");
+        BackToLibrary();
+
+        // Entering an area of the map draws all of them again; the one that was entered goes on having the focus.
+        OpenPlaces();
+        EnsureMapMode();
+        App.Click("Places_FitAll");
+        Thread.Sleep(800);
+        ClusterNamed("64.15° N").Focus();
+        AppSession.Keys(VirtualKeyShort.RETURN);
+        App.WaitUntil(() => App.Exists("Places_TrayCount"), "Enter to open the area");
+        Thread.Sleep(800);
+        var focused = App.Automation.FocusedElement();
+        Expect(focused?.Properties.AutomationId.ValueOrDefault == "Places_Cluster" && focused.Name.Contains("64.15° N", StringComparison.Ordinal), "After opening an area the focus is on " + (focused is null ? "nothing" : Describe(focused)));
+        App.Click("Places_CloseTray");
+        App.SetChecked("Places_ListToggle", true);
+        App.WaitUntil(() => App.Exists("Places_List"), "the list of areas");
+        Thread.Sleep(1200);
+        App.Screenshot("100_places_list");
+        App.SetChecked("Places_ListToggle", false);
+
+        // Only an album made of rules offers to change them.
+        Nav("Nav_Albums");
+        void MenuOf(string album, bool rules)
+        {
+            App.Find("AlbumCard_" + album).Focus();
+            AppSession.Keys(VirtualKeyShort.SHIFT, VirtualKeyShort.F10);
+            App.Find("Common_RenameMenu");
+            Thread.Sleep(300);
+            Expect(App.Exists("Albums_EditRules") == rules, $"The menu of '{album}' {(rules ? "does not offer" : "offers")} to edit rules.");
+            AppSession.Keys(VirtualKeyShort.ESCAPE);
+            App.WaitUntil(() => !App.Exists("Common_RenameMenu"), "the menu to close");
+        }
+
+        App.Click("Albums_NewAlbumButton");
+        App.SetText("PromptTextBox", "Sin reglas QA");
+        App.DialogButton("PrimaryButton");
+        App.Click("Albums_NewSmartButton");
+        App.SetText("Smart_NameBox", "Con reglas QA");
+        App.SelectComboIndex("Smart_Field_0", 3); // capture date
+        App.SetText("Smart_Value_0", "2024-01-01");
+        App.DialogButton("PrimaryButton");
+        App.Find("AlbumCard_Con reglas QA");
+        MenuOf("Sin reglas QA", rules: false);
+        MenuOf("Con reglas QA", rules: true);
+    });
+
     [Fact, Step(97)]
     public void S97_Without_a_mouse() => Run(97, "Keyboard: every page is walked with Tab and everything with the focus has a name; after deleting, the next photo has the focus", ["library"], null, () =>
     {

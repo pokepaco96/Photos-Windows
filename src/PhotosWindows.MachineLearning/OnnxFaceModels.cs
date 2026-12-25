@@ -8,6 +8,17 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.MachineLearning;
 
 /// <summary>
+/// A model in memory. A class of ours because naming the one of ONNX Runtime as a type argument opens that library
+/// as soon as the app starts, although nobody uses People.
+/// </summary>
+internal sealed class LoadedModel(InferenceSession session) : IDisposable
+{
+    public InferenceSession Session { get; } = session;
+
+    public void Dispose() => Session.Dispose();
+}
+
+/// <summary>
 /// Loads an ONNX model only when its file is installed and verified, and reloads it after an install/uninstall.
 /// CPU only, a fixed small thread count, no profiling. Sessions are thread-safe for Run.
 /// </summary>
@@ -16,25 +27,25 @@ internal sealed class ModelSession : IDisposable
     private readonly FaceModelManager _models;
     private readonly ModelDescriptor _descriptor;
     private readonly ILogger _logger;
-    private readonly SharedUntilReplaced<InferenceSession> _session;
+    private readonly SharedUntilReplaced<LoadedModel> _session;
 
     public ModelSession(FaceModelManager models, ModelDescriptor descriptor, ILogger logger)
     {
         _models = models;
         _descriptor = descriptor;
         _logger = logger;
-        _session = new SharedUntilReplaced<InferenceSession>(Load);
+        _session = new SharedUntilReplaced<LoadedModel>(Load);
         _models.Changed += (_, _) => _session.Reset();
     }
 
     public bool IsAvailable => _models.GetStatus(_descriptor).State == ModelState.Installed;
 
     /// <summary>The loaded model, which stays loaded until what this returns is disposed.</summary>
-    public SharedUntilReplaced<InferenceSession>.Use Use() => _session.Rent();
+    public SharedUntilReplaced<LoadedModel>.Use Use() => _session.Rent();
 
     public void Dispose() => _session.Dispose();
 
-    private InferenceSession Load()
+    private LoadedModel Load()
     {
         var status = _models.GetStatus(_descriptor);
         if (status.State != ModelState.Installed || status.Path is null)
@@ -51,7 +62,7 @@ internal sealed class ModelSession : IDisposable
         };
         var session = new InferenceSession(status.Path, options);
         _logger.LogInformation("Model {Model} loaded.", _descriptor.Id);
-        return session;
+        return new LoadedModel(session);
     }
 }
 
@@ -105,7 +116,7 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
     {
         var (tensor, scale) = ImageTensors.Letterbox(image, longSide, Input);
         using var model = _session.Use();
-        var session = model.Value;
+        var session = model.Value.Session;
         var input = new DenseTensor<float>(tensor, [1, 3, Input, Input]);
         using var results = session.Run([NamedOnnxValue.CreateFromTensor(session.InputMetadata.Keys.First(), input)]);
         var outputs = results.ToDictionary(r => r.Name, r => r.AsTensor<float>().ToArray());
@@ -196,7 +207,7 @@ public sealed class SFaceEmbedder : IFaceEmbedder, IDisposable
             var tensor = ImageTensors.WarpRgb(image, transform, Size);
             cancellationToken.ThrowIfCancellationRequested();
             using var model = _session.Use();
-            var session = model.Value;
+            var session = model.Value.Session;
             var input = new DenseTensor<float>(tensor, [1, 3, Size, Size]);
             using var results = session.Run([NamedOnnxValue.CreateFromTensor(session.InputMetadata.Keys.First(), input)]);
             var vector = results.First().AsTensor<float>().ToArray();
