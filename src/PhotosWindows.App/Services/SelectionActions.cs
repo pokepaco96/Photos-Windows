@@ -50,9 +50,6 @@ public sealed class SelectionActions(
         }
 
         Refresh(plan);
-        includeReferenced.Checked += async (_, _) => { plan = await organization.PlanPermanentDeletionAsync(ids, true, CancellationToken.None); Refresh(plan); };
-        includeReferenced.Unchecked += async (_, _) => { plan = await organization.PlanPermanentDeletionAsync(ids, false, CancellationToken.None); Refresh(plan); };
-
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(includeReferenced, "Delete_IncludeReferenced");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(summary, "Delete_Summary");
         var panel = new StackPanel { Spacing = 10, MaxWidth = 520 };
@@ -67,11 +64,28 @@ public sealed class SelectionActions(
             CloseButtonText = Loc.Get("Common_Cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
+
+        // What is confirmed is what is on screen: until the new list is ready there is nothing to confirm. Pressing Delete
+        // right after unticking the box still deleted the originals outside the library.
+        var asked = 0;
+        async Task PlanAgainAsync()
+        {
+            var mine = ++asked;
+            dialog.IsPrimaryButtonEnabled = false;
+            var next = await organization.PlanPermanentDeletionAsync(ids, includeReferenced.IsChecked == true, CancellationToken.None);
+            if (mine != asked) return;
+            plan = next;
+            Refresh(plan);
+            dialog.IsPrimaryButtonEnabled = true;
+        }
+
+        includeReferenced.Checked += (_, _) => PlanAgainAsync().OrTellUser();
+        includeReferenced.Unchecked += (_, _) => PlanAgainAsync().OrTellUser();
         if (await dialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return false;
         var result = await organization.DeletePermanentlyAsync(plan, CancellationToken.None);
         if (result.Errors.Count > 0)
         {
-            await dialogs.ShowMessageAsync(Loc.Get("Delete_Title"), Loc.Format("Delete_Errors", result.Errors.Count) + Environment.NewLine + string.Join(Environment.NewLine, result.Errors.Take(5)));
+            await dialogs.ShowMessageAsync(Loc.Get("Delete_Title"), Loc.Format("Delete_Errors", result.Errors.Count) + Environment.NewLine + string.Join(Environment.NewLine, result.Errors.Take(5).Select(e => $"{e.Path}: {ErrorText.For(e.Cause)}")));
         }
 
         return true;
@@ -98,7 +112,13 @@ public sealed class SelectionActions(
             PrimaryButtonText = Loc.Get("Common_Add"),
             CloseButtonText = Loc.Get("Common_Cancel"),
             DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
         };
+
+        // Without an album or a name, Add closed the dialog as if the photos had been added.
+        void Sync() => dialog.IsPrimaryButtonEnabled = combo.SelectedItem is not null || !string.IsNullOrWhiteSpace(newName.Text);
+        combo.SelectionChanged += (_, _) => Sync();
+        newName.TextChanged += (_, _) => Sync();
         if (await dialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return;
         if (!string.IsNullOrWhiteSpace(newName.Text))
         {
@@ -210,9 +230,10 @@ public sealed class SelectionActions(
                 return new ActivityOutcome(ErrorText.For(ex), InfoBarSeverity.Warning);
             }
 
-            var failed = results.Count(r => r.Error is not null);
+            var causes = results.Select(r => r.Cause).OfType<Exception>().ToList();
+            var failed = causes.Count;
             return new ActivityOutcome(
-                failed == 0 ? Loc.Format("Export_Done", results.Count, folder) : Loc.Format("Export_DoneWithErrors", results.Count - failed, failed, results.First(r => r.Error is not null).Error),
+                failed == 0 ? Loc.Format("Export_Done", results.Count, folder) : Loc.Format("Export_DoneWithErrors", results.Count - failed, failed, ErrorText.For(causes[0])),
                 failed == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
                 Loc.Get("Export_OpenFolder"),
                 () => Windows.System.Launcher.LaunchFolderPathAsync(folder).AsTask().OrTellUser());

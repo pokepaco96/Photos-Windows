@@ -178,7 +178,7 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
 
     private void ShowError(Exception ex)
     {
-        ErrorMessage = ex is MediaDecodeException ? ex.Message : Loc.Get(ex is OutOfMemoryException ? "Viewer_OutOfMemory" : "Viewer_LoadFailed");
+        ErrorMessage = ex is MediaDecodeException ? ErrorText.For(ex) : Loc.Get(ex is OutOfMemoryException ? "Viewer_OutOfMemory" : "Viewer_LoadFailed");
         HasError = true;
     }
 

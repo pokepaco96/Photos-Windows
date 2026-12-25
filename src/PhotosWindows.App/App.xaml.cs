@@ -81,7 +81,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         var logs = Services.GetRequiredService<PhotosWindows.Application.Abstractions.IAppPaths>().LogsPath;
         _ = NativeMethods.MessageBoxW(IntPtr.Zero,
-            $"Photos Windows could not start.\n\n{ex.Message}\n\nDetails were written to:\n{logs}",
+            Loc.Format("Error_CannotStart", ErrorText.For(ex), logs),
             "Photos Windows", 0x10);
         Current.Exit();
     }

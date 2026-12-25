@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
@@ -209,6 +210,7 @@ public sealed partial class MemoriesViewModel(
     private async Task ExcludeRangeAsync()
     {
         if (RangeFrom is not { } from || RangeTo is not { } to) return;
+        if (from > to) (from, to) = (to, from); // the wrong way round it left out nothing
         await memories.ExcludeRangeAsync(from.Date, to.Date, CancellationToken.None);
         RangeFrom = null;
         RangeTo = null;
@@ -229,7 +231,7 @@ public sealed partial class MemoriesViewModel(
 }
 
 /// <summary>Slideshow of a list of assets: play/pause, previous/next (wrapping) and exit, by buttons or keyboard.</summary>
-public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, ImageLoader images, ISettingsStore settings, NavigationService navigation) : ObservableObject
+public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, ImageLoader images, ISettingsStore settings, NavigationService navigation, ILogger<SlideshowViewModel> logger) : ObservableObject
 {
     private IReadOnlyList<long> _ids = [];
     private SlideshowState _state = new(0);
@@ -303,17 +305,19 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
         Sync();
         if (_ids.Count == 0) return;
         var ct = _load.Start();
-        CachedPicture? picture;
         try
         {
-            picture = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, ct);
+            // A file that can no longer be decoded keeps the previous picture; the position still advances.
+            var picture = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, ct);
+            if (picture is not null && await images.FromCacheAsync(picture, 0, CancellationToken.None) is { } bitmap && !ct.IsCancellationRequested) Image = bitmap;
         }
         catch (OperationCanceledException)
         {
-            return; // another photo was asked for, or the slideshow was closed
+            // Another photo was asked for, or the slideshow was closed.
         }
-
-        // A file that can no longer be decoded keeps the previous picture; the position still advances.
-        if (picture is not null && await images.FromCacheAsync(picture, 0, CancellationToken.None) is { } bitmap && !ct.IsCancellationRequested) Image = bitmap;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Data.Common.DbException or System.Runtime.InteropServices.ExternalException)
+        {
+            logger.LogWarning(ex, "A photo of the slideshow could not be shown"); // one bad picture does not stop it with an error
+        }
     }
 }

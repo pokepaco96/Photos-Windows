@@ -122,6 +122,9 @@ public interface IPeopleRepository
 
     Task<IReadOnlyList<Face>> GetFacesOfAssetAsync(long assetId, CancellationToken cancellationToken);
 
+    /// <summary>Every face: of which photo, and where in it.</summary>
+    Task<IReadOnlyList<(Guid Photo, FaceBox Box)>> GetFacePlacesAsync(CancellationToken cancellationToken);
+
     Task<Face?> GetFaceAsync(long faceId, CancellationToken cancellationToken);
 
     Task RenameAsync(long personId, string? name, DateTime utcNow, CancellationToken cancellationToken);

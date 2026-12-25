@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Abstractions;
 using Windows.Graphics.Imaging;
@@ -25,14 +24,14 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
     {
     }
 
-    /// <summary>Tests give their own shell.</summary>
-    internal WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger, Func<StorageFile, uint, Task<StorageItemThumbnail>> askShell, TimeSpan shellTimeout)
+    /// <summary>Tests give their own shell and guard.</summary>
+    internal WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger, Func<StorageFile, uint, Task<StorageItemThumbnail>> askShell, TimeSpan shellTimeout, NativeCallGuard? mediaFoundation = null)
     {
         _logger = logger;
         _askShell = askShell;
         _shell = new NativeCallGuard(shellTimeout, maxStuck: 2);
         // Decoding a frame of a long 4K HEVC takes seconds; one that never ends must not keep every other video waiting.
-        _mediaFoundation = new NativeCallGuard(TimeSpan.FromSeconds(25), maxStuck: 1);
+        _mediaFoundation = mediaFoundation ?? new NativeCallGuard(TimeSpan.FromSeconds(25), maxStuck: 1);
     }
 
     private static Task<StorageItemThumbnail> AskShellAsync(StorageFile file, uint size) =>
@@ -46,9 +45,9 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
         StorageFile file;
         try
         {
-            file = await StorageFile.GetFileFromPathAsync(path).AsTask(cancellationToken).ConfigureAwait(false);
+            file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "Cannot open {File} for a poster frame", Path.GetFileName(path));
             return null;
@@ -65,7 +64,7 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
         {
             using var slot = await HeavyDecodeGate.Shared.AcquireAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_mediaFoundation.IsOpen) return null;
+            if (!_mediaFoundation.IsOpen) throw new DecoderBusyException("Media Foundation has not come back from an earlier video."); // this one is not to blame
             var reader = await FromSourceReaderAsync(path, cancellationToken).ConfigureAwait(false);
             if (reader is not null || !_mediaFoundation.IsOpen) return reader;
             return (await _mediaFoundation.RunAsync(() => FromMediaFoundationAsync(file, maxLongSide, cancellationToken)).ConfigureAwait(false)).Result;
@@ -95,7 +94,7 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
             cancellationToken.ThrowIfCancellationRequested();
             return frame;
         }
-        catch (Exception ex) when (ex is COMException or InvalidDataException or ArgumentException or InvalidCastException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogInformation(ex, "Source Reader could not read a frame of {File}", Path.GetFileName(path));
             return null;
@@ -127,7 +126,7 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
             cancellationToken.ThrowIfCancellationRequested();
             return frame;
         }
-        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "No shell thumbnail for {File}", file.Name);
             return null;
@@ -163,7 +162,7 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
             // placeholder is better than a black tile. This path runs only after the Source Reader failed.
             return IsBlankFrame(frame) ? null : frame;
         }
-        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException or InvalidOperationException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogInformation(ex, "No poster frame for {File}: no decoder for this video", file.Name);
             return null;

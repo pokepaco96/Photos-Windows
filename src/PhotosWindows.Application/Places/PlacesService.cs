@@ -1,5 +1,6 @@
 using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Library;
+using PhotosWindows.Application.Organization;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.Application.Places;
@@ -97,7 +98,13 @@ public sealed class PlacesService
 
     private readonly IAssetRepository _assets;
 
-    public PlacesService(IAssetRepository assets) => _assets = assets;
+    private readonly OrganizationService _organization;
+
+    public PlacesService(IAssetRepository assets, OrganizationService organization)
+    {
+        _assets = assets;
+        _organization = organization;
+    }
 
     public async Task<PlacesSnapshot> LoadAsync(PlacesFilter filter, CancellationToken cancellationToken)
     {
@@ -108,11 +115,16 @@ public sealed class PlacesService
         return new PlacesSnapshot(filter, points, without);
     }
 
-    public Task RemoveLocationAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken) =>
-        ids.Count == 0 ? Task.CompletedTask : _assets.SetLocationAsync(ids, null, cancellationToken);
+    public Task RemoveLocationAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken) => ChangeAsync(ids, null, cancellationToken);
 
-    public Task SetLocationAsync(IReadOnlyCollection<long> ids, GeoLocation location, CancellationToken cancellationToken) =>
-        ids.Count == 0 ? Task.CompletedTask : _assets.SetLocationAsync(ids, location, cancellationToken);
+    public Task SetLocationAsync(IReadOnlyCollection<long> ids, GeoLocation location, CancellationToken cancellationToken) => ChangeAsync(ids, location, cancellationToken);
+
+    private async Task ChangeAsync(IReadOnlyCollection<long> ids, GeoLocation? location, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0) return;
+        await _assets.SetLocationAsync(ids, location, cancellationToken).ConfigureAwait(false);
+        _organization.NotifyChanged();
+    }
 
     /// <summary>"40.42° N, 3.70° W" — invariant, language-neutral label for a coordinate (no geocoding).</summary>
     public static string FormatCoordinate(double latitude, double longitude) =>

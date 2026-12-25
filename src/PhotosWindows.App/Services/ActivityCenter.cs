@@ -23,7 +23,7 @@ public sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
 /// Shows one long-running operation (import, export, backup, verification) in the shell's status bar with real
 /// progress and a Cancel button. Operations run off the UI thread; progress is marshalled back.
 /// </summary>
-public sealed partial class ActivityCenter(UiThread ui, Announcer announcer, ILogger<ActivityCenter> logger) : ObservableObject
+public sealed partial class ActivityCenter(UiThread ui, Announcer announcer, DialogService dialogs, ILogger<ActivityCenter> logger) : ObservableObject
 {
     private CancellationTokenSource? _cts;
     private Action? _action;
@@ -41,10 +41,18 @@ public sealed partial class ActivityCenter(UiThread ui, Announcer announcer, ILo
 
     public event EventHandler? Completed;
 
-    /// <summary>Runs <paramref name="work"/> unless another activity is running. Returns false if it could not start.</summary>
+    /// <summary>
+    /// Runs <paramref name="work"/> unless another activity is running: then it says which one and returns false. Exporting or
+    /// checking the library during an import did nothing, without a word.
+    /// </summary>
     public async Task<bool> RunAsync(string title, Func<IProgress<ActivityProgress>, CancellationToken, Task<ActivityOutcome>> work)
     {
-        if (IsBusy) return false;
+        if (IsBusy)
+        {
+            await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Format("Activity_Busy", Title));
+            return false;
+        }
+
         _cts = new CancellationTokenSource();
         IsBusy = true;
         Title = title;
@@ -65,17 +73,19 @@ public sealed partial class ActivityCenter(UiThread ui, Announcer announcer, ILo
         });
 
         ActivityOutcome outcome;
+        var token = _cts.Token;
         try
         {
-            var token = _cts.Token;
             outcome = await Task.Run(() => work(progress, token), token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             outcome = new ActivityOutcome(Loc.Get("Activity_Cancelled"), InfoBarSeverity.Warning);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Data.Common.DbException)
+        catch (Exception ex)
         {
+            // Whatever it is. With one that was not on a list (no network while downloading the models) the bar stayed busy, and
+            // nothing could be imported, exported or checked until the app was started again.
             logger.LogWarning(ex, "Activity {Title} failed", title);
             outcome = new ActivityOutcome(Loc.Format("Activity_Failed", ErrorText.For(ex)), InfoBarSeverity.Error);
         }

@@ -53,6 +53,15 @@ public sealed class StuckShellTests(MediaFoundationFrameReaderTests.Clips clips)
         }
     }
 
+    /// <summary>"Busy" is not "this video cannot be shown": that one is written down and never tried again.</summary>
+    [SkippableFact]
+    public async Task With_the_decoder_of_windows_stuck_a_video_is_left_for_later()
+    {
+        var closed = new NativeCallGuard(TimeSpan.FromSeconds(1), maxStuck: 0);
+        var extractor = new WindowsVideoFrameExtractor(NullLogger<WindowsVideoFrameExtractor>.Instance, (_, _) => throw new System.Runtime.InteropServices.COMException("no thumbnail"), TimeSpan.FromSeconds(1), closed);
+        await Assert.ThrowsAsync<PhotosWindows.Application.Abstractions.DecoderBusyException>(() => extractor.ExtractPosterFrameAsync(Clip, 360, CancellationToken.None));
+    }
+
     [Fact]
     public async Task A_call_that_is_lost_for_good_stops_counting_after_a_while()
     {

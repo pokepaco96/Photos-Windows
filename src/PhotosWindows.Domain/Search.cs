@@ -141,7 +141,7 @@ public static class SmartRuleValidator
             case SmartField.Favorite or SmartField.Edited or SmartField.HasLocation:
                 return v.ToLowerInvariant() is "true" or "false" or "1" or "0" or "yes" or "no" ? null : SmartRuleProblem.NotTrueOrFalse;
             case SmartField.MediaType:
-                return Enum.TryParse<MediaType>(v, ignoreCase: true, out _) ? null : SmartRuleProblem.NotAMediaType;
+                return Enum.TryParse<MediaType>(v, ignoreCase: true, out var type) && Enum.IsDefined(type) ? null : SmartRuleProblem.NotAMediaType;
             case SmartField.Rating:
                 return int.TryParse(v, System.Globalization.NumberStyles.Integer, ci, out var r) && r is >= 0 and <= 5 ? null : SmartRuleProblem.NotARating;
             case SmartField.Album:

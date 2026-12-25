@@ -297,7 +297,7 @@ public sealed partial class ViewerPage : Page
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.OriginalSource is TextBox or Slider) return; // typing, or seeking a video with the arrows
+        if (e.OriginalSource is TextBox or Slider or RatingControl) return; // typing, seeking a video or giving stars with the arrows
         var zoomed = Zoomer.ZoomFactor > 1.01f;
         switch (e.Key)
         {

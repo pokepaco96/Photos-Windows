@@ -7,6 +7,7 @@ using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Duplicates;
+using PhotosWindows.Application.Organization;
 using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;
 
@@ -37,7 +38,7 @@ public sealed class DuplicateGroupViewModel
     public ObservableCollection<DuplicateCandidateViewModel> Candidates { get; } = [];
 }
 
-public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAssetRepository assets, ILibraryContext context, ThumbnailService thumbnails, ImageLoader images, DialogService dialogs) : ObservableObject
+public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAssetRepository assets, ILibraryContext context, ThumbnailService thumbnails, ImageLoader images, DialogService dialogs, UndoHistory undo, UiThread ui) : ObservableObject
 {
     public ObservableCollection<DuplicateGroupViewModel> Groups { get; } = [];
 
@@ -53,6 +54,8 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
     {
         // Switching "include similar" twice in a row ran two searches that both added their groups to the page.
         var ct = _load.Start();
+        undo.Undone -= OnUndone;
+        undo.Undone += OnUndone;
         var similar = IncludeSimilar;
         IsLoading = true;
         try
@@ -80,7 +83,17 @@ public sealed partial class DuplicatesViewModel(DuplicateService duplicates, IAs
     }
 
     /// <summary>The page was left: the search and its thumbnails stop.</summary>
-    public void Leave() => _load.Cancel();
+    public void Leave()
+    {
+        undo.Undone -= OnUndone;
+        _load.Cancel();
+    }
+
+    /// <summary>Photos back from Recently deleted may be a group again: it did not return to the page until the next visit.</summary>
+    private void OnUndone(object? sender, UndoResult result)
+    {
+        if (result is { Count: > 0, Change.Kind: UndoableKind.Trash }) ui.Post(() => LoadAsync().OrTellUser());
+    }
 
     private async Task<ImageSource?> LoadThumbAsync(long id, CancellationToken ct) =>
         await thumbnails.GetOrCreateAsync(id, ThumbnailSize.Small, ct) is { } picture ? await images.FromCacheAsync(picture, 360, ct) : null;

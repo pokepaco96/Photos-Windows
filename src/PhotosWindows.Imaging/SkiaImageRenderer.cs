@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Domain;
 using SkiaSharp;
 
@@ -120,7 +121,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
             }
 
             using var view = new SKBitmap();
-            if (!view.InstallPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes)) throw new MediaDecodeException("There is not enough memory for the picture.");
+            if (!view.InstallPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes)) throw new MediaDecodeException("There is not enough memory for the picture.").Because(UserError.PictureNoMemory);
             geometry.Draw(source, area, view);
             cancellationToken.ThrowIfCancellationRequested();
             if (!recipe.IsIdentity) ToneProcessor.Apply(pixels, info.Width, info.Height, recipe, geometry.Placement);
@@ -135,9 +136,10 @@ public sealed class SkiaImageRenderer : IImageRenderer
     public async Task<RasterImage> RenderRegionAsync(string sourcePath, FormatFamily family, EditRecipe recipe, NormalizedRect region, int wholeLongSide, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (new FileInfo(sourcePath).Length > DecodeLimits.MaxStillFileBytes) throw new MediaDecodeException("The file is too large to decode safely.");
+        if (new FileInfo(sourcePath).Length > DecodeLimits.MaxStillFileBytes) throw new MediaDecodeException("The file is too large to decode safely.").Because(UserError.PictureTooLarge);
         var normalized = recipe.Normalize();
         if (SkiaFamilies.Contains(family)) return await RunAsync(() => RegionWithSkia(sourcePath, normalized, region, wholeLongSide, cancellationToken), cancellationToken).ConfigureAwait(false);
+        MediaDecodeException? failure = null;
         foreach (var decoder in _decoders.Where(d => d.CanDecode(family)))
         {
             try
@@ -155,11 +157,12 @@ public sealed class SkiaImageRenderer : IImageRenderer
             }
             catch (MediaDecodeException ex)
             {
+                failure ??= ex;
                 _logger.LogDebug(ex, "Decoder {Decoder} could not decode part of {File}", decoder.Name, Path.GetFileName(sourcePath));
             }
         }
 
-        throw new MediaDecodeException($"No installed decoder can open this {family} file.");
+        throw failure is null ? new MediaDecodeException($"No installed decoder can open this {family} file.").Because(UserError.PictureNoDecoder) : new MediaDecodeException($"No installed decoder could open this {family} file.", failure);
     }
 
     private static RasterImage RegionWithSkia(string path, EditRecipe recipe, NormalizedRect region, int wholeLongSide, CancellationToken cancellationToken)
@@ -307,7 +310,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
         var length = new FileInfo(path).Length;
         if (length > DecodeLimits.MaxStillFileBytes)
         {
-            throw new MediaDecodeException("The file is too large to decode safely.");
+            throw new MediaDecodeException("The file is too large to decode safely.").Because(UserError.PictureTooLarge);
         }
 
         if (SkiaFamilies.Contains(family))
@@ -316,6 +319,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
         }
 
         var minLongSide = RequiredDecodeSize(recipe, maxLongSide);
+        MediaDecodeException? failure = null;
         foreach (var decoder in _decoders.Where(d => d.CanDecode(family)))
         {
             try
@@ -325,11 +329,12 @@ public sealed class SkiaImageRenderer : IImageRenderer
             }
             catch (MediaDecodeException ex)
             {
+                failure ??= ex;
                 _logger.LogDebug(ex, "Decoder {Decoder} could not decode {File}", decoder.Name, Path.GetFileName(path));
             }
         }
 
-        throw new MediaDecodeException($"No installed decoder can open this {family} file.");
+        throw failure is null ? new MediaDecodeException($"No installed decoder can open this {family} file.").Because(UserError.PictureNoDecoder) : new MediaDecodeException($"No installed decoder could open this {family} file.", failure);
     }
 
     /// <summary>
@@ -358,7 +363,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
         var info = codec.Info;
         if ((long)info.Width * info.Height <= DecodeLimits.MaxPixels && info.Width > 0 && info.Height > 0) return codec;
         codec.Dispose();
-        throw new MediaDecodeException("The image dimensions exceed the safety limit.");
+        throw new MediaDecodeException("The image dimensions exceed the safety limit.").Because(UserError.PictureTooLarge);
     }
 
     /// <summary>How to decode at <paramref name="size"/>, and the colour space to convert to while decoding (null: none).</summary>
@@ -440,7 +445,7 @@ public sealed class SkiaImageRenderer : IImageRenderer
     {
         if ((long)raster.Width * raster.Height > DecodeLimits.MaxPixels)
         {
-            throw new MediaDecodeException("The image dimensions exceed the safety limit.");
+            throw new MediaDecodeException("The image dimensions exceed the safety limit.").Because(UserError.PictureTooLarge);
         }
 
         var pixels = raster.Pixels;
@@ -448,12 +453,14 @@ public sealed class SkiaImageRenderer : IImageRenderer
         if (raster.IsOpaque || IsOpaque(pixels))
         {
             // Skia reads the decoded pixels where they are: copying them doubled the memory of every decoded photo.
+            var info = new SKImageInfo(raster.Width, raster.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            if (pixels.Length < info.BytesSize) throw new MediaDecodeException("The decoded image is incomplete.");
             var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
             var view = new SKBitmap();
-            var info = new SKImageInfo(raster.Width, raster.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-            if (pixels.Length >= info.BytesSize && view.InstallPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes, static (_, context) => ((GCHandle)context).Free(), pinned)) return view;
+            // From here on Skia lets the pixels go, also when it does not accept them.
+            if (view.InstallPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes, static (_, context) => ((GCHandle)context).Free(), pinned)) return view;
             view.Dispose();
-            throw new MediaDecodeException("The decoded image is incomplete.");
+            throw new MediaDecodeException("There is not enough memory for the picture.").Because(UserError.PictureNoMemory);
         }
 
         var bitmap = new SKBitmap(new SKImageInfo(raster.Width, raster.Height, SKColorType.Bgra8888, SKAlphaType.Premul));

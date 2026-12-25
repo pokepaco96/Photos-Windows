@@ -2,7 +2,9 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.Logging;
 using PhotosWindows.App.Services;
+using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Backup;
 using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
@@ -17,13 +19,16 @@ public sealed partial class BackupViewModel(
     OriginalsBackupService backup,
     ISettingsStore settings,
     WindowContext window,
-    NavigationService navigation) : ObservableObject
+    NavigationService navigation,
+    ILibraryContext context,
+    ILogger<BackupViewModel> logger) : ObservableObject
 {
     private CancellationTokenSource? _cts;
     private OriginalsPreflight? _preflight;
     private string? _unfinished;
     private OriginalsUpdatePreview? _update;
     private string? _lastFolder;
+    private readonly LatestLoad _analysis = new();
 
     public ObservableCollection<string> History { get; } = [];
     public ObservableCollection<string> Problems { get; } = [];
@@ -100,19 +105,39 @@ public sealed partial class BackupViewModel(
         await AnalyzeAsync();
     }
 
+    /// <summary>What the disk and the catalogue say about a destination. Null where there is no destination now.</summary>
+    private sealed record Examined(string? Destination, OriginalsPreflight Preflight, string? Unfinished, OriginalsUpdatePreview? Update);
+
     [RelayCommand]
-    private async Task AnalyzeAsync()
+    private Task AnalyzeAsync() => AnalyzeAsync(keepProblems: false);
+
+    /// <param name="keepProblems">The list on screen says what went wrong in the backup that has just ended: it stays.</param>
+    private async Task AnalyzeAsync(bool keepProblems)
     {
+        // Choosing another destination during the analysis of the first showed the result of whichever ended last.
+        var ct = _analysis.Start();
+        if (context.Current is null)
+        {
+            // No library open: the page shows nothing to analyse.
+            (_preflight, Analysis, IsAnalyzing) = (null, string.Empty, false);
+            UpdateCanStart();
+            return;
+        }
+
         IsAnalyzing = true;
         try
         {
-            var destination = HasDestination && Directory.Exists(Destination) ? Destination : null;
-            _preflight = await backup.AnalyzeAsync(destination, CancellationToken.None);
-            var p = _preflight;
+            var wanted = HasDestination ? Destination : null;
+            // Away from the window: a disk that is asleep takes seconds, and one of a PC that is off half a minute.
+            var found = await Task.Run(() => ExamineAsync(wanted, ct), CancellationToken.None);
+            if (ct.IsCancellationRequested) return;
+            var p = found.Preflight;
+            _preflight = p;
+            _destinationFound = found.Destination is not null;
             Analysis = Loc.Format("Backup_Analysis", p.PhotoCount, p.VideoCount, p.FileCount, SelectionActions.FormatBytes(p.TotalBytes));
             if (p.UndatedAssets > 0) Analysis += " " + Loc.Format("Backup_AnalysisUndated", p.UndatedAssets);
-            SpaceText = !HasDestination ? Loc.Get("Backup_NoDestination")
-                : destination is null ? Loc.Get("Backup_DestinationMissing")
+            SpaceText = wanted is null ? Loc.Get("Backup_NoDestination")
+                : !_destinationFound ? Loc.Get("Backup_DestinationMissing")
                 : p.FreeBytes is { } free ? Loc.Format("Backup_Space", SelectionActions.FormatBytes(free), SelectionActions.FormatBytes(p.RequiredBytes))
                 : Loc.Get("Backup_SpaceUnknown");
 
@@ -123,70 +148,77 @@ public sealed partial class BackupViewModel(
             Warning = missing == 0 ? string.Empty
                 : (p.Unavailable.Count > 0 ? Loc.Format("Backup_Unavailable", p.Unavailable.Count) + " " : string.Empty)
                   + (p.TooLarge.Count > 0 ? Loc.Format("Backup_TooLarge", p.TooLarge.Count) : string.Empty);
-            Problems.Clear();
-            foreach (var i in p.Unavailable.Concat(p.TooLarge).Take(200)) Problems.Add(i.OriginalName);
-            HasProblems = Problems.Count > 0;
+            if (!keepProblems)
+            {
+                Problems.Clear();
+                foreach (var i in p.Unavailable.Concat(p.TooLarge).Take(200)) Problems.Add(i.OriginalName);
+                HasProblems = Problems.Count > 0;
+            }
 
             Blocker = p.DestinationProblem is not null ? Loc.Get("Backup_BadDestination")
-                : destination is not null && !p.EnoughSpace ? Loc.Get("Backup_NotEnoughSpace")
+                : _destinationFound && !p.EnoughSpace ? Loc.Get("Backup_NotEnoughSpace")
                 : p.FileCount == 0 ? Loc.Get("Backup_NothingToCopy")
                 : string.Empty;
             HasBlocker = Blocker.Length > 0;
-            _unfinished = destination is null ? null : backup.FindUnfinished(destination).FirstOrDefault();
+            _unfinished = found.Unfinished;
             CanResume = _unfinished is not null && !IsRunning;
-            await AnalyzeExistingAsync(destination);
+            ShowExisting(found.Update);
             UpdateCanStart();
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Data.Common.DbException)
         {
-            // No library open: the page shows nothing to analyse.
-            Analysis = string.Empty;
-            CanStart = false;
+            if (ct.IsCancellationRequested) return;
+            logger.LogWarning(ex, "The destination of the backup could not be examined");
+            (_preflight, Analysis) = (null, string.Empty);
+            Blocker = ErrorText.For(ex);
+            HasBlocker = true;
+            UpdateCanStart();
         }
         finally
         {
-            IsAnalyzing = false;
+            if (!ct.IsCancellationRequested) IsAnalyzing = false;
         }
     }
 
-    /// <summary>The most recent finished backup in the destination and how many new files it is missing.</summary>
-    private async Task AnalyzeExistingAsync(string? destination)
+    private async Task<Examined> ExamineAsync(string? wanted, CancellationToken ct)
     {
-        _update = null;
-        var existing = destination is null ? null : backup.FindExisting(destination).FirstOrDefault();
-        if (existing is not null)
+        var destination = wanted is not null && Directory.Exists(wanted) ? wanted : null;
+        var preflight = await backup.AnalyzeAsync(destination, ct).ConfigureAwait(false);
+        if (destination is null) return new Examined(null, preflight, null, null);
+        OriginalsUpdatePreview? update = null;
+        try
         {
-            try
-            {
-                _update = await backup.AnalyzeUpdateAsync(existing, CancellationToken.None);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
-            {
-                _update = null;
-            }
+            // The most recent finished backup in the destination and how many new files it is missing.
+            if (backup.FindExisting(destination).FirstOrDefault() is { } existing) update = await backup.AnalyzeUpdateAsync(existing, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            logger.LogInformation(ex, "An earlier backup in the destination could not be read");
         }
 
-        HasExisting = _update is not null;
-        if (_update is { } u)
-        {
-            var when = (u.UpdatedUtc ?? u.CreatedUtc).ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
-            var state = u.UpToDate ? Loc.Get("Backup_ExistingUpToDate")
-                : u.NewFiles > 0 ? Loc.Format("Backup_ExistingNew", u.NewFiles, SelectionActions.FormatBytes(u.NewBytes))
-                : Loc.Get("Backup_ExistingOnlyUnavailable");
-            ExistingText = Loc.Format("Backup_Existing", Path.GetFileName(u.Folder), when, u.FilesInBackup) + " " + state;
-            if (u.NewFiles > 0 && !u.Preflight.EnoughSpace) ExistingText += " " + Loc.Get("Backup_NotEnoughSpace");
-        }
-        else
-        {
-            ExistingText = string.Empty;
-        }
-
-        UpdateCanStart();
+        return new Examined(destination, preflight, backup.FindUnfinished(destination).FirstOrDefault(), update);
     }
+
+    private void ShowExisting(OriginalsUpdatePreview? update)
+    {
+        _update = update;
+        HasExisting = update is not null;
+        ExistingText = string.Empty;
+        if (update is not { } u) return;
+        var when = (u.UpdatedUtc ?? u.CreatedUtc).ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        var state = u.UpToDate ? Loc.Get("Backup_ExistingUpToDate")
+            : u.NewFiles > 0 ? Loc.Format("Backup_ExistingNew", u.NewFiles, SelectionActions.FormatBytes(u.NewBytes))
+            : Loc.Get("Backup_ExistingOnlyUnavailable");
+        ExistingText = Loc.Format("Backup_Existing", Path.GetFileName(u.Folder), when, u.FilesInBackup) + " " + state;
+        if (u.NewFiles > 0 && !u.Preflight.EnoughSpace) ExistingText += " " + Loc.Get("Backup_NotEnoughSpace");
+    }
+
+    /// <summary>The destination was there when it was examined.</summary>
+    private bool _destinationFound;
 
     private void UpdateCanStart()
     {
-        CanStart = !IsRunning && HasDestination && _preflight is { } p && Directory.Exists(Destination) && p.CanStart && (p.CanBeComplete || AcceptIncomplete);
+        CanStart = !IsRunning && HasDestination && _preflight is { } p && _destinationFound && p.CanStart && (p.CanBeComplete || AcceptIncomplete);
         CanUpdate = !IsRunning && _update is { } u && u.CanStart && u.NewFiles > 0 && (u.Preflight.CanBeComplete || AcceptIncomplete);
     }
 
@@ -204,15 +236,60 @@ public sealed partial class BackupViewModel(
 
     private async Task RunAsync(Func<IProgress<OriginalsProgress>, CancellationToken, Task<OriginalsBackupResult>> work)
     {
-        if (IsRunning) return;
+        var ran = await WhileRunningAsync("Backup_Preparing", "Backup_ResultFailedTitle", async (progress, ct) =>
+        {
+            try
+            {
+                ShowResult(await Task.Run(() => work(progress, ct), CancellationToken.None));
+            }
+            catch (OriginalsBackupBlockedException)
+            {
+                // The library or the destination changed between the analysis and the start: analyse again and explain.
+                await AnalyzeAsync();
+                Show(Loc.Get("Backup_ResultBlockedTitle"), HasBlocker ? Blocker : Warning, Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning, null);
+            }
+        });
+        // The files that could not be copied are still listed: the analysis put its own list in their place at once.
+        if (ran) await AnalyzeAsync(keepProblems: HasResult && HasProblems);
+    }
+
+    /// <summary>Does something long with its progress and Cancel on the page. False when something else is under way.</summary>
+    private async Task<bool> WhileRunningAsync(string startingText, string failedTitle, Func<IProgress<OriginalsProgress>, CancellationToken, Task> work)
+    {
+        if (IsRunning) return false;
         IsRunning = true;
         HasResult = false;
         Progress = 0;
-        ProgressText = Loc.Get("Backup_Preparing");
-        _cts = new CancellationTokenSource();
+        ProgressText = Loc.Get(startingText);
+        var cts = _cts = new CancellationTokenSource();
+        try
+        {
+            await work(Reports(), cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            Show(Loc.Get("Activity_CancelledShort"), string.Empty, Microsoft.UI.Xaml.Controls.InfoBarSeverity.Informational, null);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The backup, or its check, failed");
+            Show(Loc.Get(failedTitle), ErrorText.For(ex), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error, null);
+        }
+        finally
+        {
+            _cts = null;
+            cts.Dispose();
+            IsRunning = false;
+        }
+
+        return true;
+    }
+
+    private LatestProgress<OriginalsProgress> Reports()
+    {
         var started = DateTime.UtcNow;
         var ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        var progress = new LatestProgress<OriginalsProgress>(show => ui.TryEnqueue(() => show()), p =>
+        return new LatestProgress<OriginalsProgress>(show => ui.TryEnqueue(() => show()), p =>
         {
             Progress = p.BytesTotal > 0 ? Math.Min(100, 100.0 * p.BytesDone / p.BytesTotal) : 0;
             var seconds = Math.Max(1, (DateTime.UtcNow - started).TotalSeconds);
@@ -227,30 +304,6 @@ public sealed partial class BackupViewModel(
 
             ProgressText = text;
         }, TimeSpan.FromMilliseconds(120));
-
-        try
-        {
-            var token = _cts.Token;
-            var result = await Task.Run(() => work(progress, token));
-            ShowResult(result);
-        }
-        catch (OriginalsBackupBlockedException)
-        {
-            // The library or the destination changed between the analysis and the start: analyse again and explain.
-            await AnalyzeAsync();
-            Show(Loc.Get("Backup_ResultBlockedTitle"), HasBlocker ? Blocker : Warning, Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning, null);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException)
-        {
-            Show(Loc.Get("Backup_ResultFailedTitle"), ErrorText.For(ex), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error, null);
-        }
-        finally
-        {
-            _cts.Dispose();
-            _cts = null;
-            IsRunning = false;
-            await AnalyzeAsync();
-        }
     }
 
     /// <summary>"1 h 05 min", "12 min", "40 s": rounded, as an estimate should be.</summary>
@@ -301,22 +354,16 @@ public sealed partial class BackupViewModel(
     {
         var folder = await window.PickFolderAsync();
         if (folder is null) return;
-        IsRunning = true;
-        ProgressText = Loc.Get("Backup_Verifying");
-        try
+        await WhileRunningAsync("Backup_Verifying", "Backup_VerifyFailedTitle", async (progress, ct) =>
         {
-            var v = await Task.Run(() => backup.VerifyAsync(folder, null, CancellationToken.None));
+            var v = await Task.Run(() => backup.VerifyAsync(folder, progress, ct), CancellationToken.None);
             Problems.Clear();
-            foreach (var p in v.Problems.Take(200)) Problems.Add(p);
+            foreach (var p in v.Problems.Take(200)) Problems.Add(ErrorText.ForBackup(p));
             HasProblems = Problems.Count > 0;
             Show(Loc.Get(v.IsValid ? "Backup_VerifyOk" : "Backup_VerifyBad"),
                 v.Manifest is null ? Loc.Get("Backup_VerifyNotABackup") : Loc.Format("Backup_VerifyCounts", v.FilesChecked, v.Manifest.FileCount, v.Problems.Count),
                 v.IsValid ? Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success : Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error, folder);
-        }
-        finally
-        {
-            IsRunning = false;
-        }
+        });
     }
 
     /// <summary>

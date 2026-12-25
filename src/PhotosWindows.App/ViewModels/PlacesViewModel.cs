@@ -15,7 +15,8 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.App.ViewModels;
 
 /// <summary>A cluster shown in list mode or selected on the map.</summary>
-public sealed partial class PlaceGroupViewModel(PlaceCluster cluster) : ObservableObject
+/// <param name="cover">Loads the picture of a row of the list, while it is on screen.</param>
+public sealed class PlaceGroupViewModel(PlaceCluster cluster, Func<CancellationToken, Task<ImageSource?>>? cover = null)
 {
     public PlaceCluster Cluster { get; } = cluster;
     public string Key => Cluster.Key;
@@ -39,7 +40,7 @@ public sealed partial class PlaceGroupViewModel(PlaceCluster cluster) : Observab
 
     public string AutomationName => $"{Title}, {CountText}, {Dates}";
 
-    [ObservableProperty] public partial ImageSource? Cover { get; set; }
+    public LazyPicture Cover { get; } = new(cover ?? (_ => Task.FromResult<ImageSource?>(null)));
 }
 
 public sealed record PlacesAlbumOption(long? Id, string Name)
@@ -74,8 +75,8 @@ public sealed partial class PlacesViewModel(
 
     public IMapRenderer Renderer => renderer;
 
-    public ObservableCollection<PlaceGroupViewModel> Groups { get; } = [];
-    public ObservableCollection<AssetItemViewModel> Tray { get; } = [];
+    public BulkObservableCollection<PlaceGroupViewModel> Groups { get; } = [];
+    public BulkObservableCollection<AssetItemViewModel> Tray { get; } = [];
     public ObservableCollection<PlacesAlbumOption> Albums { get; } = [];
 
     /// <summary>"All dates" followed by every year that has located photos, newest first (quick date filter).</summary>
@@ -313,9 +314,8 @@ public sealed partial class PlacesViewModel(
             HasWithoutLocation = snapshot.WithoutLocationCount > 0;
             WithoutLocationText = Loc.Format(snapshot.WithoutLocationCount == 1 ? "Places_WithoutLocationOne" : "Places_WithoutLocation", snapshot.WithoutLocationCount);
 
-            Groups.Clear();
-            foreach (var g in groups) Groups.Add(new PlaceGroupViewModel(g));
-            foreach (var g in Groups.Take(60)) LoadCoverAsync(g, ct).Forget();
+            // Each row asks for its picture when it is seen: only the first 60 had one, and they were made with the map on screen too.
+            Groups.ReplaceAll(groups.Select(g => new PlaceGroupViewModel(g, token => LoadCoverAsync(g, token))));
 
             UpdateMode();
             RestoreSelection();
@@ -433,13 +433,11 @@ public sealed partial class PlacesViewModel(
         if (group is null) return;
         var summaries = await assets.QueryAsync(new AssetQuery { Ids = group.Cluster.AssetIds, Sort = AssetSort.CaptureDateDescending }, CancellationToken.None);
         if (ct.IsCancellationRequested) return;
-        foreach (var s in summaries) Tray.Add(new AssetItemViewModel(s));
+        Tray.ReplaceAll(summaries.Select(s => new AssetItemViewModel(s))); // in one go: a home has thousands of photos
     }
 
     public Task LoadTrayThumbnailAsync(AssetItemViewModel item) => item.LoadThumbnailAsync(thumbnails, 240);
 
-    private async Task LoadCoverAsync(PlaceGroupViewModel group, CancellationToken ct)
-    {
-        if (await thumbnails.GetOrCreateAsync(group.Cluster.CoverAssetId, ThumbnailSize.Small, ct) is { } picture) group.Cover = await images.FromCacheAsync(picture, 160, ct);
-    }
+    private async Task<ImageSource?> LoadCoverAsync(PlaceCluster cluster, CancellationToken ct) =>
+        await thumbnails.GetOrCreateAsync(cluster.CoverAssetId, ThumbnailSize.Small, ct) is { } picture ? await images.FromCacheAsync(picture, 160, ct) : null;
 }

@@ -167,8 +167,17 @@ public sealed partial class ViewerViewModel(
         {
             var asset = await assets.GetAsync(id, cts.Token);
             timing.Mark("asset");
-            if (asset is null || cts.IsCancellationRequested) return;
+            if (cts.IsCancellationRequested) return;
             Asset = asset;
+            if (asset is null)
+            {
+                // Deleted for good, or undone, since the list was made. The stage stayed black, and the buttons went on working
+                // on the photo that was there before.
+                IsPhoto = IsVideo = HasEdits = HasLiveVideo = false;
+                ShowError(Loc.Get("UserError_PhotoGone"), "Unavailable");
+                return;
+            }
+
             IsVideo = asset.MediaType == MediaType.Video;
             IsPhoto = !IsVideo;
             IsFavorite = asset.IsFavorite;
@@ -236,7 +245,12 @@ public sealed partial class ViewerViewModel(
                 var state = target <= (int)ThumbnailSize.Large ? "Ready" : "Preview";
                 if (large?.Pixels is { } pixels) await ShowPixelsAsync(pixels, (int)ThumbnailSize.Large, state, cts.Token);
                 else if (large is not null) await ShowCachedAsync(large, (int)ThumbnailSize.Large, state, cts.Token);
-                else if (Image is null) throw new MediaDecodeException(Loc.Get(IsHeif(asset) ? "Viewer_HeicFailed" : "Viewer_LoadFailed"));
+                else if (Image is null)
+                {
+                    ShowError(Loc.Get(IsHeif(asset) ? "Viewer_HeicFailed" : "Viewer_LoadFailed"));
+                    timing.Outcome = "decode-error";
+                    return;
+                }
             }
             else if (target <= _shownLongSide)
             {
@@ -263,7 +277,8 @@ public sealed partial class ViewerViewModel(
         }
         catch (MediaDecodeException ex)
         {
-            ShowError(ex.Message, Image is null ? "Error" : "Preview");
+            logger.LogWarning(ex, "Viewer load {LoadId}: the photo could not be decoded", loadId);
+            ShowError(ErrorText.For(ex), Image is null ? "Error" : "Preview");
             timing.Outcome = "decode-error";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException
@@ -754,7 +769,7 @@ public sealed partial class ViewerViewModel(
         Add("Info_Lens", asset.Camera.Lens);
         var exposure = new List<string>();
         if (asset.Camera.FNumber is { } f) exposure.Add($"ƒ/{f:0.#}");
-        if (asset.Camera.ExposureTimeSeconds is { } t) exposure.Add(t < 1 ? $"1/{Math.Round(1 / t)} s" : $"{t:0.#} s");
+        if (asset.Camera.ExposureTimeSeconds is { } t && CameraInfo.DescribeExposure(t, culture) is { } time) exposure.Add(time);
         if (asset.Camera.Iso is { } iso) exposure.Add($"ISO {iso}");
         if (asset.Camera.FocalLengthMm is { } fl) exposure.Add($"{fl:0} mm");
         Add("Info_Exposure", string.Join("  ", exposure));
@@ -796,8 +811,17 @@ public sealed partial class ViewerViewModel(
     private async Task ToggleFavoriteAsync()
     {
         if (Asset is null) return;
-        IsFavorite = !IsFavorite;
-        await actions.SetFavoriteAsync([Asset.Id], IsFavorite);
+        var (photo, favorite) = (Asset, !IsFavorite);
+        IsFavorite = favorite;
+        try
+        {
+            await actions.SetFavoriteAsync([photo.Id], favorite);
+        }
+        catch
+        {
+            if (Asset == photo) IsFavorite = !favorite; // it was not saved: the heart does not say it was
+            throw;
+        }
     }
 
     /// <summary>Shows the unedited original (or back to the edit) without changing anything.</summary>
@@ -850,13 +874,12 @@ public sealed partial class ViewerViewModel(
         var live = files.FirstOrDefault(f => f.Role == FileRole.LiveVideo);
         if (live is null) return;
         var path = library.Resolve(live);
-        if (File.Exists(path))
-        {
-            IsMotionClip = true;
-            IsVideo = true;
-            VideoSource = null; // playing it again: the same address would not count as a change
-            VideoSource = new Uri(path);
-        }
+        var photo = Asset;
+        if (!await Task.Run(() => File.Exists(path)) || Asset != photo) return; // or another photo is on screen by now
+        IsMotionClip = true;
+        IsVideo = true;
+        VideoSource = null; // playing it again: the same address would not count as a change
+        VideoSource = new Uri(path);
     }
 
     /// <summary>The video on screen is the clip of a Live Photo; the photo comes back when it ends.</summary>

@@ -34,7 +34,13 @@ public sealed record ExportOptions
 
 public sealed record ExportProgress(int Total, int Done, string? Current);
 
-public sealed record ExportItemResult(long AssetId, IReadOnlyList<string> OutputPaths, string? Error);
+/// <param name="AssetId">The photo.</param>
+/// <param name="OutputPaths">The files written.</param>
+/// <param name="Cause">Why it could not be exported; null when it was.</param>
+public sealed record ExportItemResult(long AssetId, IReadOnlyList<string> OutputPaths, Exception? Cause)
+{
+    public string? Error => Cause?.Message;
+}
 
 /// <summary>Exports originals or edited renders. Never overwrites an existing file and never modifies originals.</summary>
 public sealed class ExportService
@@ -66,7 +72,7 @@ public sealed class ExportService
         var destination = Path.GetFullPath(destinationFolder);
         if (PathSafety.IsUnder(destination, library.RootPath))
         {
-            throw new ArgumentException("Choose a folder outside the library to export to.", nameof(destinationFolder));
+            throw new ArgumentException("Choose a folder outside the library to export to.", nameof(destinationFolder)).Because(UserError.ExportInsideLibrary);
         }
 
         if (!options.AllowLowSpace) DiskSpace.Ensure(_volumes, destination, await EstimateAsync(library, assetIds, options, ct).ConfigureAwait(false));
@@ -116,14 +122,14 @@ public sealed class ExportService
     internal int Parallelism { get; set; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
 
     /// <summary>What is already in the destination folder, waiting for its final name.</summary>
-    private sealed record Prepared(string? Name, IReadOnlyList<(string Partial, string FileName)> Files, string? Error);
+    private sealed record Prepared(string? Name, IReadOnlyList<(string Partial, string FileName)> Files, Exception? Failure);
 
     private async Task<Prepared> PrepareAsync(LibraryInfo library, long id, string destination, ExportOptions options, MemoryBudget memory, MemoryBudget copying, CancellationToken ct)
     {
         string? name = null;
         try
         {
-            var asset = await _assets.GetAsync(id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The item no longer exists.");
+            var asset = await _assets.GetAsync(id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The item no longer exists.").Because(UserError.PhotoGone);
             name = asset.FileName;
             if (options.Kind == ExportKind.Original || asset.MediaType == MediaType.Video)
             {
@@ -138,13 +144,13 @@ public sealed class ExportService
         catch (Exception ex) when (!DiskSpace.IsFull(ex) && ex is IOException or UnauthorizedAccessException or MediaDecodeException or InvalidOperationException or ArgumentException)
         {
             _logger.LogWarning(ex, "Export failed for asset {Id}", id);
-            return new Prepared(name, [], ex.Message);
+            return new Prepared(name, [], ex);
         }
     }
 
     private ExportItemResult Finish(long id, Prepared item, string destination)
     {
-        if (item.Error is not null) return new ExportItemResult(id, [], item.Error);
+        if (item.Failure is { } failure) return new ExportItemResult(id, [], failure);
         var outputs = new List<string>();
         try
         {
@@ -161,7 +167,7 @@ public sealed class ExportService
         {
             foreach (var (partial, _) in item.Files) FileHashing.TryDelete(partial);
             _logger.LogWarning(ex, "Export failed for asset {Id}", id);
-            return new ExportItemResult(id, outputs, ex.Message);
+            return new ExportItemResult(id, outputs, ex);
         }
     }
 
@@ -202,7 +208,7 @@ public sealed class ExportService
                 var source = library.Resolve(file);
                 if (!File.Exists(source))
                 {
-                    if (file.Role == FileRole.Original) throw new IOException("The original file is not available (moved, deleted or on a disconnected drive).");
+                    if (file.Role == FileRole.Original) throw new IOException("The original file is not available (moved, deleted or on a disconnected drive).").Because(UserError.OriginalMissing);
                     continue;
                 }
 
@@ -222,9 +228,9 @@ public sealed class ExportService
 
     private async Task<(string Partial, string FileName)> RenderEditedAsync(LibraryInfo library, Asset asset, string destination, ExportOptions options, CancellationToken ct)
     {
-        var file = await _assets.GetOriginalFileAsync(asset.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The item has no original file.");
+        var file = await _assets.GetOriginalFileAsync(asset.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The item has no original file.").Because(UserError.OriginalMissing);
         var source = library.Resolve(file);
-        if (!File.Exists(source)) throw new IOException("The original file is not available (moved, deleted or on a disconnected drive).");
+        if (!File.Exists(source)) throw new IOException("The original file is not available (moved, deleted or on a disconnected drive).").Because(UserError.OriginalMissing);
         var recipe = (await _edits.GetAsync(asset.Id, ct).ConfigureAwait(false))?.Recipe ?? EditRecipe.Identity;
         var family = MediaFormats.FromExtension(source)?.Family ?? FormatFamily.Unknown;
         var encode = new EncodeOptions(options.Format, options.Quality);

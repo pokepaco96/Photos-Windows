@@ -97,9 +97,9 @@ public sealed record OriginalsManifest
 
     public static OriginalsManifest Parse(string json)
     {
-        var manifest = JsonSerializer.Deserialize<OriginalsManifest>(json, Options) ?? throw new InvalidDataException("Empty manifest.");
-        if (manifest.Format != FormatName) throw new InvalidDataException("Not an originals backup manifest.");
-        if (manifest.FormatVersion is < 1 or > CurrentVersion) throw new InvalidDataException($"Unsupported manifest version {manifest.FormatVersion}.");
+        var manifest = JsonSerializer.Deserialize<OriginalsManifest>(json, Options) ?? throw new InvalidDataException("Empty manifest.").Because(UserError.BackupInvalid);
+        if (manifest.Format != FormatName) throw new InvalidDataException("Not an originals backup manifest.").Because(UserError.BackupInvalid);
+        if (manifest.FormatVersion is < 1 or > CurrentVersion) throw new InvalidDataException($"Unsupported manifest version {manifest.FormatVersion}.").Because(UserError.BackupInvalid);
         return manifest;
     }
 }

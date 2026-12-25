@@ -47,6 +47,9 @@ public sealed class ImportService
     /// <summary>Raised (on a worker thread) after each asset is committed to the catalog.</summary>
     public event EventHandler<long>? AssetImported;
 
+    /// <summary>Raised (on a worker thread) when an import ends, however it ends.</summary>
+    public event EventHandler? Finished;
+
     public bool IsRunning => _single.CurrentCount == 0;
 
     /// <summary>Phase timings of the last (or running) job. Local only; contains no paths.</summary>
@@ -154,9 +157,9 @@ public sealed class ImportService
 
     private async Task<ImportResult> RunJobAsync(long jobId, IProgress<ImportProgress>? progress, CancellationToken cancellationToken)
     {
-        if (!await _single.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        if (!await _single.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
         {
-            throw new InvalidOperationException("Another import is already running.");
+            throw new InvalidOperationException("Another import is already running.").Because(UserError.ImportRunning);
         }
 
         // Set before any work: the whole job reads and writes this library, whatever the user opens meanwhile.
@@ -164,11 +167,13 @@ public sealed class ImportService
         using var pin = _context.Pin(library);
         try
         {
-            var job = await _jobs.GetJobAsync(jobId, cancellationToken).ConfigureAwait(false) ?? throw new InvalidOperationException("Import job not found.");
+            // Cancelling is only looked at once the files start: before, it left a job that was neither running nor cancelled,
+            // and that could not be resumed until the app was opened again.
+            var job = await _jobs.GetJobAsync(jobId, CancellationToken.None).ConfigureAwait(false) ?? throw new InvalidOperationException("Import job not found.");
             if (job is { Status: ImportJobStatus.Interrupted, Mode: ImportMode.CopyToLibrary }) RemoveHalfCopies(library);
-            await _jobs.SetJobStatusAsync(jobId, ImportJobStatus.Running, null, cancellationToken).ConfigureAwait(false);
+            await _jobs.SetJobStatusAsync(jobId, ImportJobStatus.Running, null, CancellationToken.None).ConfigureAwait(false);
 
-            var all = await _jobs.GetItemsAsync(jobId, null, cancellationToken).ConfigureAwait(false);
+            var all = await _jobs.GetItemsAsync(jobId, null, CancellationToken.None).ConfigureAwait(false);
             var pending = all.Where(i => i.Status == ImportItemStatus.Pending).ToList();
             var itemByPath = pending.ToDictionary(i => i.SourcePath, StringComparer.Ordinal);
             var diag = Diagnostics;
@@ -187,8 +192,8 @@ public sealed class ImportService
             // Files that ended up in no unit (e.g. a sidecar without its image).
             var planned = new HashSet<string>(units.SelectMany(u => u.AllFiles()), StringComparer.Ordinal);
             var orphans = pending.Where(p => !planned.Contains(p.SourcePath))
-                .Select(o => new ImportItemUpdate(o.Id, ImportItemStatus.Skipped, null, "Sidecar without a matching photo or video.", null)).ToList();
-            await _jobs.UpdateItemsAsync(orphans, cancellationToken).ConfigureAwait(false);
+                .Select(o => new ImportItemUpdate(o.Id, ImportItemStatus.Skipped, null, ImportMessages.SidecarAlone, null)).ToList();
+            await _jobs.UpdateItemsAsync(orphans, CancellationToken.None).ConfigureAwait(false);
             foreach (var _ in orphans) counters.Record(ImportItemStatus.Skipped);
 
             // Item states are written in batches (one transaction per 64 items, or per unit when the job ends): with
@@ -297,6 +302,7 @@ public sealed class ImportService
         finally
         {
             _single.Release();
+            Finished?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -448,7 +454,7 @@ public sealed class ImportService
 
                 if (unit.Sidecar is not null)
                 {
-                    outcomes.Add(new ItemOutcome(unit.Sidecar, ImportItemStatus.Skipped, null, "Its photo was not imported.", null));
+                    outcomes.Add(new ItemOutcome(unit.Sidecar, ImportItemStatus.Skipped, null, ImportMessages.PhotoNotImported, null));
                 }
 
                 return outcomes;
@@ -516,6 +522,10 @@ public sealed class ImportService
                 {
                     files.Add(sidecar.File);
                     outcomes.Add(new ItemOutcome(unit.Sidecar, ImportItemStatus.Attached, null, "XMP sidecar", sidecar.Target));
+                }
+                else
+                {
+                    outcomes.Add(new ItemOutcome(unit.Sidecar, sidecar.Status ?? ImportItemStatus.Failed, sidecar.ExistingAssetId, sidecar.Message, null));
                 }
             }
 
@@ -586,10 +596,10 @@ public sealed class ImportService
             var failed = outcomes.Select(o => o.Path).ToHashSet(StringComparer.Ordinal);
             foreach (var path in unit.AllFiles().Where(p => !failed.Contains(p)))
             {
-                outcomes.Add(new ItemOutcome(path, ImportItemStatus.Failed, null, ex.Message, null));
+                outcomes.Add(new ItemOutcome(path, ImportItemStatus.Failed, null, ImportMessages.For(ex), null));
             }
 
-            return outcomes.Select(o => o.Status == ImportItemStatus.Attached ? o with { Status = ImportItemStatus.Failed, Message = ex.Message } : o).ToList();
+            return outcomes.Select(o => o.Status == ImportItemStatus.Attached ? o with { Status = ImportItemStatus.Failed, Message = ImportMessages.For(ex) } : o).ToList();
         }
     }
 
@@ -607,11 +617,25 @@ public sealed class ImportService
 
     private async Task<PreparedFile> PrepareFileAsync(ImportRun run, WorkSlot slot, string path, FileRole role, UnitClaims claimed, List<string> created, CancellationToken ct, bool sidecar = false, string? folderHint = null)
     {
+        try
+        {
+            return await PrepareFileCoreAsync(run, slot, path, role, claimed, created, ct, sidecar, folderHint).ConfigureAwait(false);
+        }
+        finally
+        {
+            // However it ends. A photo left out before being compared went on being waited for by its own RAW, when both had
+            // the same size, and the import never ended.
+            run.Order.Decide(path);
+        }
+    }
+
+    private async Task<PreparedFile> PrepareFileCoreAsync(ImportRun run, WorkSlot slot, string path, FileRole role, UnitClaims claimed, List<string> created, CancellationToken ct, bool sidecar, string? folderHint)
+    {
         var (library, job) = (run.Library, run.Job);
         var info = new FileInfo(path);
         if (!info.Exists)
         {
-            return new PreparedFile(null, null, FormatFamily.Unknown, ImportItemStatus.Failed, "The file is no longer available (moved, deleted or the drive was disconnected).", null, null);
+            return new PreparedFile(null, null, FormatFamily.Unknown, ImportItemStatus.Failed, ImportMessages.NotAvailable, null, null);
         }
 
         // Signature check: never trust the extension alone.
@@ -627,7 +651,7 @@ public sealed class ImportService
         var family = MediaFormats.Sniff(header.AsSpan(0, read), Path.GetExtension(path).ToLowerInvariant());
         if (!MediaFormats.SignatureMatchesExtension(family, path))
         {
-            return new PreparedFile(null, null, family, ImportItemStatus.Unsupported, info.Length == 0 ? "The file is empty." : "The file content does not match its extension or the format is not supported.", null, null);
+            return new PreparedFile(null, null, family, ImportItemStatus.Unsupported, info.Length == 0 ? ImportMessages.Empty : ImportMessages.Unsupported, null, null);
         }
 
         var insideOriginals = PathSafety.IsUnder(path, library.OriginalsPath);
@@ -645,7 +669,7 @@ public sealed class ImportService
 
             if (existing is not null)
             {
-                return new PreparedFile(null, null, family, ImportItemStatus.AlreadyInLibrary, "This file is already in the library.", existing.AssetId, null);
+                return new PreparedFile(null, null, family, ImportItemStatus.AlreadyInLibrary, ImportMessages.AlreadyHere, existing.AssetId, null);
             }
         }
 
@@ -688,7 +712,7 @@ public sealed class ImportService
             {
                 RollBack([partial]);
                 created.Remove(partial);
-                return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, "An identical file is already in the library.", dup.ExistingAssetId, null);
+                return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, dup.InTrash ? ImportMessages.IdenticalInTrash : ImportMessages.Identical, dup.ExistingAssetId, null);
             }
 
             // A crash between the copy and its registration left this very photo in the library's folder without a catalog
@@ -733,7 +757,7 @@ public sealed class ImportService
             diag.AddBytes(info.Length);
             if (!sidecar && !job.ImportDuplicates && await CheckDuplicateAsync(run, slot, path, sha, claimed, ct).ConfigureAwait(false) is { IsDuplicate: true } dup)
             {
-                return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, "An identical file is already in the library.", dup.ExistingAssetId, null);
+                return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, dup.InTrash ? ImportMessages.IdenticalInTrash : ImportMessages.Identical, dup.ExistingAssetId, null);
             }
 
             storedPath = storedPathIfInPlace;
@@ -761,7 +785,7 @@ public sealed class ImportService
         && await FileHashing.Sha256Async(path, ct).ConfigureAwait(false) == sha;
 
     /// <summary>Returns the id of an asset that already owns this content, or null. Also deduplicates within the running job.</summary>
-    private async Task<(bool IsDuplicate, long? ExistingAssetId)> CheckDuplicateAsync(ImportRun run, WorkSlot slot, string path, string sha, UnitClaims claimed, CancellationToken ct)
+    private async Task<(bool IsDuplicate, long? ExistingAssetId, bool InTrash)> CheckDuplicateAsync(ImportRun run, WorkSlot slot, string path, string sha, UnitClaims claimed, CancellationToken ct)
     {
         if (run.Order.Before(path) is { IsCompleted: false } before)
         {
@@ -773,11 +797,11 @@ public sealed class ImportService
         // wait of this call, so the next one of its size can go on at once.
         var claim = run.Claims.TryClaimAsync(sha, claimed, ct);
         run.Order.Decide(path);
-        if (!await claim.ConfigureAwait(false)) return (true, null);
+        if (!await claim.ConfigureAwait(false)) return (true, null, false);
         using (Diagnostics.Measure(ImportPhase.DuplicateLookup))
         {
             var existing = await _assets.FindFilesByHashAsync(sha, ct).ConfigureAwait(false);
-            return existing.Count > 0 ? (true, existing[0].AssetId) : (false, null);
+            return existing.Count > 0 ? (true, existing[0].File.AssetId, existing[0].InTrash) : (false, null, false);
         }
     }
 

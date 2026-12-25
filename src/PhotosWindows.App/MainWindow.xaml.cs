@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
         memory.Restore(AppWindow);
         Closed += (_, _) =>
         {
+            Program.Instance?.Closing();
             try
             {
                 memory.Save();

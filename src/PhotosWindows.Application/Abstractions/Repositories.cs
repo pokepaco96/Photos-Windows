@@ -89,7 +89,9 @@ public interface IAssetRepository
     /// <summary>Sets (or clears, when null) the catalog location of several assets. Original files are never touched.</summary>
     Task SetLocationAsync(IReadOnlyCollection<long> ids, GeoLocation? location, CancellationToken cancellationToken);
     Task<AssetFile?> FindFileByStoredPathAsync(string storedPath, CancellationToken cancellationToken);
-    Task<IReadOnlyList<AssetFile>> FindFilesByHashAsync(string sha256, CancellationToken cancellationToken);
+
+    /// <summary>The files with this content, those in Recently deleted last.</summary>
+    Task<IReadOnlyList<(AssetFile File, bool InTrash)>> FindFilesByHashAsync(string sha256, CancellationToken cancellationToken);
     Task AttachFileAsync(AssetFile file, CancellationToken cancellationToken);
 
     // Each of these says which photos it really changed: those, and no others, are what undoing it has to put back.

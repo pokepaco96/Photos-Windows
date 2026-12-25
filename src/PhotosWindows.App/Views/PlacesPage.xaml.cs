@@ -63,6 +63,7 @@ public sealed partial class PlacesPage : Page
         if (!ViewModel.ShowMap || MapHost.ActualWidth < 2 || MapHost.ActualHeight < 2)
         {
             ClusterLayer.Children.Clear();
+            _markers.Clear();
             return;
         }
 
@@ -113,35 +114,57 @@ public sealed partial class PlacesPage : Page
         }
     }
 
+    /// <summary>The markers on the map, by place. They stay while the place is shown: see <see cref="PlaceClusters"/>.</summary>
+    private readonly Dictionary<string, Button> _markers = [];
+
+    /// <summary>
+    /// Puts each marker where it goes. A place that stays keeps its button: making all of them again, on every move of the map
+    /// and on opening a place, took the keyboard focus away from the one it was on.
+    /// </summary>
     private void PlaceClusters(MapView view)
     {
-        ClusterLayer.Children.Clear();
         var selectedKey = ViewModel.Selected?.Key;
+        var focused = _markers.Values.FirstOrDefault(b => b.FocusState != FocusState.Unfocused);
+        var gone = _markers.Keys.ToHashSet();
         foreach (var (cluster, x, y) in ViewModel.VisibleClusters(view))
         {
             var size = Math.Clamp(26 + 6 * Math.Log10(cluster.Count) * 2, 26, 56);
             var selected = cluster.Key == selectedKey;
-            var button = new Button
+            gone.Remove(cluster.Key);
+            if (!_markers.TryGetValue(cluster.Key, out var button))
             {
-                Width = size,
-                Height = size,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(size / 2),
-                Content = new TextBlock { Text = cluster.Count > 999 ? "999+" : cluster.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), FontSize = 12, Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-                // Accent-filled markers stand out on both map themes; the selected one is inverted.
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"],
-                BorderThickness = new Thickness(selected ? 3 : 2),
-                BorderBrush = (Brush)Microsoft.UI.Xaml.Application.Current.Resources[selected ? "TextFillColorPrimaryBrush" : "TextOnAccentFillColorPrimaryBrush"],
-                Tag = cluster,
-            };
-            var label = new PlaceGroupViewModel(cluster).AutomationName;
-            AutomationProperties.SetAutomationId(button, "Places_Cluster");
-            AutomationProperties.SetName(button, label);
-            ToolTipService.SetToolTip(button, label);
-            button.Click += OnClusterClicked;
+                _markers[cluster.Key] = button = new Button
+                {
+                    Padding = new Thickness(0),
+                    // Accent-filled markers stand out on both map themes; the selected one is inverted.
+                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"],
+                };
+                AutomationProperties.SetAutomationId(button, "Places_Cluster");
+                button.Click += OnClusterClicked;
+                ClusterLayer.Children.Add(button);
+            }
+
+            if (!Equals(button.Tag, cluster))
+            {
+                button.Tag = cluster;
+                (button.Width, button.Height, button.CornerRadius) = (size, size, new CornerRadius(size / 2));
+                button.Content = new TextBlock { Text = cluster.Count > 999 ? "999+" : cluster.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), FontSize = 12, Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+                var label = new PlaceGroupViewModel(cluster).AutomationName;
+                AutomationProperties.SetName(button, label);
+                ToolTipService.SetToolTip(button, label);
+            }
+
+            button.BorderThickness = new Thickness(selected ? 3 : 2);
+            button.BorderBrush = (Brush)Microsoft.UI.Xaml.Application.Current.Resources[selected ? "TextFillColorPrimaryBrush" : "TextOnAccentFillColorPrimaryBrush"];
             Canvas.SetLeft(button, x - size / 2);
             Canvas.SetTop(button, y - size / 2);
-            ClusterLayer.Children.Add(button);
+        }
+
+        foreach (var key in gone)
+        {
+            _markers.Remove(key, out var button);
+            if (button == focused) MapHost.Focus(FocusState.Programmatic); // the map takes it: its keys go on working
+            ClusterLayer.Children.Remove(button);
         }
     }
 
@@ -273,6 +296,13 @@ public sealed partial class PlacesPage : Page
     private void OnGroupContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not PlaceGroupViewModel group) return;
+        if (args.InRecycleQueue)
+        {
+            group.Cover.Hide();
+            return;
+        }
+
+        group.Cover.Show();
         AutomationProperties.SetName(args.ItemContainer, group.AutomationName);
         AutomationProperties.SetAutomationId(args.ItemContainer, "Places_Group");
     }

@@ -45,6 +45,26 @@ public class MediaFormatsTests
     }
 
     [Fact]
+    public void A_sidecar_is_known_with_or_without_a_byte_order_mark()
+    {
+        Assert.Equal(FormatFamily.Sidecar, MediaFormats.Sniff(Header([0xEF, 0xBB, 0xBF, .. "<?xpacket begin"u8.ToArray()])));
+        Assert.Equal(FormatFamily.Sidecar, MediaFormats.Sniff(Header([0xEF, 0xBB, 0xBF, .. "<x:xmpmeta"u8.ToArray()])));
+    }
+
+    [Theory]
+    [InlineData(".mts", 4)]
+    [InlineData(".MTS", 4)]
+    [InlineData(".M2TS", 4)]
+    [InlineData(".mts", 0)]
+    public void Camera_videos_are_known_whatever_the_case_of_their_name(string extension, int packetStart)
+    {
+        var header = Header();
+        header[packetStart] = 0x47;
+        Assert.Equal(FormatFamily.Video, MediaFormats.Sniff(header, extension));
+        Assert.Equal(FormatFamily.Unknown, MediaFormats.Sniff(header, ".jpg"));
+    }
+
+    [Fact]
     public void Renamed_file_does_not_match_its_extension()
     {
         var pngHeader = Header(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);

@@ -14,6 +14,7 @@ public sealed class JsonSettingsStore : ISettingsStore
     private readonly ILogger<JsonSettingsStore> _logger;
     private readonly Lock _lock = new();
     private AppSettings? _cached;
+    private AppSettings? _unread;
 
     public JsonSettingsStore(IAppPaths paths, ILogger<JsonSettingsStore> logger)
     {
@@ -28,18 +29,61 @@ public sealed class JsonSettingsStore : ISettingsStore
             if (_cached is not null) return _cached;
             var path = _paths.SettingsFilePath;
             if (!File.Exists(path)) return _cached = new AppSettings();
+            if (ReadText(path) is not { } text)
+            {
+                // Not remembered: the next time it is asked for may be possible, and saving starts from what the file says.
+                return _unread ??= new AppSettings();
+            }
+
             try
             {
-                _cached = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Options) ?? new AppSettings();
+                _cached = JsonSerializer.Deserialize<AppSettings>(text, Options) ?? new AppSettings();
             }
             catch (JsonException ex)
             {
                 _logger.LogWarning(ex, "Settings file is damaged; defaults are used and the file is kept as settings.json.bad");
-                File.Copy(path, path + ".bad", overwrite: true);
+                KeepDamaged(path);
                 _cached = new AppSettings();
             }
 
             return _cached;
+        }
+    }
+
+    /// <summary>
+    /// The text of the file, or null when it cannot be read: a backup program or an antivirus had it open just when the app
+    /// started, and the app did not start. The first time it waits a little.
+    /// </summary>
+    private string? ReadText(string path)
+    {
+        for (var attempt = _unread is null ? 0 : 5; ; attempt++)
+        {
+            try
+            {
+                return File.ReadAllText(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 5)
+                {
+                    if (_unread is null) _logger.LogWarning(ex, "The settings cannot be read now: defaults are used until they can");
+                    return null;
+                }
+
+                Thread.Sleep(100);
+            }
+        }
+    }
+
+    private void KeepDamaged(string path)
+    {
+        try
+        {
+            File.Copy(path, path + ".bad", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "The damaged settings file could not be kept");
         }
     }
 

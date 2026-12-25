@@ -80,6 +80,19 @@ public sealed record CameraInfo(
 {
     public static CameraInfo Empty { get; } = new(null, null, null, null, null, null, null);
 
+    /// <summary>
+    /// A shutter speed as cameras write it: 1/250 for the fast ones, 0.6 for the slow ones that are not one part of a second.
+    /// Everything under a second was written as 1/x: 0.8 s became "1/1 s" and 0.6 s "1/2 s".
+    /// </summary>
+    public static string? DescribeExposure(double seconds, IFormatProvider? culture)
+    {
+        if (!(seconds > 0) || double.IsInfinity(seconds)) return null;
+        var parts = Math.Round(1 / seconds);
+        return seconds < 0.25 || seconds < 1 && Math.Abs(parts * seconds - 1) < 0.02
+            ? string.Create(culture, $"1/{parts:0} s")
+            : string.Create(culture, $"{seconds:0.#} s");
+    }
+
     public string? DisplayName
     {
         get

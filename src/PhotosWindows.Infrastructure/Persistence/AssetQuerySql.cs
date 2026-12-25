@@ -11,8 +11,9 @@ internal sealed class AssetQuerySql
     private readonly List<string> _where = [];
     private int _paramIndex;
 
-    private AssetQuerySql(DateTime utcNow)
+    private AssetQuerySql(DateTime utcNow, TimeZoneInfo zone)
     {
+        Zone = zone;
         UtcNow = utcNow;
     }
 
@@ -20,13 +21,16 @@ internal sealed class AssetQuerySql
     public string Joins { get; private set; } = string.Empty;
     public DateTime UtcNow { get; }
 
+    /// <summary>Where the user is: the days of a rule are theirs, also for what is stored in UTC.</summary>
+    private TimeZoneInfo Zone { get; }
+
     public string WhereClause => _where.Count == 0 ? string.Empty : "WHERE " + string.Join(" AND ", _where);
 
     public static readonly TimeSpan RecentlyAddedWindow = TimeSpan.FromDays(30);
 
-    public static AssetQuerySql Build(AssetQuery query, DateTime utcNow)
+    public static AssetQuerySql Build(AssetQuery query, DateTime utcNow, TimeZoneInfo zone)
     {
-        var b = new AssetQuerySql(utcNow);
+        var b = new AssetQuerySql(utcNow, zone);
         b.AddScope(query.Scope);
 
         if (query.MediaType is { } type) b._where.Add($"a.media_type = {b.Param((int)type)}");
@@ -173,12 +177,12 @@ internal sealed class AssetQuerySql
                 case SmartOperator.InLastDays:
                     var days = int.Parse(v, CultureInfo.InvariantCulture);
                     var cutoff = UtcNow.AddDays(-days);
-                    return $"{column} >= {Param(utcColumn ? DbFormat.Utc(cutoff) : DbFormat.Local(cutoff.ToLocalTime()))}";
+                    return $"{column} >= {Param(utcColumn ? DbFormat.Utc(cutoff) : DbFormat.Local(TimeZoneInfo.ConvertTimeFromUtc(cutoff, Zone)))}";
                 case SmartOperator.Before:
                 case SmartOperator.After:
                     var date = DateTime.ParseExact(v, "yyyy-MM-dd", CultureInfo.InvariantCulture);
                     var bound = rule.Operator == SmartOperator.Before ? date : date.AddDays(1);
-                    var text = utcColumn ? DbFormat.Utc(DateTime.SpecifyKind(bound, DateTimeKind.Utc)) : DbFormat.Local(bound);
+                    var text = utcColumn ? DbFormat.Utc(StartOfDay(bound)) : DbFormat.Local(bound);
                     return rule.Operator == SmartOperator.Before ? $"{column} < {Param(text)}" : $"{column} >= {Param(text)}";
                 default:
                     throw Unsupported(rule);
@@ -223,6 +227,13 @@ internal sealed class AssetQuerySql
             SmartField.ImportDate => Date("a.imported_utc", utcColumn: true),
             _ => throw Unsupported(rule),
         };
+    }
+
+    /// <summary>When a day of the user begins. The hour of midnight is missing the night the clocks go forward in some places.</summary>
+    private DateTime StartOfDay(DateTime day)
+    {
+        while (Zone.IsInvalidTime(day)) day = day.AddMinutes(30);
+        return TimeZoneInfo.ConvertTimeToUtc(day, Zone);
     }
 
     private static bool ParseBool(string v) => v.Equals("true", StringComparison.OrdinalIgnoreCase) || v == "1" || v.Equals("yes", StringComparison.OrdinalIgnoreCase);

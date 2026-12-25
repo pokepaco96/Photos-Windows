@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotosWindows.App.Services;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
 
 namespace PhotosWindows.App.ViewModels;
@@ -19,15 +20,22 @@ public sealed partial class WelcomeViewModel(LibraryManager libraries, Navigatio
     [ObservableProperty] public partial bool HasRecent { get; set; }
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
+    private readonly LatestLoad _load = new();
+
     public void Load()
     {
+        var ct = _load.Start();
         Recent.Clear();
-        foreach (var path in libraries.GetRecentLibraries())
-        {
-            Recent.Add(new RecentLibrary(path, System.IO.Path.GetFileNameWithoutExtension(path), Directory.Exists(path)));
-        }
-
+        foreach (var path in libraries.GetRecentLibraries()) Recent.Add(new RecentLibrary(path, System.IO.Path.GetFileNameWithoutExtension(path), IsAvailable: true));
         HasRecent = Recent.Count > 0;
+        foreach (var recent in Recent.ToList()) CheckAsync(recent, ct).Forget();
+    }
+
+    /// <summary>Apart, and without the window waiting: asking for a folder of a PC that is off takes many seconds.</summary>
+    private async Task CheckAsync(RecentLibrary recent, CancellationToken ct)
+    {
+        if (await Task.Run(() => Directory.Exists(recent.Path), CancellationToken.None) || ct.IsCancellationRequested) return;
+        if (Recent.IndexOf(recent) is >= 0 and var at) Recent[at] = recent with { IsAvailable = false };
     }
 
     [RelayCommand]
@@ -76,11 +84,7 @@ public sealed partial class WelcomeViewModel(LibraryManager libraries, Navigatio
             navigation.ToLibrary(LibraryNavigation.AllPhotos);
             navigation.ClearHistory();
         }
-        catch (LibraryOpenException ex)
-        {
-            await dialogs.ShowMessageAsync(Loc.Get("Library_Unavailable"), ErrorText.For(ex));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is LibraryOpenException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Data.Common.DbException)
         {
             await dialogs.ShowErrorAsync(Loc.Get("Library_Unavailable"), ex);
         }

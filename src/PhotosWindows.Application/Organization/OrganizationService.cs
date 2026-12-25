@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;
 
@@ -15,7 +16,10 @@ public sealed record DeletionPlan(IReadOnlyList<long> AssetIds, IReadOnlyList<Pl
     public int KeptReferencedFiles => Files.Count(f => !f.WillDelete);
 }
 
-public sealed record DeletionResult(int AssetsRemoved, int FilesDeleted, IReadOnlyList<string> Errors);
+/// <summary>A file that stays on the disk although its photo is no longer in the library.</summary>
+public sealed record DeletionError(string Path, Exception Cause);
+
+public sealed record DeletionResult(int AssetsRemoved, int FilesDeleted, IReadOnlyList<DeletionError> Errors);
 
 /// <summary>
 /// Albums, keywords, favourites, hidden items and the deletion lifecycle:
@@ -52,6 +56,9 @@ public sealed class OrganizationService
     public event EventHandler? LibraryContentChanged;
 
     private void Changed() => LibraryContentChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>For what changes the catalogue elsewhere: the grids, the memories and the counts are made again.</summary>
+    public void NotifyChanged() => Changed();
 
     /// <summary>Tells everybody about a change already made and remembers how to take it back.</summary>
     private void Done(LibraryInfo library, UndoableKind kind, IReadOnlyList<long> changed, Func<CancellationToken, Task<int>> revert)
@@ -114,6 +121,7 @@ public sealed class OrganizationService
     {
         ArgumentNullException.ThrowIfNull(plan);
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         var assets = await _assets.GetManyAsync(plan.AssetIds, ct).ConfigureAwait(false);
         var trashed = assets.Where(a => a.IsInTrash).ToList();
         if (trashed.Count != assets.Count)
@@ -122,7 +130,7 @@ public sealed class OrganizationService
         }
 
         var removedFiles = await _assets.RemoveFromCatalogAsync(trashed.Select(a => a.Id).ToList(), ct).ConfigureAwait(false);
-        var errors = new List<string>();
+        var errors = new List<DeletionError>();
         var deleted = 0;
         // Looked up by asset: searching the whole plan for every file was quadratic when emptying a big trash.
         var plannedByAsset = plan.Files.Where(p => p.WillDelete).ToLookup(p => p.AssetId);
@@ -133,7 +141,7 @@ public sealed class OrganizationService
             // Defence in depth: managed deletions must stay inside the library's originals folder.
             if (file.StorageMode == StorageMode.Managed && !Common.PathSafety.IsUnder(path, library.OriginalsPath))
             {
-                errors.Add($"Skipped (outside the library): {path}");
+                errors.Add(new DeletionError(path, new InvalidOperationException("Outside the library.").Because(UserError.OutsideLibrary)));
                 continue;
             }
 
@@ -147,7 +155,7 @@ public sealed class OrganizationService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
             {
-                errors.Add($"{path}: {ex.Message}");
+                errors.Add(new DeletionError(path, ex));
                 _logger.LogWarning(ex, "Could not delete a file during permanent deletion");
             }
         }

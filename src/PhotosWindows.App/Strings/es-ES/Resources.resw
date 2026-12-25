@@ -155,9 +155,8 @@
   <data name="Empty_SmartTitle" xml:space="preserve"><value>Sin coincidencias</value></data>
   <data name="Empty_TrashMessage" xml:space="preserve"><value>Los elementos eliminados permanecen aquí hasta que los elimines definitivamente.</value></data>
   <data name="Empty_TrashTitle" xml:space="preserve"><value>Eliminados recientemente está vacío</value></data>
-  <data name="Error_AccessDenied" xml:space="preserve"><value>Windows denegó el acceso al archivo o la carpeta.</value></data>
-  <data name="Error_Io" xml:space="preserve"><value>Falló una operación de archivo: {0}</value></data>
-  <data name="Error_NotFound" xml:space="preserve"><value>No se encontró el archivo o la carpeta. Puede que se haya movido o que la unidad esté desconectada.</value></data>
+  <data name="UserError_AccessDenied" xml:space="preserve"><value>Windows denegó el acceso al archivo o la carpeta.</value></data>
+  <data name="UserError_NotFound" xml:space="preserve"><value>No se encontró el archivo o la carpeta. Puede que se haya movido o que la unidad esté desconectada.</value></data>
   <data name="Error_Unexpected" xml:space="preserve"><value>Algo salió mal</value></data>
   <data name="Export_Activity" xml:space="preserve"><value>Exportar</value></data>
   <data name="Export_ChooseFolder" xml:space="preserve"><value>Elegir carpeta…</value></data>
@@ -835,11 +834,11 @@
   <data name="Settings_SwitchBusyMessage" xml:space="preserve"><value>Esta biblioteca tiene una importación u otra tarea en marcha. Espera a que termine o cancélala antes de cambiar de biblioteca.</value></data>
   <data name="Devices_Kept_diskfull" xml:space="preserve"><value>conservado en el dispositivo (disco lleno)</value></data>
   <data name="Error_NoSpace" xml:space="preserve"><value>No hay espacio suficiente en el disco de destino: hacen falta {0} y hay {1} libres.</value></data>
-  <data name="Error_DiskFull" xml:space="preserve"><value>El disco de destino se ha llenado. Libera espacio y continúa: lo que ya se guardó está completo.</value></data>
-  <data name="Error_Catalog" xml:space="preserve"><value>No se pudo leer o guardar el catálogo de la biblioteca. Comprueba que el disco sigue conectado.</value></data>
+  <data name="UserError_DiskFull" xml:space="preserve"><value>El disco de destino se ha llenado. Libera espacio y continúa: lo que ya se guardó está completo.</value></data>
+  <data name="UserError_Catalog" xml:space="preserve"><value>No se pudo leer o guardar el catálogo de la biblioteca. Comprueba que el disco sigue conectado.</value></data>
   <data name="LibraryError_NotFound" xml:space="preserve"><value>No se encontró la carpeta de la biblioteca. Si está en un disco externo, conéctalo e inténtalo de nuevo.</value></data>
   <data name="LibraryError_NotALibrary" xml:space="preserve"><value>Esta carpeta no es una biblioteca de Photos Windows (falta library.json).</value></data>
-  <data name="LibraryError_CatalogMissing" xml:space="preserve"><value>Falta el catálogo de la biblioteca (catalog.db). Restáuralo desde una copia en Configuración › Copias de seguridad.</value></data>
+  <data name="LibraryError_CatalogMissing" xml:space="preserve"><value>Falta el catálogo de la biblioteca (catalog.db). Restáuralo desde una copia en Ajustes › Copia de seguridad.</value></data>
   <data name="LibraryError_NewerVersion" xml:space="preserve"><value>Esta biblioteca se usó con una versión más reciente de Photos Windows. Actualiza la aplicación para abrirla.</value></data>
   <data name="LibraryError_Damaged" xml:space="preserve"><value>No se pudo leer el catálogo de la biblioteca. Puede estar dañado: restáuralo desde una copia.</value></data>
   <data name="LibraryError_AccessDenied" xml:space="preserve"><value>Windows denegó el acceso a la carpeta de la biblioteca.</value></data>
@@ -1026,4 +1025,63 @@
   <data name="Edit_Turned" xml:space="preserve"><value>Giro</value></data>
   <data name="Tile_Live" xml:space="preserve"><value>Foto con movimiento</value></data>
   <data name="Selection_None" xml:space="preserve"><value>Nada seleccionado</value></data>
+  <data name="Devices_Kept_intrash" xml:space="preserve"><value>conservado en el dispositivo (su copia en la biblioteca está en Eliminados recientemente)</value></data>
+  <data name="ImportMessage_SidecarAlone" xml:space="preserve"><value>Su foto o vídeo no está al lado.</value></data>
+  <data name="ImportMessage_PhotoNotImported" xml:space="preserve"><value>Su foto no se importó.</value></data>
+  <data name="ImportMessage_NotAvailable" xml:space="preserve"><value>El archivo ya no está disponible: se movió o se eliminó, o la unidad se desconectó.</value></data>
+  <data name="ImportMessage_Empty" xml:space="preserve"><value>El archivo está vacío.</value></data>
+  <data name="ImportMessage_Unsupported" xml:space="preserve"><value>El contenido del archivo no es el que dice su nombre, o el formato no es compatible.</value></data>
+  <data name="ImportMessage_AlreadyHere" xml:space="preserve"><value>Este archivo ya está en la biblioteca.</value></data>
+  <data name="ImportMessage_Identical" xml:space="preserve"><value>Ya hay un archivo idéntico en la biblioteca.</value></data>
+  <data name="ImportMessage_IdenticalInTrash" xml:space="preserve"><value>Hay un archivo idéntico en Eliminados recientemente. Puedes restaurarlo desde ahí.</value></data>
+  <data name="ImportMessage_AccessDenied" xml:space="preserve"><value>Windows no permite leer este archivo.</value></data>
+  <data name="ImportMessage_InUse" xml:space="preserve"><value>Otro programa está usando este archivo.</value></data>
+  <data name="Error_Other" xml:space="preserve"><value>Ocurrió algo inesperado ({0}). Los detalles están en el registro: Ajustes › Abrir carpeta de registros.</value></data>
+  <data name="Error_CannotStart" xml:space="preserve"><value>Photos Windows no pudo iniciarse.
+
+{0}
+
+Los detalles están en:
+{1}</value></data>
+  <data name="Activity_Busy" xml:space="preserve"><value>«{0}» sigue en marcha. Espera a que termine o cancélala, y vuelve a intentarlo.</value></data>
+  <data name="Activity_CancelledShort" xml:space="preserve"><value>Cancelado</value></data>
+  <data name="Backup_VerifyFailedTitle" xml:space="preserve"><value>No se pudo comprobar la copia</value></data>
+  <data name="Settings_CacheFailed" xml:space="preserve"><value>La caché de miniaturas no ha cambiado</value></data>
+  <data name="Verify_Unreadable" xml:space="preserve"><value>No se pudieron leer {0} archivos para compararlos: puede que otro programa los tenga abiertos.</value></data>
+  <data name="Smart_Field" xml:space="preserve"><value>Campo</value></data>
+  <data name="Smart_Operator" xml:space="preserve"><value>Condición</value></data>
+  <data name="UserError_BackupInsideLibrary" xml:space="preserve"><value>La copia no puede guardarse dentro de los originales de la propia biblioteca. Elige otra carpeta.</value></data>
+  <data name="UserError_BackupInvalid" xml:space="preserve"><value>Esta carpeta no es una copia completa, o le faltan archivos o están dañados. Compruébala para ver cuáles.</value></data>
+  <data name="UserError_BackupNotVerified" xml:space="preserve"><value>Los archivos se copiaron, pero al leerlos de nuevo alguno no era igual, así que la copia no se ha dado por buena. Inténtalo otra vez, en otro disco si se repite.</value></data>
+  <data name="UserError_BackupOfAnotherLibrary" xml:space="preserve"><value>Esta copia es de otra biblioteca.</value></data>
+  <data name="UserError_BackupUnfinished" xml:space="preserve"><value>Esta copia quedó sin terminar: reanúdala.</value></data>
+  <data name="UserError_BackupNameTaken" xml:space="preserve"><value>El destino ya tiene una copia con el mismo nombre. Espera un segundo y vuelve a intentarlo.</value></data>
+  <data name="UserError_ExportInsideLibrary" xml:space="preserve"><value>Elige una carpeta que esté fuera de la biblioteca para exportar.</value></data>
+  <data name="UserError_PhotoGone" xml:space="preserve"><value>Este elemento ya no está en la biblioteca.</value></data>
+  <data name="UserError_OriginalMissing" xml:space="preserve"><value>El archivo original no está disponible: se ha movido o eliminado, o su unidad está desconectada.</value></data>
+  <data name="UserError_OutsideLibrary" xml:space="preserve"><value>no se ha eliminado porque está fuera de la biblioteca.</value></data>
+  <data name="UserError_ImportRunning" xml:space="preserve"><value>Ya hay una importación en marcha. Espera a que termine o cancélala.</value></data>
+  <data name="UserError_CacheInsideOriginals" xml:space="preserve"><value>La caché no puede estar dentro de la carpeta de los originales. Elige otra carpeta.</value></data>
+  <data name="UserError_ModelDamaged" xml:space="preserve"><value>El archivo no es el modelo esperado (su suma de comprobación es distinta) y se ha descartado. Vuelve a intentarlo.</value></data>
+  <data name="UserError_ModelMissing" xml:space="preserve"><value>Los modelos de rostros no están instalados. Instálalos en Ajustes › Personas.</value></data>
+  <data name="UserError_PictureNoDecoder" xml:space="preserve"><value>No se puede abrir esta foto: Windows no tiene descodificador para su formato, o el archivo está dañado. HEIC necesita «Extensiones de imagen HEIF»; AVIF, «AV1 Video Extension», y RAW, «Raw Image Extension», todas de Microsoft Store.</value></data>
+  <data name="UserError_PictureNoHevcDecoder" xml:space="preserve"><value>Esta foto HEIC usa compresión HEVC y Windows no tiene descodificador para ella. Instala «Extensiones de vídeo HEVC» desde Microsoft Store, junto con «Extensiones de imagen HEIF».</value></data>
+  <data name="UserError_PictureTooLarge" xml:space="preserve"><value>Esta imagen es demasiado grande para abrirla con seguridad.</value></data>
+  <data name="UserError_PictureDamaged" xml:space="preserve"><value>No se pudo leer esta foto. Puede que el archivo esté dañado.</value></data>
+  <data name="UserError_PictureNoMemory" xml:space="preserve"><value>No hay memoria suficiente para esta foto ahora. Cierra otros programas y vuelve a intentarlo.</value></data>
+  <data name="UserError_Cancelled" xml:space="preserve"><value>Cancelado.</value></data>
+  <data name="UserError_Disconnected" xml:space="preserve"><value>El disco, o el equipo que comparte la carpeta, ha dejado de responder. Conéctalo y vuelve a intentarlo.</value></data>
+  <data name="UserError_InUse" xml:space="preserve"><value>Otro programa está usando el archivo. Ciérralo y vuelve a intentarlo.</value></data>
+  <data name="UserError_NoNetwork" xml:space="preserve"><value>No se pudo conectar con el servidor. Comprueba la conexión a Internet y vuelve a intentarlo.</value></data>
+  <data name="BackupProblem_Missing" xml:space="preserve"><value>Falta: {0}</value></data>
+  <data name="BackupProblem_SizeDiffers" xml:space="preserve"><value>Tamaño distinto: {0}</value></data>
+  <data name="BackupProblem_ContentDiffers" xml:space="preserve"><value>Contenido distinto: {0}</value></data>
+  <data name="BackupProblem_Unreadable" xml:space="preserve"><value>No se pudo leer: {0}</value></data>
+  <data name="BackupProblem_NotInManifest" xml:space="preserve"><value>No forma parte de la copia: {0}</value></data>
+  <data name="BackupProblem_UnsafePath" xml:space="preserve"><value>Ruta fuera de la copia: {0}</value></data>
+  <data name="BackupProblem_ManifestMissing" xml:space="preserve"><value>No es una copia completa: falta {0}</value></data>
+  <data name="BackupProblem_ManifestDamaged" xml:space="preserve"><value>La lista de archivos de la copia está dañada: {0}</value></data>
+  <data name="BackupProblem_NotComplete" xml:space="preserve"><value>La copia no se terminó.</value></data>
+  <data name="BackupProblem_NoCatalog" xml:space="preserve"><value>La copia no incluye el catálogo.</value></data>
+  <data name="BackupProblem_NewerVersion" xml:space="preserve"><value>Se hizo con una versión más reciente de Photos Windows.</value></data>
 </root>

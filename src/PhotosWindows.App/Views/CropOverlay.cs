@@ -90,31 +90,16 @@ public sealed partial class CropOverlay : Canvas
 
     private static Thumb NewHandle() => new() { Width = HandleSize, Height = HandleSize, Background = new SolidColorBrush(Colors.White), CornerRadius = new CornerRadius(HandleSize / 2) };
 
+    /// <summary>Moves a corner, keeping the chosen aspect ratio.</summary>
     private NormalizedRect Resize(NormalizedRect r, int corner, double dx, double dy)
     {
-        double left = r.X, top = r.Y, right = r.X + r.Width, bottom = r.Y + r.Height;
-        if (corner is 0 or 3) left += dx; else right += dx;
-        if (corner is 0 or 1) top += dy; else bottom += dy;
-        const double min = 0.05;
-        left = Math.Clamp(left, 0, right - min);
-        right = Math.Clamp(right, left + min, 1);
-        top = Math.Clamp(top, 0, bottom - min);
-        bottom = Math.Clamp(bottom, top + min, 1);
-        var result = new NormalizedRect(left, top, right - left, bottom - top);
-
-        // Keep the chosen aspect ratio while resizing.
+        double? ratio = null;
         if (_vm?.SelectedAspect is { } aspect && _vm.OrientedAspect(_vm.Current, false) is { } imageAspect)
         {
-            var ratio = aspect.Key == "original" ? _vm.OrientedAspect(_vm.Current, true) : aspect.Ratio;
-            if (ratio is { } target)
-            {
-                var height = result.Width * imageAspect / target;
-                var y = corner is 0 or 1 ? bottom - height : top;
-                result = new NormalizedRect(result.X, Math.Max(0, y), result.Width, Math.Min(height, 1)).Clamp();
-            }
+            ratio = (aspect.Key == "original" ? _vm.OrientedAspect(_vm.Current, true) : aspect.Ratio) / imageAspect;
         }
 
-        return result;
+        return CropGeometry.MoveCorner(r, corner, dx, dy, ratio);
     }
 
     private void Update(Func<NormalizedRect, NormalizedRect> change, bool keepSize)

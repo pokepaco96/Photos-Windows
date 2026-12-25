@@ -101,6 +101,20 @@ public sealed partial class LocalizedTextTests
         Assert.Empty(Sources("*.cs").SelectMany(s => WrittenInCode().Matches(s.Text).Select(m => $"{s.File}: {m.Value}")));
     }
 
+    /// <summary>The services say these things in English; the app looks for their text by name.</summary>
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("es-ES")]
+    public void Everything_the_services_say_has_a_text(string language)
+    {
+        static IEnumerable<string> Constants(Type type) => type.GetFields().Where(f => f.IsLiteral).Select(f => f.Name);
+        var wanted = Enum.GetNames<PhotosWindows.Application.Common.UserError>().Select(n => "UserError_" + n)
+            .Concat(Enum.GetNames<PhotosWindows.Application.Library.LibraryOpenError>().Select(n => "LibraryError_" + n))
+            .Concat(Constants(typeof(PhotosWindows.Application.Import.ImportMessages)).Select(n => "ImportMessage_" + n))
+            .Concat(Constants(typeof(PhotosWindows.Application.Backup.BackupProblems)).Select(n => "BackupProblem_" + n));
+        Assert.Empty(wanted.Except(Resources(language).Keys));
+    }
+
     [Fact]
     public void Both_languages_have_the_same_texts_and_every_one_used_in_the_code_exists()
     {

@@ -17,7 +17,10 @@ public sealed record VerificationReport(
     int CheckedFiles,
     TimeSpan Duration)
 {
-    public bool IsHealthy => CatalogProblems.Count == 0 && MissingFiles.Count == 0 && ChangedFiles.Count == 0 && OrphanManagedFiles.Count == 0 && PartialFiles.Count == 0;
+    /// <summary>Their content could not be compared: another program has them open, or Windows does not allow reading them.</summary>
+    public IReadOnlyList<AssetFile> UnreadableFiles { get; init; } = [];
+
+    public bool IsHealthy => UnreadableFiles.Count == 0 && CatalogProblems.Count == 0 && MissingFiles.Count == 0 && ChangedFiles.Count == 0 && OrphanManagedFiles.Count == 0 && PartialFiles.Count == 0;
 }
 
 public sealed record VerificationProgress(int Done, int Total);
@@ -69,6 +72,7 @@ public sealed class LibraryMaintenanceService
         var missing = new List<AssetFile>();
         var reappeared = new List<AssetFile>();
         var changed = new List<AssetFile>();
+        var unreadable = new List<AssetFile>();
         var managedKnown = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
         // Written together at the end: with a drive disconnected there are thousands, and one transaction each took half a
@@ -94,9 +98,17 @@ public sealed class LibraryMaintenanceService
                 reappeared.Add(file);
             }
 
-            var sizeChanged = info.Length != file.SizeBytes;
-            var hashChanged = verifyContentHashes && !string.Equals(await FileHashing.Sha256Async(path, ct).ConfigureAwait(false), file.Sha256, StringComparison.OrdinalIgnoreCase);
-            if (sizeChanged || hashChanged) changed.Add(file);
+            try
+            {
+                if (info.Length != file.SizeBytes
+                    || verifyContentHashes && !string.Equals(await FileHashing.Sha256Async(path, ct).ConfigureAwait(false), file.Sha256, StringComparison.OrdinalIgnoreCase)) changed.Add(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // One file in use ended the whole check, after an hour of reading.
+                _logger.LogWarning(ex, "An original could not be read to compare it");
+                unreadable.Add(file);
+            }
         }
 
         await _assets.UpdateFileAvailabilityAsync(nowMissing, false, _clock.UtcNow, ct).ConfigureAwait(false);
@@ -115,7 +127,7 @@ public sealed class LibraryMaintenanceService
             }
         }
 
-        var report = new VerificationReport(problems, missing, reappeared, changed, orphans, partials, files.Count, DateTime.UtcNow - started);
+        var report = new VerificationReport(problems, missing, reappeared, changed, orphans, partials, files.Count, DateTime.UtcNow - started) { UnreadableFiles = unreadable };
         _logger.LogInformation("Verification: {Checked} files, {Missing} missing, {Changed} changed, {Orphans} orphan copies, {Partials} partial copies, {Problems} catalog problems",
             files.Count, missing.Count, changed.Count, orphans.Count, partials.Count, problems.Count);
         return report;
@@ -129,8 +141,15 @@ public sealed class LibraryMaintenanceService
         var removed = 0;
         foreach (var f in report.PartialFiles.Where(f => PathSafety.IsUnder(f, library.OriginalsPath) && f.EndsWith(PathSafety.PartialSuffix, StringComparison.OrdinalIgnoreCase)))
         {
-            File.Delete(f);
-            removed++;
+            try
+            {
+                File.Delete(f);
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogInformation(ex, "An unfinished copy stays: it is in use");
+            }
         }
 
         return removed;

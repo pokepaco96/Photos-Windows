@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 
 namespace PhotosWindows.MachineLearning;
 
@@ -83,7 +84,7 @@ public sealed class FaceModelManager : IFaceModelManager, IDisposable
                     while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                     {
                         written += read;
-                        if (written > model.SizeBytes) throw new InvalidDataException($"The download of {model.FileName} is larger than expected.");
+                        if (written > model.SizeBytes) throw new InvalidDataException($"The download of {model.FileName} is larger than expected.").Because(UserError.ModelDamaged);
                         await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                         progress?.Report((done + written, total));
                     }
@@ -164,7 +165,7 @@ public sealed class FaceModelManager : IFaceModelManager, IDisposable
         var hash = HashFile(partial);
         if (hash != model.Sha256 || new FileInfo(partial).Length != model.SizeBytes)
         {
-            throw new InvalidDataException($"{model.FileName} does not match the expected checksum; it was discarded.");
+            throw new InvalidDataException($"{model.FileName} does not match the expected checksum; it was discarded.").Because(UserError.ModelDamaged);
         }
 
         var target = Path.Combine(_folder, model.FileName);

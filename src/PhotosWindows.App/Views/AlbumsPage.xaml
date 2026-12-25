@@ -32,7 +32,7 @@
                         <StackPanel.ContextFlyout>
                             <MenuFlyout>
                                 <MenuFlyoutItem x:Uid="Common_RenameMenu" AutomationProperties.AutomationId="Common_RenameMenu" Text="Rename…" Click="OnRename" Tag="{x:Bind}" />
-                                <MenuFlyoutItem x:Uid="Albums_EditRules" AutomationProperties.AutomationId="Albums_EditRules" Text="Edit rules…" Click="OnEditRules" Tag="{x:Bind}" />
+                                <MenuFlyoutItem x:Uid="Albums_EditRules" AutomationProperties.AutomationId="Albums_EditRules" Text="Edit rules…" Click="OnEditRules" Tag="{x:Bind}" Visibility="{x:Bind conv:Bind.Visible(IsSmart)}" />
                                 <MenuFlyoutItem x:Uid="Albums_MoveMenu" AutomationProperties.AutomationId="Albums_MoveMenu" Text="Move to folder…" Click="OnMove" Tag="{x:Bind}" />
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutItem x:Uid="Common_DeleteMenu" AutomationProperties.AutomationId="Common_DeleteMenu" Text="Delete" Click="OnDelete" Tag="{x:Bind}" />

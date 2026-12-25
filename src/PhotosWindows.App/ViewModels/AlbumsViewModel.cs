@@ -44,6 +44,9 @@ public sealed partial class AlbumCardViewModel : ObservableObject
     public string Glyph { get; }
     public bool IsFolder => Folder is not null;
 
+    /// <summary>Only a smart album has rules to edit.</summary>
+    public bool IsSmart => Album?.Kind == AlbumKind.Smart;
+
     public LazyPicture Cover { get; }
 }
 
@@ -205,6 +208,7 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
     {
         if (card is null) return;
         var combo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 300 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(combo, Loc.Format("Albums_MoveTitle", card.Name));
         combo.Items.Add(new ComboBoxItem { Content = Loc.Get("Albums_TopLevel"), Tag = null });
         foreach (var f in _folders.Where(f => card.Folder?.Id != f.Id)) combo.Items.Add(new ComboBoxItem { Content = f.Name, Tag = f.Id });
         combo.SelectedIndex = 0;
@@ -255,6 +259,7 @@ public sealed class SmartAlbumEditor(Album? existing)
     private readonly TextBox _name = new() { Header = Loc.Get("Smart_Name"), Text = existing?.Name ?? Loc.Get("Smart_DefaultName") };
     private readonly ComboBox _match = new() { Header = Loc.Get("Smart_Match"), Items = { Loc.Get("Smart_MatchAll"), Loc.Get("Smart_MatchAny") }, SelectedIndex = existing?.SmartDefinition?.Match == SmartMatch.Any ? 1 : 0 };
     private readonly StackPanel _rows = new() { Spacing = 6 };
+    private int _nextRow;
     private readonly InfoBar _problem = new() { IsClosable = false, Severity = InfoBarSeverity.Error };
 
     public string Name => _name.Text.Trim();
@@ -313,12 +318,13 @@ public sealed class SmartAlbumEditor(Album? existing)
         var value = new TextBox { Width = 170, PlaceholderText = Loc.Get("Smart_Value") };
         var remove = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, VerticalAlignment = VerticalAlignment.Stretch };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, Loc.Get("Smart_RemoveRule"));
-        var index = _rows.Children.Count;
+        var index = _nextRow++; // never the one of a row that was removed
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(field, $"Smart_Field_{index}");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(op, $"Smart_Op_{index}");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(value, $"Smart_Value_{index}");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(remove, $"Smart_Remove_{index}");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(field, Loc.Get("Smart_Match"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(field, Loc.Get("Smart_Field"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(op, Loc.Get("Smart_Operator"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(value, Loc.Get("Smart_Value"));
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { field, op, value, remove } };
 

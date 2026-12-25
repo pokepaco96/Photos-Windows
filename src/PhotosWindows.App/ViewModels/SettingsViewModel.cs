@@ -25,7 +25,10 @@ public sealed partial class SettingsViewModel(
     IAppPaths paths,
     PeopleCoordinator people,
     ISettingsStore settings,
-    PhotosWindows.Application.Import.ImportService import) : ObservableObject
+    PhotosWindows.Application.Import.ImportService import,
+    OriginalsBackupService originals,
+    PhotosWindows.Application.Devices.PhoneImportCoordinator phone,
+    PhotosWindows.Application.Organization.OrganizationService organization) : ObservableObject
 {
     /// <summary>The orders offered, in the order they are listed.</summary>
     private static readonly AssetSort[] Orders = [AssetSort.CaptureDateDescending, AssetSort.CaptureDateAscending, AssetSort.ImportDateDescending, AssetSort.FileNameAscending];
@@ -130,7 +133,7 @@ public sealed partial class SettingsViewModel(
     [RelayCommand]
     private async Task SwitchLibraryAsync()
     {
-        if (activity.IsBusy || import.IsRunning)
+        if (activity.IsBusy || import.IsRunning || originals.IsRunning || phone.IsRunning)
         {
             // An import or a backup is using this library: it is finished or cancelled first.
             await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Get("Settings_SwitchBusyMessage"));
@@ -157,16 +160,26 @@ public sealed partial class SettingsViewModel(
     {
         var folder = await window.PickFolderAsync();
         if (folder is null) return;
-        await libraries.SetCacheLocationAsync(folder, CancellationToken.None);
+        await ChangeAsync("Settings_CacheFailed", () => libraries.SetCacheLocationAsync(folder, CancellationToken.None));
+    }
+
+    /// <summary>A change that may fail for reasons the user can put right (no permission, disk full, a wrong folder): it says which.</summary>
+    private async Task ChangeAsync(string failedTitle, Func<Task> change)
+    {
+        try
+        {
+            await change();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Data.Common.DbException)
+        {
+            await dialogs.ShowErrorAsync(Loc.Get(failedTitle), ex);
+        }
+
         await LoadAsync();
     }
 
     [RelayCommand]
-    private async Task ResetCacheLocationAsync()
-    {
-        await libraries.SetCacheLocationAsync(null, CancellationToken.None);
-        await LoadAsync();
-    }
+    private Task ResetCacheLocationAsync() => ChangeAsync("Settings_CacheFailed", () => libraries.SetCacheLocationAsync(null, CancellationToken.None));
 
     private async Task LoadPeopleAsync()
     {
@@ -248,8 +261,7 @@ public sealed partial class SettingsViewModel(
     private async Task ClearCacheAsync()
     {
         if (!await dialogs.ConfirmAsync(Loc.Get("Settings_ClearCache"), Loc.Get("Settings_ClearCacheMessage"), Loc.Get("Settings_ClearCache"))) return;
-        await libraries.ClearCacheAsync(CancellationToken.None);
-        await LoadAsync();
+        await ChangeAsync("Settings_CacheFailed", () => libraries.ClearCacheAsync(CancellationToken.None));
     }
 
     [RelayCommand]
@@ -285,7 +297,7 @@ public sealed partial class SettingsViewModel(
         if (result is null) return;
         await dialogs.ShowMessageAsync(Loc.Get("Backup_VerifyTitle"), result.IsValid
             ? Loc.Format("Backup_Valid", result.Manifest!.CreatedUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), result.Manifest.AssetCount, result.Manifest.Files.Count)
-            : Loc.Get("Backup_Invalid") + Environment.NewLine + string.Join(Environment.NewLine, result.Problems.Take(8)));
+            : Loc.Get("Backup_Invalid") + Environment.NewLine + string.Join(Environment.NewLine, result.Problems.Take(8).Select(ErrorText.ForBackup)));
     }
 
     [RelayCommand]
@@ -337,22 +349,22 @@ public sealed partial class SettingsViewModel(
             var p = new InlineProgress<VerificationProgress>(v => progress.Report(new ActivityProgress((double)v.Done / Math.Max(1, v.Total), Loc.Format("Verify_Progress", v.Done, v.Total))));
             var report = await maintenance.VerifyAsync(hashes, p, ct);
             _lastReport = report;
-            var summary = report.IsHealthy
-                ? Loc.Format("Verify_Healthy", report.CheckedFiles)
-                : Loc.Format("Verify_Problems", report.CheckedFiles, report.MissingFiles.Count, report.ChangedFiles.Count, report.OrphanManagedFiles.Count, report.PartialFiles.Count, report.CatalogProblems.Count);
-            return new ActivityOutcome(summary, report.IsHealthy ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+            return new ActivityOutcome(Summary(report), report.IsHealthy ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         });
         if (_lastReport is { } r)
         {
-            VerificationSummary = r.IsHealthy
-                ? Loc.Format("Verify_Healthy", r.CheckedFiles)
-                : Loc.Format("Verify_Problems", r.CheckedFiles, r.MissingFiles.Count, r.ChangedFiles.Count, r.OrphanManagedFiles.Count, r.PartialFiles.Count, r.CatalogProblems.Count);
+            VerificationSummary = Summary(r);
             HasMissing = r.MissingFiles.Count > 0;
             HasOrphans = r.OrphanManagedFiles.Count > 0;
             HasChanged = r.ChangedFiles.Count > 0;
             HasPartials = r.PartialFiles.Count > 0;
         }
     }
+
+    private static string Summary(VerificationReport r) => r.IsHealthy
+        ? Loc.Format("Verify_Healthy", r.CheckedFiles)
+        : Loc.Format("Verify_Problems", r.CheckedFiles, r.MissingFiles.Count, r.ChangedFiles.Count, r.OrphanManagedFiles.Count, r.PartialFiles.Count, r.CatalogProblems.Count)
+            + (r.UnreadableFiles.Count > 0 ? " " + Loc.Format("Verify_Unreadable", r.UnreadableFiles.Count) : string.Empty);
 
     [RelayCommand]
     private async Task RelinkAsync()
@@ -369,7 +381,9 @@ public sealed partial class SettingsViewModel(
             finished = true;
             return new ActivityOutcome(Loc.Format("Verify_Relinked", relinked, missing.Count), relinked > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         });
-        if (finished) await VerifyLibraryAsync();
+        if (!finished) return;
+        organization.NotifyChanged(); // the photos that are back are shown again
+        await VerifyLibraryAsync();
     }
 
     /// <summary>Originals edited with another program: read them again and make their thumbnails again.</summary>
@@ -387,6 +401,7 @@ public sealed partial class SettingsViewModel(
             return new ActivityOutcome(Loc.Format("Verify_Refreshed", refreshed, changed.Count), refreshed == changed.Count ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         });
         if (!finished) return;
+        organization.NotifyChanged();
         await VerifyLibraryAsync();
     }
 
@@ -395,19 +410,29 @@ public sealed partial class SettingsViewModel(
     {
         if (_lastReport is null) return;
         var report = _lastReport;
+        var left = true;
         await activity.RunAsync(Loc.Get("Verify_Adopt"), async (_, ct) =>
         {
             var result = await maintenance.AdoptOrphansAsync(report, null, ct);
-            return new ActivityOutcome(Loc.Format("Import_Summary", result.NewAssetIds.Count, result.Duplicates, result.Skipped, result.Failed), InfoBarSeverity.Success);
+            left = result.Failed > 0 || result.Status != ImportJobStatus.Completed;
+            return new ActivityOutcome(Loc.Format("Import_Summary", result.NewAssetIds.Count, result.Duplicates, result.Skipped, result.Failed), left ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         });
-        HasOrphans = false;
+        organization.NotifyChanged();
+        if (!left) HasOrphans = false; // it also went away when nothing had been added, and there was no way to try again
     }
 
     [RelayCommand]
     private async Task CleanPartialsAsync()
     {
-        if (_lastReport is null) return;
-        var removed = maintenance.CleanPartialFiles(_lastReport);
+        if (_lastReport is not { } report) return;
+        if (activity.IsBusy || import.IsRunning || phone.IsRunning)
+        {
+            // An import is writing copies that are not finished yet: one of those in the report could be in use again.
+            await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Get("Import_AlreadyRunning"));
+            return;
+        }
+
+        var removed = await Task.Run(() => maintenance.CleanPartialFiles(report));
         HasPartials = false;
         await dialogs.ShowMessageAsync(Loc.Get("Verify_CleanPartials"), Loc.Format("Verify_PartialsRemoved", removed));
     }

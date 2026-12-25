@@ -167,7 +167,7 @@ public sealed class AssetRepository : IAssetRepository
     public Task<IReadOnlyList<AssetSummary>> QueryAsync(AssetQuery query, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<AssetSummary>>(async c =>
         {
-            var sql = AssetQuerySql.Build(query, _clock.UtcNow);
+            var sql = AssetQuerySql.Build(query, _clock.UtcNow, _clock.LocalZone);
             var limit = query.Limit is { } l ? $" LIMIT {Math.Max(0, l)}" : string.Empty;
             var text = $"SELECT {SummaryColumns} FROM assets a {sql.Joins} {sql.WhereClause} {AssetQuerySql.OrderBy(query.Sort, sql.Joins.Length > 0)}{limit}";
             // Read by position instead of through Dapper: this is the grid's query and returns one row per photo.
@@ -211,14 +211,14 @@ public sealed class AssetRepository : IAssetRepository
     public Task<int> CountAsync(AssetQuery query, CancellationToken cancellationToken) =>
         _db.ReadAsync(async c =>
         {
-            var sql = AssetQuerySql.Build(query, _clock.UtcNow);
+            var sql = AssetQuerySql.Build(query, _clock.UtcNow, _clock.LocalZone);
             return (int)await c.ExecuteScalarAsync<long>($"SELECT count(*) FROM assets a {sql.Joins} {sql.WhereClause}", sql.Parameters).ConfigureAwait(false);
         }, cancellationToken);
 
     public Task<IReadOnlyList<GeoPoint>> QueryGeoPointsAsync(AssetQuery query, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<GeoPoint>>(async c =>
         {
-            var sql = AssetQuerySql.Build(query with { HasLocation = true }, _clock.UtcNow);
+            var sql = AssetQuerySql.Build(query with { HasLocation = true }, _clock.UtcNow, _clock.LocalZone);
             var limit = query.Limit is { } l ? $" LIMIT {Math.Max(0, l)}" : string.Empty;
             var text = $"SELECT a.id, a.latitude, a.longitude, a.capture_local FROM assets a {sql.Joins} {sql.WhereClause} {AssetQuerySql.OrderBy(query.Sort, sql.Joins.Length > 0)}{limit}";
             var rows = await c.QueryAsync<GeoRow>(new CommandDefinition(text, sql.Parameters, cancellationToken: cancellationToken)).ConfigureAwait(false);
@@ -262,9 +262,11 @@ public sealed class AssetRepository : IAssetRepository
             (await c.QuerySingleOrDefaultAsync<FileRow>("SELECT * FROM asset_files WHERE stored_path_key = @key", new { key = DbFormat.PathKey(storedPath) }).ConfigureAwait(false))?.ToFile(),
             cancellationToken);
 
-    public Task<IReadOnlyList<AssetFile>> FindFilesByHashAsync(string sha256, CancellationToken cancellationToken) =>
-        _db.ReadAsync<IReadOnlyList<AssetFile>>(async c =>
-            (await c.QueryAsync<FileRow>("SELECT * FROM asset_files WHERE sha256 = @sha256", new { sha256 }).ConfigureAwait(false)).Select(r => r.ToFile()).ToList(),
+    public Task<IReadOnlyList<(AssetFile File, bool InTrash)>> FindFilesByHashAsync(string sha256, CancellationToken cancellationToken) =>
+        _db.ReadAsync<IReadOnlyList<(AssetFile, bool)>>(async c =>
+            (await c.QueryAsync<FileRow, long, (AssetFile, bool)>(
+                "SELECT f.*, a.deleted_utc IS NOT NULL AS in_trash FROM asset_files f JOIN assets a ON a.id = f.asset_id WHERE f.sha256 = @sha256 ORDER BY in_trash, f.id",
+                (f, inTrash) => (f.ToFile(), inTrash != 0), new { sha256 }, splitOn: "in_trash").ConfigureAwait(false)).ToList(),
             cancellationToken);
 
     public Task<IReadOnlyList<long>> SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken cancellationToken) =>
@@ -378,21 +380,33 @@ public sealed class AssetRepository : IAssetRepository
         _db.WriteAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @pending WHERE thumb_state <> @pending", new { pending = (int)ThumbnailState.Pending }, t), cancellationToken);
 
     public Task<int> CountPendingThumbnailsAsync(CancellationToken cancellationToken) =>
-        _db.ReadAsync(async c => (int)await c.ExecuteScalarAsync<long>("SELECT count(*) FROM assets WHERE thumb_state = 0 AND deleted_utc IS NULL").ConfigureAwait(false), cancellationToken);
+        _db.ReadAsync(async c => (int)await c.ExecuteScalarAsync<long>("SELECT count(*) FROM assets WHERE thumb_state = 0 AND deleted_utc IS NULL AND original_available = 1").ConfigureAwait(false), cancellationToken);
 
     public Task SetPerceptualHashAsync(long id, ulong hash, CancellationToken cancellationToken) =>
         _db.WriteTogetherAsync((c, t) => c.ExecuteAsync("UPDATE assets SET phash = @h WHERE id = @id", new { id, h = unchecked((long)hash) }, t), cancellationToken);
 
     public Task<IReadOnlyList<long>> GetIdsWithThumbnailStateAsync(ThumbnailState state, int limit, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<long>>(async c =>
-            (await c.QueryAsync<long>("SELECT id FROM assets WHERE thumb_state = @s AND deleted_utc IS NULL ORDER BY capture_local DESC LIMIT @limit", new { s = (int)state, limit }).ConfigureAwait(false)).ToList(),
+            (await c.QueryAsync<long>("SELECT id FROM assets WHERE thumb_state = @s AND deleted_utc IS NULL AND original_available = 1 ORDER BY capture_local DESC LIMIT @limit", new { s = (int)state, limit }).ConfigureAwait(false)).ToList(),
             cancellationToken);
 
     public Task<IReadOnlyList<(long Id, ulong Hash)>> GetPerceptualHashesAsync(CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<(long, ulong)>>(async c =>
-            (await c.QueryAsync<(long Id, long Hash)>("SELECT id, phash FROM assets WHERE phash IS NOT NULL AND deleted_utc IS NULL").ConfigureAwait(false))
-            .Select(r => (r.Id, unchecked((ulong)r.Hash))).ToList(),
-            cancellationToken);
+        {
+            // By position, like the grid: one small row per photo of the library.
+            await using var command = c.CreateCommand();
+            command.CommandText = "SELECT id, phash FROM assets WHERE phash IS NOT NULL AND deleted_utc IS NULL";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            var result = new List<(long, ulong)>();
+            var statement = reader.Handle!;
+            while (reader.Read())
+            {
+                if ((result.Count & 0x3FFF) == 0) cancellationToken.ThrowIfCancellationRequested();
+                result.Add((raw.sqlite3_column_int64(statement, 0), unchecked((ulong)raw.sqlite3_column_int64(statement, 1))));
+            }
+
+            return result;
+        }, cancellationToken);
 
     public Task<IReadOnlyList<long>> GetPhotosWithoutPerceptualHashAsync(int limit, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<long>>(async c =>
@@ -483,14 +497,15 @@ public sealed class AssetRepository : IAssetRepository
     public Task<IReadOnlyList<IReadOnlyList<long>>> GetExactDuplicateGroupsAsync(CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<IReadOnlyList<long>>>(async c =>
         {
+            // The repeated hashes come from their index alone; only the files that have one of them are looked up (looking
+            // up the photo of every file took thirty times as long). Which of them are in the library is decided after.
             var rows = await c.QueryAsync<(string Sha, long AssetId)>("""
-                SELECT f.sha256, f.asset_id FROM asset_files f JOIN assets a ON a.id = f.asset_id
+                SELECT f.sha256, f.asset_id FROM asset_files f CROSS JOIN assets a ON a.id = f.asset_id
                 WHERE f.role = 0 AND a.deleted_utc IS NULL AND f.sha256 IN (
-                    SELECT f2.sha256 FROM asset_files f2 JOIN assets a2 ON a2.id = f2.asset_id
-                    WHERE f2.role = 0 AND a2.deleted_utc IS NULL GROUP BY f2.sha256 HAVING count(DISTINCT f2.asset_id) > 1)
+                    SELECT sha256 FROM asset_files WHERE sha256 IS NOT NULL GROUP BY sha256 HAVING count(*) > 1)
                 ORDER BY f.sha256, f.asset_id
                 """).ConfigureAwait(false);
-            return rows.GroupBy(r => r.Sha).Select(g => (IReadOnlyList<long>)g.Select(x => x.AssetId).Distinct().ToList()).ToList();
+            return rows.GroupBy(r => r.Sha).Select(g => (IReadOnlyList<long>)g.Select(x => x.AssetId).Distinct().ToList()).Where(g => g.Count > 1).ToList();
         }, cancellationToken);
 
     public Task<LibraryStatistics> GetStatisticsAsync(CancellationToken cancellationToken) =>

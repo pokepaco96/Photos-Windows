@@ -31,6 +31,8 @@ public sealed record PhoneItemOutcome(DeviceMediaItem Item, PhoneItemStatus Stat
 {
     /// <summary>A managed file with the same SHA-256 exists, was re-read from disk and matched.</summary>
     public bool Verified { get; init; }
+    /// <summary>The only copy in the library is in Recently deleted, so it is never deleted from the device.</summary>
+    public bool InTrash { get; init; }
     /// <summary>The bytes received do not look like what the name says (e.g. a JPEG under an .HEIC name): the device converted it.</summary>
     public bool FormatMismatch { get; init; }
     public bool DeletedFromDevice { get; init; }
@@ -102,6 +104,11 @@ public sealed class PhoneImportCoordinator
         return all.Where(i => keys.Contains(i.CaptureKey)).OrderBy(i => i.FolderId, StringComparer.Ordinal).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    private readonly WorkUnderWay _work = new();
+
+    /// <summary>Photos are being copied from a device.</summary>
+    public bool IsRunning => _work.Any;
+
     public async Task<PhoneImportResult> ImportAsync(
         IPortableDeviceSession session,
         IReadOnlyCollection<DeviceMediaItem> selection,
@@ -115,6 +122,7 @@ public sealed class PhoneImportCoordinator
         ArgumentNullException.ThrowIfNull(session);
         var library = _context.RequireCurrent();
         using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
+        using var work = _work.Begin();
         var items = WithCompanions(selection, allDeviceItems);
         var delete = mode == PhoneImportMode.DeleteAfterVerifiedCopy;
         if (delete)
@@ -212,10 +220,11 @@ public sealed class PhoneImportCoordinator
                 foreach (var (objectId, file) in received)
                 {
                     progress?.Report(new PhoneImportProgress("verify", verifiedCount++, items.Count, file.Item.Name));
-                    var (verified, isNew) = await VerifyAsync(library, file.Sha256, newAssets).ConfigureAwait(false);
+                    var (verified, isNew, inTrash) = await VerifyAsync(library, file.Sha256, newAssets).ConfigureAwait(false);
                     outcomes[objectId] = new PhoneItemOutcome(file.Item, !verified ? PhoneItemStatus.Failed : isNew ? PhoneItemStatus.Imported : PhoneItemStatus.AlreadyInLibrary)
                     {
                         Verified = verified,
+                        InTrash = inTrash,
                         FormatMismatch = file.FormatMismatch,
                         Sha256 = file.Sha256,
                     };
@@ -387,18 +396,18 @@ public sealed class PhoneImportCoordinator
         }
     }
 
-    private async Task<(bool Verified, bool IsNew)> VerifyAsync(LibraryInfo library, string sha256, IReadOnlySet<long> newAssets)
+    private async Task<(bool Verified, bool IsNew, bool InTrash)> VerifyAsync(LibraryInfo library, string sha256, IReadOnlySet<long> newAssets)
     {
         var files = await _assets.FindFilesByHashAsync(sha256, CancellationToken.None).ConfigureAwait(false);
-        foreach (var file in files.Where(f => f.StorageMode == StorageMode.Managed))
+        foreach (var (file, inTrash) in files.Where(f => f.File.StorageMode == StorageMode.Managed))
         {
             var path = library.Resolve(file);
             if (!File.Exists(path)) continue;
             // Re-read the stored file: the catalog row alone is not proof that the bytes are safely on disk.
-            if (await FileHashing.Sha256Async(path, CancellationToken.None).ConfigureAwait(false) == sha256) return (true, newAssets.Contains(file.AssetId));
+            if (await FileHashing.Sha256Async(path, CancellationToken.None).ConfigureAwait(false) == sha256) return (true, newAssets.Contains(file.AssetId), inTrash);
         }
 
-        return (false, false);
+        return (false, false, false);
     }
 
     /// <summary>Returns true when the device was lost while deleting.</summary>
@@ -425,6 +434,12 @@ public sealed class PhoneImportCoordinator
             if (parts.Any(p => !outcomes[p.ObjectId].Verified))
             {
                 Keep("incomplete-capture"); // e.g. the photo is safe but its Live Photo clip is not: keep both
+                continue;
+            }
+
+            if (parts.Any(p => outcomes[p.ObjectId].InTrash))
+            {
+                Keep("in-trash"); // the library is going to delete its copy: the one on the device would have been the last
                 continue;
             }
 

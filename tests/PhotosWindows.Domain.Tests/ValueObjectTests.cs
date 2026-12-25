@@ -4,6 +4,25 @@ namespace PhotosWindows.Domain.Tests;
 
 public class ValueObjectTests
 {
+    [Theory]
+    [InlineData(0.8, "0.8 s")]
+    [InlineData(0.6, "0.6 s")]
+    [InlineData(0.5, "1/2 s")]
+    [InlineData(0.4, "0.4 s")]
+    [InlineData(1 / 3.0, "1/3 s")]
+    [InlineData(0.3, "0.3 s")]
+    [InlineData(0.125, "1/8 s")]
+    [InlineData(0.0166667, "1/60 s")]
+    [InlineData(0.00025, "1/4000 s")]
+    [InlineData(1, "1 s")]
+    [InlineData(1.3, "1.3 s")]
+    [InlineData(30, "30 s")]
+    [InlineData(0, null)]
+    [InlineData(double.NaN, null)]
+    [InlineData(double.PositiveInfinity, null)]
+    public void A_shutter_speed_is_written_as_cameras_do(double seconds, string? expected) =>
+        Assert.Equal(expected, CameraInfo.DescribeExposure(seconds, System.Globalization.CultureInfo.InvariantCulture));
+
     [Fact]
     public void GeoLocation_rejects_invalid_and_placeholder_coordinates()
     {
@@ -71,6 +90,7 @@ public class ValueObjectTests
     [InlineData(SmartField.Favorite, SmartOperator.Is, "maybe", false)]
     [InlineData(SmartField.MediaType, SmartOperator.Is, "video", true)]
     [InlineData(SmartField.MediaType, SmartOperator.Is, "gif", false)]
+    [InlineData(SmartField.MediaType, SmartOperator.Is, "7", false)]
     [InlineData(SmartField.Keyword, SmartOperator.Contains, "beach", true)]
     [InlineData(SmartField.Keyword, SmartOperator.Contains, "  ", false)]
     public void Smart_rule_values_are_validated(SmartField field, SmartOperator op, string value, bool valid) =>

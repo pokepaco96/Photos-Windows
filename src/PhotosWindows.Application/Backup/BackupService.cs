@@ -82,7 +82,7 @@ public sealed class BackupService
         var destination = Path.GetFullPath(destinationFolder);
         if (includeManagedOriginals && PathSafety.IsUnder(destination, library.OriginalsPath))
         {
-            throw new ArgumentException("A backup cannot be stored inside the originals folder.", nameof(destinationFolder));
+            throw new ArgumentException("A backup cannot be stored inside the originals folder.", nameof(destinationFolder)).Because(UserError.BackupInsideLibrary);
         }
 
         var originals = includeManagedOriginals && Directory.Exists(library.OriginalsPath)
@@ -162,7 +162,7 @@ public sealed class BackupService
             var verification = await VerifyAsync(workDir, progress, ct).ConfigureAwait(false);
             if (!verification.IsValid)
             {
-                throw new IOException("The backup could not be verified: " + string.Join("; ", verification.Problems.Take(3)));
+                throw new IOException("The backup could not be verified: " + string.Join("; ", verification.Problems.Take(3))).Because(UserError.BackupNotVerified);
             }
 
             File.Delete(Path.Combine(workDir, PartialMark));
@@ -237,7 +237,7 @@ public sealed class BackupService
         var manifestPath = Path.Combine(backupFolder, BackupManifest.FileName);
         if (!File.Exists(manifestPath))
         {
-            return new BackupVerification(false, null, ["backup.json is missing: this is not a complete backup."]);
+            return new BackupVerification(false, null, [BackupProblems.ManifestMissing + BackupManifest.FileName]);
         }
 
         BackupManifest? manifest;
@@ -247,15 +247,16 @@ public sealed class BackupService
         }
         catch (JsonException ex)
         {
-            return new BackupVerification(false, null, ["backup.json is damaged: " + ex.Message]);
+            _logger.LogWarning(ex, "The manifest of a backup could not be read");
+            return new BackupVerification(false, null, [BackupProblems.ManifestDamaged + BackupManifest.FileName]);
         }
 
         if (manifest is null || manifest.Format != BackupManifest.FormatName)
         {
-            return new BackupVerification(false, null, ["backup.json does not describe a Photos Windows backup."]);
+            return new BackupVerification(false, null, [BackupProblems.ManifestDamaged + BackupManifest.FileName]);
         }
 
-        if (manifest.Files.All(f => f.Path != LibraryManager.DatabaseFileName)) problems.Add("The catalog is not listed in the backup.");
+        if (manifest.Files.All(f => f.Path != LibraryManager.DatabaseFileName)) problems.Add(BackupProblems.NoCatalog);
         var done = 0;
         foreach (var entry in manifest.Files)
         {
@@ -264,26 +265,32 @@ public sealed class BackupService
             var full = Path.GetFullPath(Path.Combine(backupFolder, entry.Path));
             if (!PathSafety.IsUnder(full, backupFolder))
             {
-                problems.Add($"Invalid path in manifest: {entry.Path}");
+                problems.Add(BackupProblems.UnsafePath + entry.Path);
                 continue;
             }
 
             if (!File.Exists(full))
             {
-                problems.Add($"Missing: {entry.Path}");
+                problems.Add(BackupProblems.Missing + entry.Path);
                 continue;
             }
 
-            if (new FileInfo(full).Length != entry.Size || !string.Equals(await FileHashing.Sha256Async(full, ct).ConfigureAwait(false), entry.Sha256, StringComparison.OrdinalIgnoreCase))
+            try
             {
-                problems.Add($"Checksum mismatch: {entry.Path}");
+                if (new FileInfo(full).Length != entry.Size) problems.Add(BackupProblems.SizeDiffers + entry.Path);
+                else if (!string.Equals(await FileHashing.Sha256Async(full, ct).ConfigureAwait(false), entry.Sha256, StringComparison.OrdinalIgnoreCase)) problems.Add(BackupProblems.ContentDiffers + entry.Path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "A file of the backup could not be read");
+                problems.Add(BackupProblems.Unreadable + entry.Path);
             }
         }
 
         progress?.Report(new BackupProgress("verify", done, manifest.Files.Count));
         if (manifest.SchemaVersion > _catalog.CurrentSchemaVersion)
         {
-            problems.Add("The backup was made by a newer version of Photos Windows.");
+            problems.Add(BackupProblems.NewerVersion);
         }
 
         return new BackupVerification(problems.Count == 0, manifest, problems);
@@ -300,15 +307,17 @@ public sealed class BackupService
     public async Task<LibraryInfo> RestoreAsNewLibraryAsync(string backupFolder, string targetParentFolder, IProgress<BackupProgress>? progress, CancellationToken ct)
     {
         var verification = await VerifyAsync(backupFolder, progress, ct).ConfigureAwait(false);
-        if (!verification.IsValid) throw new InvalidOperationException("The backup is not valid: " + string.Join("; ", verification.Problems.Take(3)));
+        if (!verification.IsValid) throw new InvalidOperationException("The backup is not valid: " + string.Join("; ", verification.Problems.Take(3))).Because(UserError.BackupInvalid);
         var manifest = verification.Manifest!;
 
         var name = PathSafety.SanitizeFileName(manifest.LibraryName + " (restored)");
         var root = Path.Combine(targetParentFolder, name + LibraryManager.LibraryExtension);
-        for (var i = 2; Directory.Exists(root); i++) root = Path.Combine(targetParentFolder, $"{name} {i}{LibraryManager.LibraryExtension}");
+        for (var i = 2; Directory.Exists(root) || !IsFree(root + PartialSuffix); i++) root = Path.Combine(targetParentFolder, $"{name} {i}{LibraryManager.LibraryExtension}");
         var work = root + PartialSuffix;
         DiskSpace.Ensure(_volumes, targetParentFolder, manifest.Files.Sum(f => f.Size));
         Directory.CreateDirectory(work);
+        // Says that the folder is of a restore, and that it goes on: Windows closes it if the app ends.
+        var mark = new FileStream(Path.Combine(work, RestoreMark), FileMode.Create, FileAccess.Write, FileShare.None);
         try
         {
             var done = 0;
@@ -317,23 +326,50 @@ public sealed class BackupService
                 ct.ThrowIfCancellationRequested();
                 progress?.Report(new BackupProgress("restore", done++, manifest.Files.Count));
                 var target = Path.GetFullPath(Path.Combine(work, entry.Path));
-                if (!PathSafety.IsUnder(target, work)) throw new InvalidOperationException("Invalid path in backup manifest.");
+                if (!PathSafety.IsUnder(target, work)) throw new InvalidOperationException("Invalid path in backup manifest.").Because(UserError.BackupInvalid);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 var hash = await FileHashing.CopyWithHashAsync(Path.Combine(backupFolder, entry.Path), target, ct).ConfigureAwait(false);
-                if (!string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase)) throw new IOException($"Checksum mismatch while restoring {entry.Path}.");
+                if (!string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase)) throw new IOException($"Checksum mismatch while restoring {entry.Path}.").Because(UserError.BackupInvalid);
             }
 
             var libraryManifest = await LibraryManager.ReadManifestAsync(work, ct).ConfigureAwait(false);
             await LibraryManager.WriteManifestAsync(work, libraryManifest with { Name = libraryManifest.Name + " (restored)", Id = Guid.NewGuid(), CachePath = null }, ct).ConfigureAwait(false);
+            await mark.DisposeAsync().ConfigureAwait(false);
+            File.Delete(mark.Name);
             Directory.Move(work, root);
         }
         catch
         {
+            await mark.DisposeAsync().ConfigureAwait(false);
             if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
             throw;
         }
 
         return await _libraries.OpenAsync(root, ct).ConfigureAwait(false);
+    }
+
+    private const string RestoreMark = "restoring.tmp";
+
+    /// <summary>
+    /// Whether a restore can work in this folder. What an interrupted one left (the power went off) is deleted: those are only
+    /// copies of the backup, and they take as much as the library. Anything else is left alone.
+    /// </summary>
+    private bool IsFree(string work)
+    {
+        if (!Directory.Exists(work)) return true;
+        var mark = Path.Combine(work, RestoreMark);
+        if (!File.Exists(mark)) return false;
+        try
+        {
+            File.Delete(mark); // fails while another restore is working there
+            Directory.Delete(work, recursive: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogInformation(ex, "The folder of another restore is in use");
+            return false;
+        }
     }
 
     /// <summary>
@@ -347,10 +383,10 @@ public sealed class BackupService
     {
         var library = _context.RequireCurrent();
         var verification = await VerifyAsync(backupFolder, progress, ct).ConfigureAwait(false);
-        if (!verification.IsValid) throw new InvalidOperationException("The backup is not valid: " + string.Join("; ", verification.Problems.Take(3)));
+        if (!verification.IsValid) throw new InvalidOperationException("The backup is not valid: " + string.Join("; ", verification.Problems.Take(3))).Because(UserError.BackupInvalid);
         if (verification.Manifest!.LibraryId != library.Id)
         {
-            throw new InvalidOperationException("This backup belongs to a different library. Restore it as a new library instead.");
+            throw new InvalidOperationException("This backup belongs to a different library. Restore it as a new library instead.").Because(UserError.BackupOfAnotherLibrary);
         }
 
         // Unique: restoring twice within the same second failed because the name was taken.

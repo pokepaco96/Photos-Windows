@@ -57,8 +57,9 @@ public sealed partial class UndoNotice : ObservableObject
     [RelayCommand]
     private void Close()
     {
-        _hide?.Cancel();
         IsOpen = false;
+        IsHeld = false; // closed with the pointer on it: the next notices would have stayed for ever
+        _hide?.Cancel();
     }
 
     private void Show(string text, bool canUndo)

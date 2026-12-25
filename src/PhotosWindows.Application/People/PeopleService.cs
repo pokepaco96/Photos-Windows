@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Domain;
 
@@ -87,7 +88,7 @@ public sealed class PeopleService
     /// </summary>
     public async Task<FaceAnalysisResult> AnalyzeAsync(IReadOnlyCollection<long>? onlyAssets, IProgress<FaceAnalysisProgress>? progress, CancellationToken cancellationToken)
     {
-        if (!ModelsReady) throw new InvalidOperationException("The face models are not installed.");
+        if (!ModelsReady) throw new InvalidOperationException("The face models are not installed.").Because(UserError.ModelMissing);
         if (!await IsEnabledAsync(cancellationToken).ConfigureAwait(false)) throw new InvalidOperationException("People is not enabled for this library.");
 
         var library = _context.RequireCurrent();
@@ -117,6 +118,7 @@ public sealed class PeopleService
         }
 
         await RegroupAsync(CancellationToken.None).ConfigureAwait(false);
+        await CleanCropsAsync(library).ConfigureAwait(false);
         _logger.LogInformation("Face analysis {Outcome}: {Done}/{Total} photo(s), {Faces} face(s), {Failed} failed.",
             cancelled ? "cancelled" : "finished", done, todo.Count, faces, failed);
         Changed?.Invoke(this, EventArgs.Empty);
@@ -127,15 +129,20 @@ public sealed class PeopleService
     /// <summary>Returns the number of faces found, or -1 when the photo could not be analysed.</summary>
     private async Task<int> AnalyzeOneAsync(LibraryInfo library, long assetId, string version, CancellationToken cancellationToken)
     {
+        var file = await _assets.GetOriginalFileAsync(assetId, cancellationToken).ConfigureAwait(false);
+        if (file is null) return -1;
+        var path = library.Resolve(file);
+        if (!File.Exists(path))
+        {
+            // Not the fault of the photo: with its disk away, all of them were marked as failed and never looked at again.
+            await _assets.UpdateFileAvailabilityAsync(file.Id, false, _clock.UtcNow, CancellationToken.None).ConfigureAwait(false);
+            return -1;
+        }
+
         try
         {
-            var asset = await _assets.GetAsync(assetId, cancellationToken).ConfigureAwait(false);
-            var file = await _assets.GetOriginalFileAsync(assetId, cancellationToken).ConfigureAwait(false);
-            if (asset is null || file is null) return -1;
-            var family = MediaFormats.FromExtension(file.StoredPath)?.Family ?? FormatFamily.Unknown;
-            Task<RasterImage> decoding;
-            using (HeavyDecodeGate.Use(DecodePriority.Background)) decoding = _renderer.DecodeOrientedAsync(library.Resolve(file), family, AnalysisLongSide, cancellationToken);
-            var image = await decoding.ConfigureAwait(false);
+            var family = MediaFormats.FromExtension(path)?.Family ?? FormatFamily.Unknown;
+            var image = await DecodeAsync(path, family, cancellationToken).ConfigureAwait(false);
             var detections = await _detector!.DetectAsync(image, cancellationToken).ConfigureAwait(false);
             var stored = new List<NewFace>(detections.Count);
             foreach (var detection in detections)
@@ -153,6 +160,21 @@ public sealed class PeopleService
             _logger.LogWarning("Face analysis failed for asset {AssetId}: {Error}.", assetId, ex.GetType().Name);
             await _people.SaveAnalysisAsync(assetId, version, FaceAnalysisState.Failed, [], _clock.UtcNow, CancellationToken.None).ConfigureAwait(false);
             return -1;
+        }
+    }
+
+    private async Task<RasterImage> DecodeAsync(string path, FormatFamily family, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Task<RasterImage> decoding;
+            using (HeavyDecodeGate.Use(DecodePriority.Background)) decoding = _renderer.DecodeOrientedAsync(path, family, AnalysisLongSide, cancellationToken);
+            return await decoding.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or MediaDecodeException))
+        {
+            // Whatever a codec throws is about this photo: the others go on.
+            throw new MediaDecodeException("The photo could not be read.", ex);
         }
     }
 
@@ -199,23 +221,20 @@ public sealed class PeopleService
     /// <summary>Deletes the group with its faces and descriptors; photos are kept.</summary>
     public async Task DeletePersonAsync(long personId, CancellationToken cancellationToken)
     {
-        var faces = await _people.GetFacesOfPersonAsync(personId, cancellationToken).ConfigureAwait(false);
+        var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         await _people.DeletePersonAsync(personId, cancellationToken).ConfigureAwait(false);
-        DeleteFaceThumbnails(faces.Select(f => f.Id));
+        await CleanCropsAsync(library).ConfigureAwait(false);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Excludes photos from People: their faces and descriptors are deleted and they are not analysed again.</summary>
     public async Task ExcludeAsync(IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken)
     {
-        var faceIds = new List<long>();
-        foreach (var assetId in assetIds)
-        {
-            faceIds.AddRange((await _people.GetFacesOfAssetAsync(assetId, cancellationToken).ConfigureAwait(false)).Select(f => f.Id));
-        }
-
+        var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         await _people.ExcludeAssetsAsync(assetIds, _clock.UtcNow, cancellationToken).ConfigureAwait(false);
-        DeleteFaceThumbnails(faceIds);
+        await CleanCropsAsync(library).ConfigureAwait(false);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -232,10 +251,11 @@ public sealed class PeopleService
     /// </summary>
     public async Task DeleteAllDataAsync(CancellationToken cancellationToken)
     {
+        var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         await _people.DeleteAllAsync(cancellationToken).ConfigureAwait(false);
         await _people.SetSettingAsync(EnabledKey, null, cancellationToken).ConfigureAwait(false);
-        var folder = FaceThumbnailFolder();
-        if (folder is not null && Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        await CleanCropsAsync(library).ConfigureAwait(false);
         _logger.LogInformation("All face data of the library was deleted.");
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -243,31 +263,34 @@ public sealed class PeopleService
     /// <summary>A square crop around the face, cached in the library's (disposable) cache folder.</summary>
     public async Task<string?> GetFaceThumbnailAsync(long faceId, CancellationToken cancellationToken)
     {
-        var folder = FaceThumbnailFolder();
-        if (folder is null) return null;
-        var path = Path.Combine(folder, $"{faceId}.jpg");
+        if (_context.Current is not { } library) return null;
+        using var pin = _context.Pin(library);
+        if (await _people.GetFaceAsync(faceId, cancellationToken).ConfigureAwait(false) is not { } face) return null;
+        if (await _assets.GetAsync(face.AssetId, cancellationToken).ConfigureAwait(false) is not { } photo) return null;
+        var path = CropPath(library, photo.Uid, face.Box);
         if (File.Exists(path)) return path;
 
+        // Unique: the same face can be asked for from two places at once.
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         await _thumbnailGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (File.Exists(path)) return path;
-            var face = await _people.GetFaceAsync(faceId, cancellationToken).ConfigureAwait(false);
-            if (face is null) return null;
             var file = await _assets.GetOriginalFileAsync(face.AssetId, cancellationToken).ConfigureAwait(false);
             if (file is null) return null;
             var family = MediaFormats.FromExtension(file.StoredPath)?.Family ?? FormatFamily.Unknown;
-            var image = await _renderer.DecodeOrientedAsync(_context.RequireCurrent().Resolve(file), family, 1024, cancellationToken).ConfigureAwait(false);
+            var image = await _renderer.DecodeOrientedAsync(library.Resolve(file), family, 1024, cancellationToken).ConfigureAwait(false);
             var crop = CropSquare(image, face.Box, margin: 0.35f);
             var rendered = await _renderer.RenderAsync(crop, EditRecipe.Identity, FaceThumbnailSize, EncodeOptions.ThumbnailJpeg, cancellationToken).ConfigureAwait(false);
-            Directory.CreateDirectory(folder);
-            var temp = path + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllBytesAsync(temp, rendered.Encoded, cancellationToken).ConfigureAwait(false);
             File.Move(temp, path, overwrite: true);
             return path;
         }
         catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException)
         {
+            DeleteFile(temp);
+            if (File.Exists(path)) return path; // the other one was quicker, and somebody has it open already
             _logger.LogWarning("Face thumbnail failed for face {FaceId}: {Error}.", faceId, ex.GetType().Name);
             return null;
         }
@@ -283,7 +306,8 @@ public sealed class PeopleService
         var cx = (box.X + box.Width / 2) * image.Width;
         var cy = (box.Y + box.Height / 2) * image.Height;
         var side = Math.Max(box.Width * image.Width, box.Height * image.Height) * (1 + 2 * margin);
-        side = Math.Clamp(side, 8, Math.Min(image.Width, image.Height));
+        var most = Math.Min(image.Width, image.Height);
+        side = Math.Clamp(side, Math.Min(8, most), most);
         var x = (int)Math.Clamp(Math.Round(cx - side / 2), 0, image.Width - side);
         var y = (int)Math.Clamp(Math.Round(cy - side / 2), 0, image.Height - side);
         var size = (int)side;
@@ -296,23 +320,61 @@ public sealed class PeopleService
         return new RasterImage(size, size, pixels);
     }
 
-    private string? FaceThumbnailFolder() => _context.Current is { } library ? Path.Combine(library.CachePath, "faces") : null;
+    /// <summary>
+    /// Named after the photo and the place in it, not after the number of the face: SQLite gives the numbers of deleted faces
+    /// again, and a new face then showed the picture of an old one.
+    /// </summary>
+    private static string CropPath(LibraryInfo library, Guid photo, FaceBox box) => Path.Combine(library.FacesPath, photo.ToString("N"),
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{box.X * 10_000:0}_{box.Y * 10_000:0}_{box.Width * 10_000:0}_{box.Height * 10_000:0}.jpg"));
 
-    private void DeleteFaceThumbnails(IEnumerable<long> faceIds)
+    /// <summary>
+    /// Deletes the pictures of faces that are not in the catalogue any more, whatever took them out of it. One in use is tried
+    /// again for a moment: they are the last thing left of a face the user asked to forget.
+    /// </summary>
+    private async Task CleanCropsAsync(LibraryInfo library)
     {
-        var folder = FaceThumbnailFolder();
-        if (folder is null) return;
-        foreach (var id in faceIds)
+        if (!Directory.Exists(library.FacesPath)) return;
+        var wanted = (await _people.GetFacePlacesAsync(CancellationToken.None).ConfigureAwait(false)).Select(f => CropPath(library, f.Photo, f.Box)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (var attempt = 0; ; attempt++)
         {
-            var path = Path.Combine(folder, $"{id}.jpg");
+            var left = Directory.EnumerateFiles(library.FacesPath, "*", SearchOption.AllDirectories).ToList().Count(f => !wanted.Contains(f) && !DeleteFile(f));
+            if (left == 0) break;
+            if (attempt == 10)
+            {
+                _logger.LogWarning("{Count} face picture(s) in use could not be deleted now.", left);
+                break;
+            }
+
+            await Task.Delay(200).ConfigureAwait(false);
+        }
+
+        foreach (var folder in Directory.EnumerateDirectories(library.FacesPath).Append(library.FacesPath).ToList())
+        {
             try
             {
-                if (File.Exists(path)) File.Delete(path);
+                if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.LogWarning("Could not delete a face thumbnail: {Error}.", ex.GetType().Name);
+                _logger.LogDebug("An empty folder of faces stays: {Error}.", ex.GetType().Name);
             }
+        }
+    }
+
+    private static bool DeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

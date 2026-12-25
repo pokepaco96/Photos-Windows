@@ -18,6 +18,7 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
     private readonly LogLevel _minimum;
     private readonly BlockingCollection<string> _queue = new(4096);
     private readonly Thread _writer;
+    private int _closed;
 
     public RollingFileLoggerProvider(string folder, LogLevel minimum = LogLevel.Information)
     {
@@ -33,6 +34,7 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _closed, 1) != 0) return;
         _queue.CompleteAdding();
         _writer.Join(TimeSpan.FromSeconds(2));
         _queue.Dispose();
@@ -40,7 +42,14 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
 
     private void Enqueue(string line)
     {
-        if (!_queue.IsAddingCompleted) _queue.TryAdd(line);
+        try
+        {
+            if (!_queue.IsAddingCompleted) _queue.TryAdd(line);
+        }
+        catch (InvalidOperationException)
+        {
+            // Something finished after the log was closed: the app is ending.
+        }
     }
 
     private void WriteLoop()

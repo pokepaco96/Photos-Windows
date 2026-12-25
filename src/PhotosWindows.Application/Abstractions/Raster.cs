@@ -92,6 +92,7 @@ public interface IRasterDecoder
 /// <summary>Extracts a representative still frame from a video file.</summary>
 public interface IVideoFrameExtractor
 {
+    /// <summary>The frame, or null when this video cannot be decoded here. Throws <see cref="DecoderBusyException"/> when it can be tried later.</summary>
     Task<RasterImage?> ExtractPosterFrameAsync(string path, int maxLongSide, CancellationToken cancellationToken);
 }
 
@@ -100,6 +101,14 @@ public sealed class MediaDecodeException : Exception
     public MediaDecodeException(string message) : base(message) { }
     public MediaDecodeException(string message, Exception inner) : base(message, inner) { }
     public MediaDecodeException() { }
+}
+
+/// <summary>The decoder is held by another file that does not end: nothing is wrong with this one, it can be tried later.</summary>
+public sealed class DecoderBusyException : Exception
+{
+    public DecoderBusyException(string message) : base(message) { }
+    public DecoderBusyException(string message, Exception inner) : base(message, inner) { }
+    public DecoderBusyException() { }
 }
 
 /// <summary>Limits applied before decoding to defend against decompression bombs.</summary>

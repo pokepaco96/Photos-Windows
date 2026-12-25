@@ -16,6 +16,9 @@ public sealed record LibraryInfo(
 {
     public string ThumbnailsPath => Path.Combine(CachePath, "thumbs");
 
+    /// <summary>The pictures of faces, in a folder for each photo.</summary>
+    public string FacesPath => Path.Combine(CachePath, "faces");
+
     /// <summary>Resolves a stored path (relative for managed files) to an absolute path.</summary>
     public string Resolve(Domain.AssetFile file) =>
         file.StorageMode == Domain.StorageMode.Managed ? Path.GetFullPath(Path.Combine(RootPath, file.StoredPath)) : file.StoredPath;

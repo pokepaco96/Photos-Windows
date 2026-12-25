@@ -122,13 +122,14 @@ public class ViewerPriorityTests
         thumbs.SlotWriteOff = TimeSpan.FromSeconds(3);
 
         await UntilTwoAreStuckAsync(thumbs, frames);
+        var started = frames.Started; // the third one too, when the PC was so busy that a slot came back before two were stuck
         var sw = Stopwatch.StartNew();
         while (thumbs.Stats.BackgroundBusy > 0 && sw.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
         Assert.Equal((0, 0, 0), (thumbs.Stats.BackgroundBusy, thumbs.Stats.DecodesRunning, thumbs.Stats.DecodesPastTimeout));
 
         thumbs.GenerationTimeout = TimeSpan.FromSeconds(30);
         Assert.NotNull(await thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, ThumbnailPriority.Background, CancellationToken.None));
-        Assert.Equal(2, frames.Started);
+        Assert.Equal(started, frames.Started);
     }
 
     [Fact]

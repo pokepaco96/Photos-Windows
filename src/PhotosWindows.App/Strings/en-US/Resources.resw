@@ -155,9 +155,8 @@
   <data name="Empty_SmartTitle" xml:space="preserve"><value>No matches</value></data>
   <data name="Empty_TrashMessage" xml:space="preserve"><value>Deleted items stay here until you delete them permanently.</value></data>
   <data name="Empty_TrashTitle" xml:space="preserve"><value>Recently deleted is empty</value></data>
-  <data name="Error_AccessDenied" xml:space="preserve"><value>Windows denied access to the file or folder.</value></data>
-  <data name="Error_Io" xml:space="preserve"><value>A file operation failed: {0}</value></data>
-  <data name="Error_NotFound" xml:space="preserve"><value>The file or folder was not found. It may have been moved or the drive disconnected.</value></data>
+  <data name="UserError_AccessDenied" xml:space="preserve"><value>Windows denied access to the file or folder.</value></data>
+  <data name="UserError_NotFound" xml:space="preserve"><value>The file or folder was not found. It may have been moved or the drive disconnected.</value></data>
   <data name="Error_Unexpected" xml:space="preserve"><value>Something went wrong</value></data>
   <data name="Export_Activity" xml:space="preserve"><value>Export</value></data>
   <data name="Export_ChooseFolder" xml:space="preserve"><value>Choose folder…</value></data>
@@ -835,8 +834,8 @@
   <data name="Settings_SwitchBusyMessage" xml:space="preserve"><value>This library has an import or another task in progress. Wait for it to finish, or cancel it, before switching libraries.</value></data>
   <data name="Devices_Kept_diskfull" xml:space="preserve"><value>kept on the device (the disk is full)</value></data>
   <data name="Error_NoSpace" xml:space="preserve"><value>There is not enough space on the destination disk: {0} are needed and {1} are free.</value></data>
-  <data name="Error_DiskFull" xml:space="preserve"><value>The destination disk is full. Free some space and continue: what was already stored is complete.</value></data>
-  <data name="Error_Catalog" xml:space="preserve"><value>The library catalogue could not be read or saved. Check that the disk is still connected.</value></data>
+  <data name="UserError_DiskFull" xml:space="preserve"><value>The destination disk is full. Free some space and continue: what was already stored is complete.</value></data>
+  <data name="UserError_Catalog" xml:space="preserve"><value>The library catalogue could not be read or saved. Check that the disk is still connected.</value></data>
   <data name="LibraryError_NotFound" xml:space="preserve"><value>The library folder was not found. If it is on an external drive, connect it and try again.</value></data>
   <data name="LibraryError_NotALibrary" xml:space="preserve"><value>This folder is not a Photos Windows library (library.json not found).</value></data>
   <data name="LibraryError_CatalogMissing" xml:space="preserve"><value>The library catalogue (catalog.db) is missing. Restore it from a backup in Settings › Backup.</value></data>
@@ -1026,4 +1025,63 @@
   <data name="Edit_Turned" xml:space="preserve"><value>Rotation</value></data>
   <data name="Tile_Live" xml:space="preserve"><value>Motion photo</value></data>
   <data name="Selection_None" xml:space="preserve"><value>Nothing selected</value></data>
+  <data name="Devices_Kept_intrash" xml:space="preserve"><value>kept on the device (its copy in the library is in Recently deleted)</value></data>
+  <data name="ImportMessage_SidecarAlone" xml:space="preserve"><value>Its photo or video is not next to it.</value></data>
+  <data name="ImportMessage_PhotoNotImported" xml:space="preserve"><value>Its photo was not imported.</value></data>
+  <data name="ImportMessage_NotAvailable" xml:space="preserve"><value>The file is no longer available: it was moved or deleted, or the drive was disconnected.</value></data>
+  <data name="ImportMessage_Empty" xml:space="preserve"><value>The file is empty.</value></data>
+  <data name="ImportMessage_Unsupported" xml:space="preserve"><value>The content of the file is not what its name says, or the format is not supported.</value></data>
+  <data name="ImportMessage_AlreadyHere" xml:space="preserve"><value>This file is already in the library.</value></data>
+  <data name="ImportMessage_Identical" xml:space="preserve"><value>An identical file is already in the library.</value></data>
+  <data name="ImportMessage_IdenticalInTrash" xml:space="preserve"><value>An identical file is in Recently deleted. Restore it from there.</value></data>
+  <data name="ImportMessage_AccessDenied" xml:space="preserve"><value>Windows does not allow reading this file.</value></data>
+  <data name="ImportMessage_InUse" xml:space="preserve"><value>Another program is using this file.</value></data>
+  <data name="Error_Other" xml:space="preserve"><value>Something unexpected happened ({0}). The details are in the log: Settings › Open logs folder.</value></data>
+  <data name="Error_CannotStart" xml:space="preserve"><value>Photos Windows could not start.
+
+{0}
+
+The details are in:
+{1}</value></data>
+  <data name="Activity_Busy" xml:space="preserve"><value>“{0}” is still running. Wait for it to finish, or cancel it, and try again.</value></data>
+  <data name="Activity_CancelledShort" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Backup_VerifyFailedTitle" xml:space="preserve"><value>The backup could not be checked</value></data>
+  <data name="Settings_CacheFailed" xml:space="preserve"><value>The thumbnail cache was not changed</value></data>
+  <data name="Verify_Unreadable" xml:space="preserve"><value>{0} files could not be read to compare them: another program may have them open.</value></data>
+  <data name="Smart_Field" xml:space="preserve"><value>Field</value></data>
+  <data name="Smart_Operator" xml:space="preserve"><value>Condition</value></data>
+  <data name="UserError_BackupInsideLibrary" xml:space="preserve"><value>A backup cannot be stored inside the originals of the library itself. Choose another folder.</value></data>
+  <data name="UserError_BackupInvalid" xml:space="preserve"><value>This folder is not a complete backup, or some of its files are missing or damaged. Verify it to see which.</value></data>
+  <data name="UserError_BackupNotVerified" xml:space="preserve"><value>The files were copied, but on reading them again some were not the same, so the backup was not accepted. Try again, on another disk if it happens again.</value></data>
+  <data name="UserError_BackupOfAnotherLibrary" xml:space="preserve"><value>This backup belongs to another library.</value></data>
+  <data name="UserError_BackupUnfinished" xml:space="preserve"><value>This backup was not finished: resume it instead.</value></data>
+  <data name="UserError_BackupNameTaken" xml:space="preserve"><value>The destination already has a backup with the same name. Wait a second and try again.</value></data>
+  <data name="UserError_ExportInsideLibrary" xml:space="preserve"><value>Choose a folder outside the library to export to.</value></data>
+  <data name="UserError_PhotoGone" xml:space="preserve"><value>This item is no longer in the library.</value></data>
+  <data name="UserError_OriginalMissing" xml:space="preserve"><value>The original file is not available: it was moved or deleted, or its drive is disconnected.</value></data>
+  <data name="UserError_OutsideLibrary" xml:space="preserve"><value>it was not deleted because it is outside the library.</value></data>
+  <data name="UserError_ImportRunning" xml:space="preserve"><value>There is already an import running. Wait for it to finish or cancel it.</value></data>
+  <data name="UserError_CacheInsideOriginals" xml:space="preserve"><value>The cache cannot be inside the folder of the originals. Choose another folder.</value></data>
+  <data name="UserError_ModelDamaged" xml:space="preserve"><value>The file is not the expected model (its checksum is different) and it was discarded. Try again.</value></data>
+  <data name="UserError_ModelMissing" xml:space="preserve"><value>The face models are not installed. Install them in Settings › People.</value></data>
+  <data name="UserError_PictureNoDecoder" xml:space="preserve"><value>This photo cannot be opened: Windows has no decoder for its format, or the file is damaged. HEIC needs “HEIF Image Extensions”; AVIF, “AV1 Video Extension”, and RAW, “Raw Image Extension”, all from Microsoft Store.</value></data>
+  <data name="UserError_PictureNoHevcDecoder" xml:space="preserve"><value>This HEIC photo uses HEVC compression and Windows has no decoder for it. Install “HEVC Video Extensions” from Microsoft Store, together with “HEIF Image Extensions”.</value></data>
+  <data name="UserError_PictureTooLarge" xml:space="preserve"><value>This picture is too large to be opened safely.</value></data>
+  <data name="UserError_PictureDamaged" xml:space="preserve"><value>This photo could not be read. The file may be damaged.</value></data>
+  <data name="UserError_PictureNoMemory" xml:space="preserve"><value>There is not enough memory for this photo now. Close other programs and try again.</value></data>
+  <data name="UserError_Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
+  <data name="UserError_Disconnected" xml:space="preserve"><value>The disk, or the PC that shares the folder, no longer answers. Connect it and try again.</value></data>
+  <data name="UserError_InUse" xml:space="preserve"><value>Another program is using the file. Close it and try again.</value></data>
+  <data name="UserError_NoNetwork" xml:space="preserve"><value>The server could not be reached. Check the Internet connection and try again.</value></data>
+  <data name="BackupProblem_Missing" xml:space="preserve"><value>Missing: {0}</value></data>
+  <data name="BackupProblem_SizeDiffers" xml:space="preserve"><value>Size differs: {0}</value></data>
+  <data name="BackupProblem_ContentDiffers" xml:space="preserve"><value>Content differs: {0}</value></data>
+  <data name="BackupProblem_Unreadable" xml:space="preserve"><value>Could not be read: {0}</value></data>
+  <data name="BackupProblem_NotInManifest" xml:space="preserve"><value>Not part of the backup: {0}</value></data>
+  <data name="BackupProblem_UnsafePath" xml:space="preserve"><value>Path outside the backup: {0}</value></data>
+  <data name="BackupProblem_ManifestMissing" xml:space="preserve"><value>Not a complete backup: {0} is missing</value></data>
+  <data name="BackupProblem_ManifestDamaged" xml:space="preserve"><value>The list of files of the backup is damaged: {0}</value></data>
+  <data name="BackupProblem_NotComplete" xml:space="preserve"><value>The backup was not finished.</value></data>
+  <data name="BackupProblem_NoCatalog" xml:space="preserve"><value>The backup does not include the catalogue.</value></data>
+  <data name="BackupProblem_NewerVersion" xml:space="preserve"><value>It was made with a newer version of Photos Windows.</value></data>
 </root>

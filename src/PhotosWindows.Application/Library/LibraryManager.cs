@@ -239,7 +239,7 @@ public sealed class LibraryManager : IDisposable
         string? target = string.IsNullOrWhiteSpace(newCachePath) ? null : Path.Combine(Path.GetFullPath(newCachePath), $"PhotosWindowsCache-{manifest.Id:N}");
         if (target is not null && PathSafety.IsUnder(target, library.OriginalsPath))
         {
-            throw new ArgumentException("The cache cannot be placed inside the originals folder.", nameof(newCachePath));
+            throw new ArgumentException("The cache cannot be placed inside the originals folder.", nameof(newCachePath)).Because(UserError.CacheInsideOriginals);
         }
 
         await WriteManifestAsync(library.RootPath, manifest with { CachePath = target }, cancellationToken).ConfigureAwait(false);
@@ -400,7 +400,7 @@ public sealed class LibraryManager : IDisposable
         {
             Directory.Delete(cache, recursive: true);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger.LogWarning(ex, "The previous cache folder could not be removed");
         }
@@ -410,10 +410,11 @@ public sealed class LibraryManager : IDisposable
     {
         if (!Directory.Exists(path)) return 0;
         long total = 0;
-        foreach (var file in Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+        // The size comes with the listing: asking for each file was slower, and failed with one deleted in between.
+        foreach (var file in new DirectoryInfo(path).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            total += new FileInfo(file).Length;
+            total += file.Length;
         }
 
         return total;

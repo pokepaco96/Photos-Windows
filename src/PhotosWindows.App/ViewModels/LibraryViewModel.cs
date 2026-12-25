@@ -224,26 +224,32 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     public async Task LoadAsync(LibraryNavigation target, LibraryViewState? restore = null)
     {
         _settingUp = true;
-        _target = target;
-        IsTrash = target.Scope == LibraryScope.RecentlyDeleted;
-        IsHiddenScope = target.Scope == LibraryScope.Hidden;
-        _album = target.AlbumId is { } id ? await _organization.GetAlbumAsync(id, CancellationToken.None) : null;
-        _person = target.PersonId is { } pid ? await _people.People.GetPersonAsync(pid, CancellationToken.None) : null;
-        IsPerson = _person is not null;
-        IsManualAlbum = _album?.Kind == AlbumKind.Manual;
-        IsSmartAlbum = _album?.Kind == AlbumKind.Smart;
-        IsNormalScope = !IsTrash && !IsHiddenScope;
-        // Days, months and years only make sense when the photos come in the order they were taken.
-        CanGroup = target.IsByDate(_album, _settings.Load().DefaultSort);
-        GroupingIndex = CanGroup ? (int)GroupingMode.Days : (int)GroupingMode.None;
-        if (restore is { } state)
+        try
         {
-            if (CanGroup) GroupingIndex = state.GroupingIndex;
-            MediaFilterIndex = state.MediaFilterIndex;
-            FavoritesOnly = state.FavoritesOnly;
+            _target = target;
+            IsTrash = target.Scope == LibraryScope.RecentlyDeleted;
+            IsHiddenScope = target.Scope == LibraryScope.Hidden;
+            _album = target.AlbumId is { } id ? await _organization.GetAlbumAsync(id, CancellationToken.None) : null;
+            _person = target.PersonId is { } pid ? await _people.People.GetPersonAsync(pid, CancellationToken.None) : null;
+            IsPerson = _person is not null;
+            IsManualAlbum = _album?.Kind == AlbumKind.Manual;
+            IsSmartAlbum = _album?.Kind == AlbumKind.Smart;
+            IsNormalScope = !IsTrash && !IsHiddenScope;
+            // Days, months and years only make sense when the photos come in the order they were taken.
+            CanGroup = target.IsByDate(_album, _settings.Load().DefaultSort);
+            GroupingIndex = CanGroup ? (int)GroupingMode.Days : (int)GroupingMode.None;
+            if (restore is { } state)
+            {
+                if (CanGroup) GroupingIndex = state.GroupingIndex;
+                MediaFilterIndex = state.MediaFilterIndex;
+                FavoritesOnly = state.FavoritesOnly;
+            }
+        }
+        finally
+        {
+            _settingUp = false; // also when the album could not be read: the filters no longer did anything
         }
 
-        _settingUp = false;
         Title = _target.Title
             ?? _album?.Name
             ?? (_person is not null ? PeopleCoordinator.DisplayName(_person) : null)

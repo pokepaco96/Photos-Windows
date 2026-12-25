@@ -54,6 +54,9 @@ public sealed class ThumbnailService
     private readonly SemaphoreSlim _backgroundVideos;
     private readonly Lock _gate = new();
     private readonly Dictionary<(string Path, ThumbnailPriority Lane), Generation> _inFlight = [];
+    /// <summary>Thumbnails not made because a decoder was busy with another file, since the start.</summary>
+    private int _leftForLater;
+
     private readonly ConcurrentDictionary<string, byte> _overdue = new(StringComparer.Ordinal);
     private int _live;
     private int _foreground;
@@ -577,6 +580,7 @@ public sealed class ThumbnailService
                 return null;
             }
 
+            if (!file.IsAvailable) await _assets.UpdateFileAvailabilityAsync(file.Id, true, DateTime.UtcNow, CancellationToken.None).ConfigureAwait(false); // its disk is back
             var family = MediaFormats.FromExtension(source)?.Family ?? FormatFamily.Unknown;
             RenderedImage? rendered = null;
             if (asset.MediaType == MediaType.Video && size == ThumbnailSize.Small && LooseSmallPath(library, asset.Uid, version) is var loose && IsUsable(loose))
@@ -612,7 +616,7 @@ public sealed class ThumbnailService
 
             if (rendered is null)
             {
-                if (size == ThumbnailSize.Small) await _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Failed, CancellationToken.None).ConfigureAwait(false);
+                await FailedAsync(asset, size).ConfigureAwait(false);
                 return null;
             }
 
@@ -637,13 +641,35 @@ public sealed class ThumbnailService
             ThumbnailReady?.Invoke(this, asset.Id);
             return made;
         }
+        catch (DecoderBusyException ex)
+        {
+            Interlocked.Increment(ref _leftForLater);
+            _logger.LogInformation("The thumbnail of asset {Id} is left for later: {Reason}", asset.Id, ex.Message);
+            return null;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Any failure of one file (codecs throw NotImplementedException, COMException, …) only fails that file;
             // it must never escape into the background loop (it stopped all thumbnail work for the session).
             _logger.LogInformation(ex, "Thumbnail could not be created for asset {Id}", asset.Id);
-            if (size == ThumbnailSize.Small) await _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Failed, CancellationToken.None).ConfigureAwait(false);
+            await FailedAsync(asset, size).ConfigureAwait(false);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The photo gave no thumbnail. If its disk was unplugged in the middle the photo is not at fault: it is unavailable, not a
+    /// photo that cannot be shown, which would stay without a picture when the disk is back.
+    /// </summary>
+    private async Task FailedAsync(Asset asset, ThumbnailSize size)
+    {
+        if (await _assets.GetOriginalFileAsync(asset.Id, CancellationToken.None).ConfigureAwait(false) is { } file && !File.Exists(_context.RequireCurrent().Resolve(file)))
+        {
+            if (file.IsAvailable) await _assets.UpdateFileAvailabilityAsync(file.Id, false, DateTime.UtcNow, CancellationToken.None).ConfigureAwait(false);
+        }
+        else if (size == ThumbnailSize.Small)
+        {
+            await _assets.SetThumbnailStateAsync(asset.Id, ThumbnailState.Failed, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
@@ -666,7 +692,7 @@ public sealed class ThumbnailService
 
     /// <summary>
     /// Background pass: generates small thumbnails for pending assets and perceptual hashes for photos.
-    /// Returns the number of assets processed. Safe to call repeatedly.
+    /// Returns the number of assets processed, without those left for later. Safe to call repeatedly.
     /// </summary>
     /// <remarks>
     /// With nobody at the PC it uses every processor and takes five times as many; at the first movement of the mouse the
@@ -687,12 +713,13 @@ public sealed class ThumbnailService
         }
 
         var processed = 0;
+        var later = Volatile.Read(ref _leftForLater);
         var pending = await _assets.GetIdsWithThumbnailStateAsync(ThumbnailState.Pending, batchSize, cancellationToken).ConfigureAwait(false);
         await ForEachAsync(pending, (id, ct) => GetOrCreateAsync(id, ThumbnailSize.Small, ThumbnailPriority.Background, ct)).ConfigureAwait(false);
 
         var unhashed = await _assets.GetPhotosWithoutPerceptualHashAsync(batchSize, cancellationToken).ConfigureAwait(false);
         await ForEachAsync(unhashed, ComputePerceptualHashAsync).ConfigureAwait(false);
-        return processed;
+        return Math.Max(0, processed - (Volatile.Read(ref _leftForLater) - later)); // those would be the first of the next batch again, at once
 
         Task ForEachAsync(IReadOnlyList<long> ids, Func<long, CancellationToken, Task> work)
         {
@@ -723,7 +750,13 @@ public sealed class ThumbnailService
             return;
         }
 
-        if (!File.Exists(path) || !_renderer.CanDecode(family))
+        if (!File.Exists(path))
+        {
+            await _assets.UpdateFileAvailabilityAsync(file.Id, false, DateTime.UtcNow, CancellationToken.None).ConfigureAwait(false);
+            return;
+        }
+
+        if (!_renderer.CanDecode(family))
         {
             // Not decodable here: mark it so the background pass does not retry it forever.
             await _assets.SetThumbnailStateAsync(assetId, ThumbnailState.Failed, cancellationToken).ConfigureAwait(false);
@@ -760,15 +793,28 @@ public sealed class ThumbnailService
         }
     }
 
-    /// <summary>Deletes cached thumbnails of the given assets (after permanent deletion).</summary>
+    /// <summary>Deletes what is cached of the given assets, also the pictures of their faces (after permanent deletion).</summary>
     public async Task DeleteForAsync(IReadOnlyCollection<Guid> uids)
     {
         if (_context.Current is not { } library || uids.Count == 0) return;
         await _store.DeleteAsync(library, uids).ConfigureAwait(false);
         foreach (var uid in uids)
         {
+            DeleteFaces(Path.Combine(library.FacesPath, uid.ToString("N")));
             DeleteFiles(library, uid, ThumbnailSize.Small, null);
             DeleteFiles(library, uid, ThumbnailSize.Large, null);
+        }
+    }
+
+    private void DeleteFaces(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "The pictures of the faces of a photo stay until the next cleaning (in use)");
         }
     }
 

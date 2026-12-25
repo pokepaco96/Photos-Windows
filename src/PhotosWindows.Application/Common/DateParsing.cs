@@ -65,7 +65,7 @@ public static partial class DateParsing
         if (!m.Success) return false;
         var hours = int.Parse(m.Groups["h"].Value, CultureInfo.InvariantCulture);
         var minutes = m.Groups["m"].Success ? int.Parse(m.Groups["m"].Value, CultureInfo.InvariantCulture) : 0;
-        if (hours > 14 || minutes > 59) return false;
+        if (minutes > 59 || hours * 60 + minutes > 14 * 60) return false; // no place, and no date, has more than 14 hours
         offset = new TimeSpan(hours, minutes, 0);
         if (m.Groups["s"].Value == "-") offset = -offset;
         return true;
@@ -92,16 +92,20 @@ public static partial class DateParsing
 
     /// <summary>
     /// Extracts a capture date from common camera/phone file name patterns, e.g.
-    /// IMG_20230415_142233.jpg, PXL_20230415_142233123.jpg, VID-20230415-WA0003.mp4, 2023-04-15 14.22.33.jpg.
+    /// IMG_20230415_142233.jpg, PXL_20230415_142233123.jpg, VID-20230415-WA0003.mp4, 2023-04-15 14.22.33.jpg,
+    /// WhatsApp Image 2023-04-15 at 14.22.33.jpg, Screenshot 2023-04-15 at 2.22.33 PM.png.
     /// </summary>
     public static bool TryParseFromFileName(string fileName, out DateTime result)
     {
         result = default;
         var name = Path.GetFileNameWithoutExtension(fileName);
         var m = FileNameDateTimeRegex().Match(name);
+        if (!m.Success) m = FileNameWordTimeRegex().Match(name);
         if (m.Success)
         {
-            var text = $"{m.Groups["y"].Value}-{m.Groups["mo"].Value}-{m.Groups["d"].Value} {m.Groups["h"].Value}:{m.Groups["mi"].Value}:{m.Groups["s"].Value}";
+            var hour = int.Parse(m.Groups["h"].Value, CultureInfo.InvariantCulture);
+            if (m.Groups["half"].Success && hour is >= 1 and <= 12) hour = hour % 12 + (m.Groups["half"].Value is "p" or "P" ? 12 : 0);
+            var text = string.Create(CultureInfo.InvariantCulture, $"{m.Groups["y"].Value}-{m.Groups["mo"].Value}-{m.Groups["d"].Value} {hour:00}:{m.Groups["mi"].Value}:{m.Groups["s"].Value}");
             if (DateTime.TryParseExact(text, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) && dt >= new DateTime(1990, 1, 1) && dt <= DateTime.Now.AddDays(2))
             {
                 result = DateTime.SpecifyKind(dt, DateTimeKind.Unspecified);
@@ -139,6 +143,10 @@ public static partial class DateParsing
 
     [GeneratedRegex(@"(?<!\d)(?<y>(19|20)\d{2})[-_.]?(?<mo>0[1-9]|1[0-2])[-_.]?(?<d>0[1-9]|[12]\d|3[01])[ _T-]+(?<h>[01]\d|2[0-3])[-_.:]?(?<mi>[0-5]\d)[-_.:]?(?<s>[0-5]\d)")]
     private static partial Regex FileNameDateTimeRegex();
+
+    /// <summary>With a word between the date and the time, in any language: "at", "a las", "um", "alle"…</summary>
+    [GeneratedRegex(@"(?<!\d)(?<y>(19|20)\d{2})[-_.](?<mo>0[1-9]|1[0-2])[-_.](?<d>0[1-9]|[12]\d|3[01])\s+(?:[\p{L}()]+\s+){1,2}(?<h>[01]?\d|2[0-3])[-_.:](?<mi>[0-5]\d)[-_.:](?<s>[0-5]\d)(?:\s*(?<half>[AaPp])\.?\s?[Mm]\b)?")]
+    private static partial Regex FileNameWordTimeRegex();
 
     [GeneratedRegex(@"(?<!\d)(?<y>(19|20)\d{2})[-_.]?(?<mo>0[1-9]|1[0-2])[-_.]?(?<d>0[1-9]|[12]\d|3[01])(?!\d)")]
     private static partial Regex FileNameDateRegex();
