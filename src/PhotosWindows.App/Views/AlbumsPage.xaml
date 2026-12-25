@@ -43,7 +43,7 @@
                             <Image Source="{x:Bind Cover.Source, Mode=OneWay}" Stretch="UniformToFill" />
                         </Grid>
                         <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" />
+                        <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" />
                     </StackPanel>
                 </DataTemplate>
             </GridView.ItemTemplate>

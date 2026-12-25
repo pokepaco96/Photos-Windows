@@ -66,6 +66,7 @@ public static class AppHost
         services.AddTransient<ViewerViewModel>();
         services.AddTransient<EditorViewModel>();
         services.AddTransient<AlbumsViewModel>();
+        services.AddTransient<KeywordsViewModel>();
         services.AddTransient<PlacesViewModel>();
         services.AddTransient<MemoriesViewModel>();
         services.AddTransient<DevicesViewModel>();

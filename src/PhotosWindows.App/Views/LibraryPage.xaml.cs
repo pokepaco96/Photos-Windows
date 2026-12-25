@@ -38,7 +38,38 @@ public sealed partial class LibraryPage : Page
             if (e.PropertyName == nameof(LibraryViewModel.ItemSize)) ApplyItemSize();
             if (e.PropertyName == nameof(LibraryViewModel.IsManualAlbum)) ConfigureReorder();
         };
-        AssetsGrid.Loaded += (_, _) => ApplyItemSize();
+        AssetsGrid.Loaded += (_, _) =>
+        {
+            ApplyItemSize();
+            if (_scroller is null && (_scroller = MarqueeSelector.Descendant<ScrollViewer>(AssetsGrid)) is not null) _scroller.ViewChanged += (_, _) => QueueDates();
+        };
+    }
+
+    private ScrollViewer? _scroller;
+
+    private bool _datesQueued;
+
+    /// <summary>The bar of dates follows the grid once the photos are in their place: while it scrolls, the grid says that none is visible.</summary>
+    private void QueueDates()
+    {
+        if (_datesQueued || !ViewModel.Dates.IsVisible) return;
+        _datesQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _datesQueued = false;
+            if (AssetsGrid.ItemsPanelRoot is ItemsWrapGrid { FirstVisibleIndex: >= 0 and var first } && ViewModel.Dates.MoveTo(first) is { } now) DateList.ScrollIntoView(now);
+        });
+    }
+
+    private void OnDateClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is DateBarItem date && date.First < _byDay.Count) AssetsGrid.ScrollIntoView(_byDay[date.First], ScrollIntoViewAlignment.Leading);
+    }
+
+    private void OnDateContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.Item is not DateBarItem date) return;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(args.ItemContainer, date.AccessibleName);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, date.AutomationId);
     }
 
     private readonly MarqueeSelector _marquee;
@@ -129,6 +160,8 @@ public sealed partial class LibraryPage : Page
 
     private void OnGridChanged(bool replaced)
     {
+        ViewModel.Dates.Show(ViewModel.Years);
+        QueueDates();
         if (!replaced)
         {
             RefreshTileNames();

@@ -105,7 +105,18 @@ public interface IAssetRepository
     Task<IReadOnlyList<AssetFile>> RemoveFromCatalogAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
 
     Task UpdateDetailsAsync(long id, AssetDetailsUpdate update, CancellationToken cancellationToken);
-    Task UpdateCaptureDateAsync(long id, CaptureDate date, CancellationToken cancellationToken);
+
+    /// <summary>Capture dates of some photos: how many, the first and the last. Null when none is in the catalog.</summary>
+    Task<CaptureSpan?> GetCaptureSpanAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the capture date of some photos by the same time and marks it as corrected by the user. Returns the dates they
+    /// had. Nothing changes if one of them would leave the calendar.
+    /// </summary>
+    Task<IReadOnlyList<DatedAsset>> ShiftCaptureDatesAsync(IReadOnlyCollection<long> ids, TimeSpan by, CancellationToken cancellationToken);
+
+    /// <summary>Gives each photo its date. Returns how many are still in the catalog.</summary>
+    Task<int> SetCaptureDatesAsync(IReadOnlyCollection<DatedAsset> dates, CancellationToken cancellationToken);
     Task SetThumbnailStateAsync(long id, ThumbnailState state, CancellationToken cancellationToken);
 
     /// <summary>The grid thumbnail is made, with the visual hash when it was computed on the way.</summary>
@@ -143,13 +154,25 @@ public interface IAssetRepository
 
 public interface IKeywordRepository
 {
+    /// <summary>Every keyword and how many photos that can be seen have it.</summary>
     Task<IReadOnlyList<Keyword>> GetAllAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<string>> GetForAssetAsync(long assetId, CancellationToken cancellationToken);
     Task AddAsync(IReadOnlyCollection<long> assetIds, IReadOnlyCollection<string> keywords, CancellationToken cancellationToken);
     Task RemoveAsync(IReadOnlyCollection<long> assetIds, string keyword, CancellationToken cancellationToken);
-    Task RenameAsync(long keywordId, string newName, CancellationToken cancellationToken);
-    Task DeleteAsync(long keywordId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gives some keywords the same name: with one it renames it, with several (or a name that exists) it merges them. The
+    /// rules of smart albums that asked for one of them ask for the new name.
+    /// </summary>
+    Task RenameAsync(IReadOnlyCollection<long> keywordIds, string newName, CancellationToken cancellationToken);
+    Task DeleteAsync(IReadOnlyCollection<long> keywordIds, CancellationToken cancellationToken);
 }
+
+/// <summary>A photo and when it was taken.</summary>
+public sealed record DatedAsset(long Id, CaptureDate Date);
+
+/// <summary>How many photos there are and when the first and the last were taken.</summary>
+public sealed record CaptureSpan(int Count, DateTime First, DateTime Last);
 
 /// <summary>A photo of Recently Deleted and since when it is there.</summary>
 public sealed record TrashedAsset(long Id, DateTime DeletedUtc);

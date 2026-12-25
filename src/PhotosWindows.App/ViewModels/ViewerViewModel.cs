@@ -934,6 +934,9 @@ public sealed partial class ViewerViewModel(
             case UndoableKind.Favorite or UndoableKind.Unfavorite when Asset is { } shown && result.Change.Ids.Contains(shown.Id):
                 IsFavorite = result.Change.Kind == UndoableKind.Unfavorite;
                 break;
+            case UndoableKind.CaptureDate when Asset is { } shown && result.Change.Ids.Contains(shown.Id):
+                ShowAsync(Index).Forget();
+                break;
             case UndoableKind.Trash when _deleted.TryPeek(out var last) && result.Change.Ids.Contains(last.Id):
                 _deleted.Pop();
                 var ids = _ids.ToList();
@@ -954,6 +957,12 @@ public sealed partial class ViewerViewModel(
     {
         if (Asset is null) return;
         await organization.UpdateDetailsAsync(Asset.Id, new AssetDetailsUpdate(EditTitle, EditDescription, Rating < 0 ? 0 : (int)Rating, null), CancellationToken.None);
+    }
+
+    [RelayCommand]
+    private async Task ChangeDateAsync()
+    {
+        if (Asset is { } asset && await actions.ChangeDateAsync([asset.Id])) await ShowAsync(Index);
     }
 
     [RelayCommand]

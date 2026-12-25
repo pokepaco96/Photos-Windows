@@ -973,4 +973,55 @@
   <data name="Crop_Corner3" xml:space="preserve"><value>Bottom left corner of the crop</value></data>
   <data name="Crop_Area" xml:space="preserve"><value>Crop area: move it with the arrow keys</value></data>
   <data name="Crop_Help" xml:space="preserve"><value>Move it with the arrow keys; with Shift, in larger steps</value></data>
+  <data name="Date_Title_One" xml:space="preserve"><value>Change the date of 1 item</value></data>
+  <data name="Date_Title_Many" xml:space="preserve"><value>Change the date of {0} items</value></data>
+  <data name="Date_CurrentOne" xml:space="preserve"><value>Current date: {0}</value></data>
+  <data name="Date_CurrentMany" xml:space="preserve"><value>Current dates: from {0} to {1}</value></data>
+  <data name="Date_ResultOne" xml:space="preserve"><value>New date: {0}</value></data>
+  <data name="Date_ResultMany" xml:space="preserve"><value>New dates: from {0} to {1}</value></data>
+  <data name="Date_None" xml:space="preserve"><value>no date</value></data>
+  <data name="Date_Set" xml:space="preserve"><value>Set the right date and time</value></data>
+  <data name="Date_SetFirst" xml:space="preserve"><value>Set the right date and time of the first one; the others move the same</value></data>
+  <data name="Date_Shift" xml:space="preserve"><value>Move forward, or back with a negative number</value></data>
+  <data name="Date_Day" xml:space="preserve"><value>Date</value></data>
+  <data name="Date_Time" xml:space="preserve"><value>Time</value></data>
+  <data name="Date_Days" xml:space="preserve"><value>Days</value></data>
+  <data name="Date_Hours" xml:space="preserve"><value>Hours</value></data>
+  <data name="Date_Minutes" xml:space="preserve"><value>Minutes</value></data>
+  <data name="Date_Apply" xml:space="preserve"><value>Change</value></data>
+  <data name="Date_Impossible" xml:space="preserve"><value>That date is outside the years a photo can have (1826 to 2200).</value></data>
+  <data name="Date_OnlyCatalog" xml:space="preserve"><value>Only the catalog of the library changes. The original files stay as they are.</value></data>
+  <data name="Undo_CaptureDate_One" xml:space="preserve"><value>Date of 1 item changed</value></data>
+  <data name="Undo_CaptureDate_Many" xml:space="preserve"><value>Date of {0} items changed</value></data>
+  <data name="Cmd_Date.Label" xml:space="preserve"><value>Change date…</value></data>
+  <data name="Cmd_DateMenu.Text" xml:space="preserve"><value>Change date…</value></data>
+  <data name="Info_ChangeDate.Content" xml:space="preserve"><value>Change date…</value></data>
+  <data name="Nav_Keywords.Content" xml:space="preserve"><value>Keywords</value></data>
+  <data name="Keywords_PageTitle.Text" xml:space="preserve"><value>Keywords</value></data>
+  <data name="Keywords_List.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keywords</value></data>
+  <data name="Keywords_Open.Label" xml:space="preserve"><value>See photos</value></data>
+  <data name="Keywords_Rename.Label" xml:space="preserve"><value>Rename…</value></data>
+  <data name="Keywords_MergeButton.Label" xml:space="preserve"><value>Merge…</value></data>
+  <data name="Keywords_Delete.Label" xml:space="preserve"><value>Delete…</value></data>
+  <data name="Keywords_Empty.Text" xml:space="preserve"><value>There are no keywords yet. Select some photos and choose “Add keywords…”.</value></data>
+  <data name="Keywords_Photos_One" xml:space="preserve"><value>1 item</value></data>
+  <data name="Keywords_Photos_Many" xml:space="preserve"><value>{0} items</value></data>
+  <data name="Keywords_RenameTitle" xml:space="preserve"><value>Rename keyword</value></data>
+  <data name="Keywords_NewName" xml:space="preserve"><value>New name</value></data>
+  <data name="Keywords_MergeTitle" xml:space="preserve"><value>Merge keywords</value></data>
+  <data name="Keywords_Merge" xml:space="preserve"><value>Merge</value></data>
+  <data name="Keywords_MergeInto" xml:space="preserve"><value>Merge into one: {0}</value></data>
+  <data name="Keywords_Exists" xml:space="preserve"><value>“{0}” already exists. The photos with “{1}” will have “{0}” instead.</value></data>
+  <data name="Keywords_DeleteMessage" xml:space="preserve"><value>These keywords will be taken off every photo: {0}. The photos stay in the library.</value></data>
+  <data name="Albums_Smart_One" xml:space="preserve"><value>Smart album · 1 item</value></data>
+  <data name="Albums_Smart_Many" xml:space="preserve"><value>Smart album · {0} items</value></data>
+  <data name="Library_Dates.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Go to a date</value></data>
+  <data name="Suggestion_Album" xml:space="preserve"><value>Album</value></data>
+  <data name="Suggestion_Keyword" xml:space="preserve"><value>Keyword</value></data>
+  <data name="Suggestion_Person" xml:space="preserve"><value>Person</value></data>
+  <data name="Suggestion_Year" xml:space="preserve"><value>Year</value></data>
+  <data name="Suggestion_Camera" xml:space="preserve"><value>Camera</value></data>
+  <data name="Editor_Versions.Label" xml:space="preserve"><value>Earlier edits</value></data>
+  <data name="Editor_VersionNone" xml:space="preserve"><value>Original, no edits</value></data>
+  <data name="Edit_Turned" xml:space="preserve"><value>Rotation</value></data>
 </root>

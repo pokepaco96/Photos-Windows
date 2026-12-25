@@ -119,6 +119,15 @@ public sealed class SelectionActions(
         await organization.AddKeywordsAsync(ids, keywords, CancellationToken.None);
     }
 
+    /// <summary>Corrects when some photos were taken. Returns whether it changed.</summary>
+    public async Task<bool> ChangeDateAsync(IReadOnlyList<long> ids)
+    {
+        if (await organization.GetCaptureSpanAsync(ids, CancellationToken.None) is not { } span) return false;
+        if (await CaptureDateDialog.AskAsync(dialogs, span) is not { } by) return false;
+        await organization.ShiftCaptureDatesAsync(ids, by, CancellationToken.None);
+        return true;
+    }
+
     public async Task ExportAsync(IReadOnlyList<long> ids)
     {
         if (ids.Count == 0) return;

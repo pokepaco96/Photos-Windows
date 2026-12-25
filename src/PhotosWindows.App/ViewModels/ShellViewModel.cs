@@ -3,10 +3,32 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
+using PhotosWindows.Application.Search;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.ViewModels;
+
+/// <summary>A suggestion as the search box shows it.</summary>
+public sealed record SuggestionItem(SearchSuggestion Suggestion)
+{
+    public string Text => Suggestion.Text;
+    public string Kind { get; } = Loc.Get("Suggestion_" + Suggestion.Kind);
+    public string AccessibleName => Text + ", " + Kind;
+
+    public string Glyph => Suggestion.Kind switch
+    {
+        SuggestionKind.Album => "\uE8B9",
+        SuggestionKind.Keyword => "\uE8EC",
+        SuggestionKind.Person => "\uE77B",
+        SuggestionKind.Year => "\uE787",
+        _ => "\uE722",
+    };
+
+    /// <summary>What the search box writes when the arrows go through the list.</summary>
+    public override string ToString() => Text;
+}
 
 public sealed partial class ShellViewModel : ObservableObject
 {
@@ -21,11 +43,14 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly PeopleCoordinator _people;
     private readonly PhotosWindows.Application.Devices.PhoneImportCoordinator _devices;
 
+    private readonly SearchSuggestions _suggestions;
+
     public ShellViewModel(LibraryManager libraries, ILibraryContext context, ISettingsStore settings, NavigationService navigation, DialogService dialogs,
         ImportCoordinator import, ActivityCenter activity, ThumbnailProgress thumbnails, UndoNotice undo, PeopleCoordinator people,
-        PhotosWindows.Application.Devices.PhoneImportCoordinator devices, UiThread ui, ILogger<ShellViewModel> logger)
+        PhotosWindows.Application.Devices.PhoneImportCoordinator devices, SearchSuggestions suggestions, UiThread ui, ILogger<ShellViewModel> logger)
     {
         _devices = devices;
+        _suggestions = suggestions;
         _people = people;
         _libraries = libraries;
         _settings = settings;
@@ -98,8 +123,40 @@ public sealed partial class ShellViewModel : ObservableObject
         }
     }
 
+    /// <summary>Albums, keywords, people, years and cameras with what is being typed in the search box; null when more was typed meanwhile.</summary>
+    public async Task<IReadOnlyList<SuggestionItem>?> SuggestAsync(string text)
+    {
+        var ct = _suggesting.Start();
+        try
+        {
+            var found = await _suggestions.FindAsync(text, ShowPeople, ct);
+            return ct.IsCancellationRequested ? null : found.Select(s => new SuggestionItem(s)).ToList();
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    public void Open(SearchSuggestion suggestion)
+    {
+        _suggesting.Cancel();
+        if (!HasLibrary) return;
+        _navigation.ToLibrary(suggestion.Kind switch
+        {
+            SuggestionKind.Album => new LibraryNavigation(LibraryScope.All, AlbumId: suggestion.Id),
+            SuggestionKind.Person => new LibraryNavigation(LibraryScope.All, PersonId: suggestion.Id),
+            SuggestionKind.Keyword => new LibraryNavigation(LibraryScope.All, Keyword: suggestion.Text),
+            SuggestionKind.Camera => new LibraryNavigation(LibraryScope.All, Camera: suggestion.Text),
+            _ => new LibraryNavigation(LibraryScope.All, SearchText: suggestion.Text),
+        });
+    }
+
+    private readonly LatestLoad _suggesting = new();
+
     public void Search(string text)
     {
+        _suggesting.Cancel();
         if (!HasLibrary || string.IsNullOrWhiteSpace(text)) return;
         _navigation.ToLibrary(new LibraryNavigation(LibraryScope.All, SearchText: text.Trim()));
     }

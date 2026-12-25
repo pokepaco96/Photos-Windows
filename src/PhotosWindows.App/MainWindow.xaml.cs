@@ -141,6 +141,7 @@ public sealed partial class MainWindow : Window
         switch ((args.InvokedItemContainer as NavigationViewItem)?.Tag as string)
         {
             case "Albums": _navigation.ToAlbums(); break;
+            case "Keywords": _navigation.ToKeywords(); break;
             case "People": _navigation.ToPeople(); break;
             case "Places": _navigation.ToPlaces(); break;
             case "Memories": _navigation.ToMemories(); break;
@@ -170,6 +171,7 @@ public sealed partial class MainWindow : Window
         // Keep the sidebar highlight in sync when navigating back or from inside pages.
         string? tag = page == typeof(SettingsPage) ? null
             : page == typeof(AlbumsPage) ? "Albums"
+            : page == typeof(KeywordsPage) ? "Keywords"
             : page == typeof(PeoplePage) ? "People"
             : page == typeof(PlacesPage) ? "Places"
             : page == typeof(MemoriesPage) || page == typeof(SlideshowPage) ? "Memories"
@@ -182,6 +184,8 @@ public sealed partial class MainWindow : Window
             {
                 { SearchText: not null } => null, // search results: no sidebar section
                 { Ids: not null } => "Memories", // a memory opened as a grid
+                { Keyword: not null } => "Keywords",
+                { Camera: not null } => null,
                 { PersonId: not null } => "People",
                 { AlbumId: not null } => "Albums",
                 var t => t.Scope.ToString(),
@@ -193,13 +197,24 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (tag is null) return;
+        if (tag is null && page != typeof(LibraryPage)) return; // the viewer and the editor belong to the section they were opened from
         NavView.SelectedItem = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == tag);
     }
 
     private void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args) => _navigation.GoBack();
 
-    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) => ViewModel.Search(args.QueryText);
+    private async void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        // Not when the arrows write one of the suggestions in the box: that would change the list being gone through.
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput && await ViewModel.SuggestAsync(sender.Text) is { } found) sender.ItemsSource = found;
+    }
+
+    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        if (args.ChosenSuggestion is SuggestionItem chosen) ViewModel.Open(chosen.Suggestion);
+        else ViewModel.Search(args.QueryText);
+        sender.ItemsSource = null;
+    }
 
     private void OnSearchAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {

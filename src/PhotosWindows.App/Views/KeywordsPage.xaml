@@ -1,0 +1,38 @@
+<Page
+    x:Class="PhotosWindows.App.Views.KeywordsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:PhotosWindows.App.ViewModels">
+
+    <Grid Padding="24,8,24,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TextBlock x:Uid="Keywords_PageTitle" AutomationProperties.AutomationId="PageTitle" Text="Keywords" Style="{StaticResource PageTitleStyle}" />
+
+        <CommandBar Grid.Row="1" HorizontalAlignment="Left" DefaultLabelPosition="Right" Margin="-8,4,0,4">
+            <AppBarButton x:Uid="Keywords_Open" AutomationProperties.AutomationId="Keywords_Open" Label="See photos" Icon="Pictures" Command="{x:Bind ViewModel.OpenCommand}" />
+            <AppBarButton x:Uid="Keywords_Rename" AutomationProperties.AutomationId="Keywords_Rename" Label="Rename…" Icon="Rename" Command="{x:Bind ViewModel.RenameCommand}" />
+            <AppBarButton x:Uid="Keywords_MergeButton" AutomationProperties.AutomationId="Keywords_Merge" Label="Merge…" Command="{x:Bind ViewModel.MergeCommand}">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE71B;" /></AppBarButton.Icon>
+            </AppBarButton>
+            <AppBarButton x:Uid="Keywords_Delete" AutomationProperties.AutomationId="Keywords_Delete" Label="Delete…" Icon="Delete" Command="{x:Bind ViewModel.DeleteCommand}" />
+        </CommandBar>
+
+        <ListView x:Name="List" Grid.Row="2" x:Uid="Keywords_List" AutomationProperties.AutomationId="Keywords_List" AutomationProperties.Name="Keywords" Margin="-12,0,-24,0" Padding="0,0,24,16"
+                  ItemsSource="{x:Bind ViewModel.Rows}" SelectionMode="Extended" SelectionChanged="OnSelectionChanged" DoubleTapped="OnDoubleTapped" KeyDown="OnKeyDown">
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="vm:KeywordRow">
+                    <StackPanel Orientation="Horizontal" Spacing="10" AutomationProperties.Name="{x:Bind AccessibleName}">
+                        <TextBlock Text="{x:Bind Name}" />
+                        <TextBlock Text="{x:Bind CountText}" Opacity="0.6" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <TextBlock Grid.Row="2" x:Uid="Keywords_Empty" AutomationProperties.AutomationId="Keywords_Empty" Text="There are no keywords yet." Opacity="0.7" TextWrapping="Wrap" Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}" />
+    </Grid>
+</Page>

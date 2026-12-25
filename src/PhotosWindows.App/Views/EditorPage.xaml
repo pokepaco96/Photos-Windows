@@ -38,6 +38,10 @@
             <AppBarToggleButton x:Uid="Editor_Crop" AutomationProperties.AutomationId="Editor_Crop" Label="Crop" IsChecked="{x:Bind ViewModel.IsCropMode, Mode=OneWay}" Command="{x:Bind ViewModel.ToggleCropCommand}">
                 <AppBarToggleButton.Icon><FontIcon Glyph="&#xE7A8;" /></AppBarToggleButton.Icon>
             </AppBarToggleButton>
+            <AppBarButton x:Uid="Editor_Versions" AutomationProperties.AutomationId="Editor_Versions" Label="Earlier edits" IsEnabled="{x:Bind ViewModel.HasVersions, Mode=OneWay}">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
+                <AppBarButton.Flyout><MenuFlyout Opening="OnVersionsOpening" Placement="Bottom" /></AppBarButton.Flyout>
+            </AppBarButton>
             <AppBarSeparator />
             <AppBarButton x:Uid="Editor_Cancel" AutomationProperties.AutomationId="Editor_Cancel" Label="Cancel" Icon="Cancel" Command="{x:Bind ViewModel.CancelCommand}" />
             <AppBarButton x:Uid="Editor_Done" AutomationProperties.AutomationId="Editor_Done" Label="Done" Icon="Accept" Command="{x:Bind ViewModel.SaveCommand}" />

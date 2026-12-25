@@ -335,10 +335,37 @@ public sealed class AssetRepository : IAssetRepository
             await RefreshFtsAsync(c, t, [id]).ConfigureAwait(false);
         }, cancellationToken);
 
-    public Task UpdateCaptureDateAsync(long id, CaptureDate date, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync(
-            "UPDATE assets SET capture_local = @local, capture_offset_min = @offset, date_source = @source WHERE id = @id",
-            new { id, local = DbFormat.Local(date.LocalDateTime), offset = date.UtcOffset is { } o ? (int?)o.TotalMinutes : null, source = (int)date.Source }, t), cancellationToken);
+    public Task<CaptureSpan?> GetCaptureSpanAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken) =>
+        _db.ReadAsync(async c =>
+        {
+            var (count, first, last) = await c.QuerySingleAsync<(long, string?, string?)>(
+                "SELECT count(*), min(capture_local), max(capture_local) FROM assets WHERE id IN (SELECT value FROM json_each(@ids))", new { ids = Json(ids) }).ConfigureAwait(false);
+            return count == 0 ? null : new CaptureSpan((int)count, DbFormat.ParseLocal(first!), DbFormat.ParseLocal(last!));
+        }, cancellationToken);
+
+    public Task<IReadOnlyList<DatedAsset>> ShiftCaptureDatesAsync(IReadOnlyCollection<long> ids, TimeSpan by, CancellationToken cancellationToken) =>
+        _db.WriteAsync<IReadOnlyList<DatedAsset>>(async (c, t) =>
+        {
+            var before = (await c.QueryAsync<(long Id, string Local, long? Offset, long Source)>(
+                "SELECT id, capture_local, capture_offset_min, date_source FROM assets WHERE id IN (SELECT value FROM json_each(@ids))", new { ids = Json(ids) }, t).ConfigureAwait(false))
+                .Select(r => new DatedAsset(r.Id, new CaptureDate(DbFormat.ParseLocal(r.Local), r.Offset is { } o ? TimeSpan.FromMinutes(o) : null, (DateSource)r.Source))).ToList();
+            await SetDatesAsync(c, t, before.Select(d => d with { Date = d.Date.Shift(by) }).ToList()).ConfigureAwait(false);
+            return before;
+        }, cancellationToken);
+
+    public Task<int> SetCaptureDatesAsync(IReadOnlyCollection<DatedAsset> dates, CancellationToken cancellationToken) =>
+        _db.WriteAsync((c, t) => SetDatesAsync(c, t, dates), cancellationToken);
+
+    /// <summary>One statement for all of them: with one per photo, 50,000 took seconds.</summary>
+    private static Task<int> SetDatesAsync(SqliteConnection c, SqliteTransaction t, IReadOnlyCollection<DatedAsset> dates)
+    {
+        var rows = dates.Select(d => new object?[] { d.Id, DbFormat.Local(d.Date.LocalDateTime), (int?)d.Date.UtcOffset?.TotalMinutes, (int)d.Date.Source });
+        return c.ExecuteAsync("""
+            UPDATE assets SET capture_local = d.local, capture_offset_min = d.offset, date_source = d.source
+            FROM (SELECT value ->> 0 AS id, value ->> 1 AS local, value ->> 2 AS offset, value ->> 3 AS source FROM json_each(@rows)) d
+            WHERE assets.id = d.id
+            """, new { rows = System.Text.Json.JsonSerializer.Serialize(rows) }, t);
+    }
 
     public Task SetThumbnailStateAsync(long id, ThumbnailState state, CancellationToken cancellationToken) =>
         _db.WriteTogetherAsync((c, t) => c.ExecuteAsync("UPDATE assets SET thumb_state = @s WHERE id = @id", new { id, s = (int)state }, t), cancellationToken);
@@ -488,7 +515,8 @@ public sealed class AssetRepository : IAssetRepository
     {
         var sql = field switch
         {
-            SmartField.Camera => "SELECT DISTINCT trim(CASE WHEN camera_model LIKE camera_make || '%' THEN camera_model ELSE coalesce(camera_make,'') || ' ' || coalesce(camera_model,'') END) AS v FROM assets WHERE camera_model IS NOT NULL OR camera_make IS NOT NULL ORDER BY v",
+            SmartField.Camera => "SELECT DISTINCT trim(CASE WHEN camera_model LIKE camera_make || '%' THEN camera_model ELSE coalesce(camera_make,'') || ' ' || coalesce(camera_model,'') END) AS v FROM assets WHERE (camera_model IS NOT NULL OR camera_make IS NOT NULL) AND is_hidden = 0 AND deleted_utc IS NULL ORDER BY v",
+            SmartField.CaptureDate => "SELECT DISTINCT substr(capture_local, 1, 4) AS v FROM assets WHERE is_hidden = 0 AND deleted_utc IS NULL AND capture_local >= '1826' ORDER BY v DESC",
             SmartField.Lens => "SELECT DISTINCT lens FROM assets WHERE lens IS NOT NULL ORDER BY lens",
             SmartField.Format => "SELECT DISTINCT format FROM assets ORDER BY format",
             SmartField.Keyword => "SELECT name FROM keywords ORDER BY name",

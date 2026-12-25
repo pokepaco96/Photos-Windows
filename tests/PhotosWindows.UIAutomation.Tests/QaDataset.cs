@@ -128,13 +128,13 @@ public sealed class QaDataset
 
     public static string Sha256(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
 
-    internal static void Jpeg(string path, int seed, DateTime taken, TimeSpan? offset, GeoLocation? location, string? title, IReadOnlyList<string> keywords)
+    internal static void Jpeg(string path, int seed, DateTime taken, TimeSpan? offset, GeoLocation? location, string? title, IReadOnlyList<string> keywords, int width = 1600, int height = 1067)
     {
-        using var bmp = Pattern(1600, 1067, seed);
+        using var bmp = Pattern(width, height, seed);
         using var image = SKImage.FromBitmap(bmp);
         using var data = image.Encode(SKEncodedImageFormat.Jpeg, 90);
         var metadata = new ExportMetadata(new CaptureDate(taken, offset, DateSource.ExifOriginal),
-            new CameraInfo("QA Labs", "QA Cam 1", "QA 35mm", 2.8, 1 / 250.0, 200, 35), location, 1600, 1067, title, null, keywords, 0);
+            new CameraInfo("QA Labs", "QA Cam 1", "QA 35mm", 2.8, 1 / 250.0, 200, 35), location, width, height, title, null, keywords, 0);
         File.WriteAllBytes(path, JpegMetadataWriter.Inject(data.ToArray(), metadata, includeLocation: location is not null, includeDescriptive: true));
     }
 

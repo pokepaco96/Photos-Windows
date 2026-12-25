@@ -13,11 +13,12 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.App.ViewModels;
 
 /// <summary>A folder or album card in the albums browser.</summary>
-public sealed class AlbumCardViewModel
+public sealed partial class AlbumCardViewModel : ObservableObject
 {
-    public AlbumCardViewModel(Album album, LazyPicture cover)
+    /// <param name="cover">Loads the cover of the card, and how many photos it has when that is not known yet.</param>
+    public AlbumCardViewModel(Album album, Func<AlbumCardViewModel, CancellationToken, Task<ImageSource?>> cover)
     {
-        Cover = cover;
+        Cover = new LazyPicture(ct => cover(this, ct));
         Album = album;
         Name = album.Name;
         Subtitle = album.Kind == AlbumKind.Smart ? Loc.Get("Albums_Smart") : Loc.Format("Albums_ItemCount", album.ItemCount);
@@ -36,7 +37,9 @@ public sealed class AlbumCardViewModel
     public Album? Album { get; }
     public AlbumFolder? Folder { get; }
     public string Name { get; }
-    public string Subtitle { get; }
+
+    [ObservableProperty] public partial string Subtitle { get; set; }
+
     public string Glyph { get; }
     public bool IsFolder => Folder is not null;
 
@@ -74,7 +77,7 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
 
         foreach (var a in albums.Where(a => a.FolderId == folderId).OrderBy(a => a.Kind).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            Items.Add(new AlbumCardViewModel(a, new LazyPicture(token => LoadCoverAsync(a, token))));
+            Items.Add(new AlbumCardViewModel(a, (card, token) => LoadCoverAsync(card, a, token)));
         }
 
         Breadcrumb.Clear();
@@ -94,9 +97,18 @@ public sealed partial class AlbumsViewModel(OrganizationService organization, Na
     /// <summary>The page was left.</summary>
     public void Leave() => _load.Cancel();
 
-    private async Task<ImageSource?> LoadCoverAsync(Album album, CancellationToken ct)
+    private async Task<ImageSource?> LoadCoverAsync(AlbumCardViewModel card, Album album, CancellationToken ct)
     {
-        if (album.CoverAssetId is not { } cover) return null;
+        var first = album.CoverAssetId;
+        if (album.Kind == AlbumKind.Smart)
+        {
+            // Its photos are looked for only when the card is on screen: every smart album is a search in the whole library.
+            (var count, first) = await organization.GetSmartContentAsync(album, ct);
+            ct.ThrowIfCancellationRequested();
+            card.Subtitle = Loc.Count("Albums_Smart", count);
+        }
+
+        if (first is not { } cover) return null;
         return await thumbnails.GetOrCreateAsync(cover, ThumbnailSize.Small, ct) is { } picture ? await images.FromCacheAsync(picture, 400, ct) : null;
     }
 

@@ -14,6 +14,12 @@ public sealed record PresetItem(string Name, string DisplayName)
     public string AutomationId => "Preset_" + Name;
 }
 
+/// <summary>An edit saved before: when, and what it changed.</summary>
+public sealed record VersionItem(int Version, string Text, EditRecipe Recipe)
+{
+    public string AutomationId => $"Editor_Version_{Version}";
+}
+
 public sealed record AspectItem(string Key, string DisplayName, double? Ratio);
 
 /// <summary>
@@ -42,6 +48,11 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
         new("16:9", "16:9", 16.0 / 9),
         new("4:5", "4:5", 4.0 / 5),
     ];
+
+    /// <summary>Every edit saved for this photo, newest first.</summary>
+    [ObservableProperty] public partial IReadOnlyList<VersionItem> Versions { get; set; } = [];
+
+    [ObservableProperty] public partial bool HasVersions { get; set; }
 
     [ObservableProperty] public partial ImageSource? Preview { get; set; }
     [ObservableProperty] public partial bool IsLoading { get; set; }
@@ -95,6 +106,8 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
             var asset = await assets.GetAsync(assetId, ct);
             FileName = asset?.FileName ?? string.Empty;
             var session = await editing.StartSessionAsync(assetId, ct);
+            Versions = Describe(await editing.GetHistoryAsync(assetId, ct));
+            HasVersions = Versions.Count > 0;
             var source = await editing.LoadPreviewSourceAsync(assetId, PreviewSize, ct);
             if (ct.IsCancellationRequested) return; // the page was left: do not keep the decoded photo
             _session = session;
@@ -121,6 +134,28 @@ public sealed partial class EditorViewModel(EditingService editing, IAssetReposi
         {
             IsLoading = false;
         }
+    }
+
+    private static List<VersionItem> Describe(IReadOnlyList<StoredRecipe> history) => history.Select((version, i) =>
+    {
+        var before = i + 1 < history.Count ? history[i + 1].Recipe : EditRecipe.Identity;
+        var changed = version.Recipe.IsIdentity ? Loc.Get("Editor_VersionNone") : string.Join(", ", version.Recipe.DifferencesFrom(before).Select(NameOf));
+        return new VersionItem(version.Version, $"{version.UpdatedUtc.ToLocalTime():g} · {changed}", version.Recipe);
+    }).ToList();
+
+    private static string NameOf(string adjustment) => Loc.Get(adjustment switch
+    {
+        nameof(EditRecipe.Crop) => "Editor_Crop/Label",
+        nameof(EditRecipe.StraightenDegrees) => "Edit_Straighten/Header",
+        "Geometry" => "Edit_Turned",
+        _ => $"Edit_{adjustment}/Header",
+    });
+
+    /// <summary>Puts the photo as it was in an earlier edit. Like any other change, it can be undone and is kept only when saved.</summary>
+    public void Recover(VersionItem version)
+    {
+        Apply(version.Recipe, null);
+        SyncFromRecipe();
     }
 
     private static bool IsImageError(Exception ex) =>

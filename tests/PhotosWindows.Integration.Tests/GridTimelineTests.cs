@@ -117,6 +117,34 @@ public class GridTimelineTests
         Assert.Null(GridDiff.Plan(many, few, 2));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void Each_year_and_month_says_where_it_starts(int direction)
+    {
+        var random = new Random(4);
+        var dates = Enumerable.Range(0, 700).Select(_ => new DateTime(2015, 1, 1).AddDays(random.Next(3000))).OrderBy(d => d.Ticks * direction).ToList();
+        var years = DateIndex.Build(dates.Select((d, i) => Row(i, d)).ToList());
+
+        Assert.Equal(dates.Select(d => d.Year).Distinct(), years.Select(y => y.Year));
+        for (var i = 0; i < dates.Count; i++)
+        {
+            var (y, m) = DateIndex.At(years, i)!.Value;
+            Assert.Equal((dates[i].Year, dates[i].Month), (years[y].Year, years[y].Months[m].Month));
+        }
+
+        foreach (var year in years)
+        {
+            Assert.Equal(dates.FindIndex(d => d.Year == year.Year), year.First);
+            Assert.Equal(dates.Count(d => d.Year == year.Year), year.Count);
+            Assert.Equal(year.Count, year.Months.Sum(m => m.Count));
+            Assert.All(year.Months, m => Assert.Equal(dates.FindIndex(d => d.Year == year.Year && d.Month == m.Month), m.First));
+        }
+
+        Assert.Null(DateIndex.At([], 0));
+        Assert.Empty(DateIndex.Build([]));
+    }
+
     [Fact]
     public void The_only_group_is_kept_when_it_becomes_empty() =>
         // An album without grouping: the page is bound to that group object.

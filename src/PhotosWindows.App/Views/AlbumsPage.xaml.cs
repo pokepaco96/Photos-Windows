@@ -29,11 +29,22 @@ public sealed partial class AlbumsPage : Page
     private void OnCardContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not AlbumCardViewModel card) return;
-        if (args.InRecycleQueue) card.Cover.Hide();
-        else card.Cover.Show();
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(args.ItemContainer, $"{card.Name}, {card.Subtitle}");
+        if (args.InRecycleQueue)
+        {
+            card.Cover.Hide();
+            if (_named.Remove(args.ItemContainer, out var old)) card.PropertyChanged -= old;
+            return;
+        }
+
+        var container = args.ItemContainer;
+        void Name() => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, $"{card.Name}, {card.Subtitle}");
+        Name();
+        if (!_named.ContainsKey(container)) card.PropertyChanged += _named[container] = (_, _) => Name(); // how many photos a smart album has is known later
+        card.Cover.Show();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "AlbumCard_" + card.Name);
     }
+
+    private readonly Dictionary<Microsoft.UI.Xaml.Controls.Primitives.SelectorItem, System.ComponentModel.PropertyChangedEventHandler> _named = [];
 
     private static AlbumCardViewModel? CardOf(object sender) => (sender as FrameworkElement)?.Tag as AlbumCardViewModel;
 

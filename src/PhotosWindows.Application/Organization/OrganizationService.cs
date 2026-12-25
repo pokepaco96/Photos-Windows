@@ -164,10 +164,19 @@ public sealed class OrganizationService
         Changed();
     }
 
-    public async Task SetCaptureDateAsync(long id, DateTime localDateTime, TimeSpan? offset, CancellationToken ct)
+    /// <summary>When the first and the last of some photos were taken.</summary>
+    public Task<CaptureSpan?> GetCaptureSpanAsync(IReadOnlyCollection<long> ids, CancellationToken ct) => _assets.GetCaptureSpanAsync(ids, ct);
+
+    /// <summary>
+    /// Corrects when some photos were taken: all of them move the same, so they keep their order and distance. Only the
+    /// catalog changes, never the files.
+    /// </summary>
+    public async Task ShiftCaptureDatesAsync(IReadOnlyCollection<long> ids, TimeSpan by, CancellationToken ct)
     {
-        await _assets.UpdateCaptureDateAsync(id, new CaptureDate(localDateTime, offset, DateSource.Manual), ct).ConfigureAwait(false);
-        Changed();
+        if (by == TimeSpan.Zero) return;
+        var library = _context.RequireCurrent();
+        var before = await _assets.ShiftCaptureDatesAsync(ids, by, ct).ConfigureAwait(false);
+        Done(library, UndoableKind.CaptureDate, before.Select(d => d.Id).ToList(), c => _assets.SetCaptureDatesAsync(before, c));
     }
 
     // ---- Keywords ----
@@ -187,9 +196,19 @@ public sealed class OrganizationService
         Changed();
     }
 
-    public Task RenameKeywordAsync(long id, string name, CancellationToken ct) => _keywords.RenameAsync(id, name, ct);
+    /// <summary>Renames a keyword, or merges several into one with that name (which may be another that exists).</summary>
+    public async Task RenameKeywordsAsync(IReadOnlyCollection<long> ids, string name, CancellationToken ct)
+    {
+        await _keywords.RenameAsync(ids, name, ct).ConfigureAwait(false);
+        Changed();
+    }
 
-    public Task DeleteKeywordAsync(long id, CancellationToken ct) => _keywords.DeleteAsync(id, ct);
+    /// <summary>Takes some keywords off every photo; the photos stay.</summary>
+    public async Task DeleteKeywordsAsync(IReadOnlyCollection<long> ids, CancellationToken ct)
+    {
+        await _keywords.DeleteAsync(ids, ct).ConfigureAwait(false);
+        Changed();
+    }
 
     // ---- Albums ----
     public Task<IReadOnlyList<Album>> GetAlbumsAsync(CancellationToken ct) => _albums.GetAlbumsAsync(ct);
@@ -197,6 +216,16 @@ public sealed class OrganizationService
     public Task<IReadOnlyList<AlbumFolder>> GetFoldersAsync(CancellationToken ct) => _albums.GetFoldersAsync(ct);
 
     public Task<Album?> GetAlbumAsync(long id, CancellationToken ct) => _albums.GetAlbumAsync(id, ct);
+
+    /// <summary>What a smart album holds right now: how many photos, and the one its grid shows first.</summary>
+    public async Task<(int Count, long? Cover)> GetSmartContentAsync(Album album, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(album);
+        if (album.SmartDefinition is not { } rules) return (0, null);
+        var query = new AssetQuery { Smart = rules };
+        var count = await _assets.CountAsync(query, ct).ConfigureAwait(false);
+        return (count, count == 0 ? null : (await _assets.QueryAsync(query with { Limit = 1 }, ct).ConfigureAwait(false)).FirstOrDefault()?.Id);
+    }
 
     public Task<IReadOnlyList<Album>> GetAlbumsContainingAsync(long assetId, CancellationToken ct) => _albums.GetAlbumsContainingAsync(assetId, ct);
 

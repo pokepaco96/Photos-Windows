@@ -41,6 +41,20 @@ public sealed partial class EditorPage : Page
 
     private void OnPresetClick(object sender, RoutedEventArgs e) => ViewModel.ApplyPresetCommand.Execute((sender as FrameworkElement)?.Tag as PresetItem);
 
+    private void OnVersionsOpening(object? sender, object e)
+    {
+        var menu = (MenuFlyout)sender!;
+        menu.Items.Clear();
+        foreach (var version in ViewModel.Versions)
+        {
+            var item = new MenuFlyoutItem { Text = version.Text };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, version.AutomationId);
+            if (version.Recipe == ViewModel.Current) item.Icon = new SymbolIcon(Symbol.Accept); // the one on screen
+            item.Click += (_, _) => ViewModel.Recover(version);
+            menu.Items.Add(item);
+        }
+    }
+
     private void OnCompareChecked(object sender, RoutedEventArgs e) => ViewModel.SetComparing(true);
 
     private void OnCompareUnchecked(object sender, RoutedEventArgs e) => ViewModel.SetComparing(false);

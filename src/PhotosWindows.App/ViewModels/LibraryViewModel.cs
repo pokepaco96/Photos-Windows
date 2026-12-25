@@ -66,6 +66,12 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
     public BulkObservableCollection<AssetGroup> Groups { get; } = [];
 
+    /// <summary>The years and months beside the grid.</summary>
+    public DateBar Dates { get; } = new();
+
+    /// <summary>Where each year and month of the grid starts; none when it is not sorted by date or is quick to scroll.</summary>
+    public IReadOnlyList<YearMark> Years => _shown?.Years ?? [];
+
     /// <summary>Photos selected in the grid, in the order they are shown. Listed only when a command needs them.</summary>
     public IReadOnlyList<long> SelectedIds => _selectedIds ??= ListSelection();
 
@@ -229,6 +235,8 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         Title = _target.Title
             ?? _album?.Name
             ?? (_person is not null ? PeopleCoordinator.DisplayName(_person) : null)
+            ?? target.Keyword
+            ?? target.Camera
             ?? (target.SearchText is { } q ? Loc.Format("Search_Title", q) : Loc.Get("Scope_" + target.Scope));
         await ReloadAsync();
     }
@@ -241,6 +249,8 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             AlbumId = IsManualAlbum ? _album!.Id : null,
             PersonId = _target.PersonId,
             Ids = _target.Ids,
+            Keywords = _target.Keyword is { } keyword ? [keyword] : [],
+            Camera = _target.Camera,
             Smart = IsSmartAlbum ? _album!.SmartDefinition : null,
             MediaType = MediaFilterIndex switch { 1 => MediaType.Photo, 2 => MediaType.Video, _ => null },
             Favorite = FavoritesOnly == true ? true : null,
@@ -267,9 +277,10 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             if (cts.IsCancellationRequested) return;
             var queryMs = sw.ElapsedMilliseconds;
             var mode = CanGroup ? (GroupingMode)GroupingIndex : GroupingMode.None;
-            var shown = _shown ?? new ShownGrid(Groups.SelectMany(g => g).Select(i => i.Summary).ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Select(i => i.Id).ToList())).ToList());
+            var shown = _shown ?? new ShownGrid(Groups.SelectMany(g => g).Select(i => i.Summary).ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Select(i => i.Id).ToList())).ToList(), []);
             // Everything that goes through all the photos happens here: with 100,000 of them, on the UI thread it was a pause.
-            var next = await Task.Run(() => NextGrid.Compare(shown, rows, mode, cts.Token), cts.Token);
+            var dated = CanGroup && rows.Count >= DateBar.MinPhotos;
+            var next = await Task.Run(() => NextGrid.Compare(shown, rows, mode, dated, cts.Token), cts.Token);
             if (cts.IsCancellationRequested) return;
             var groupMs = sw.ElapsedMilliseconds;
 
@@ -289,7 +300,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
                 Loc.Format(videos == 1 ? "Library_VideoOne" : "Library_VideoMany", videos));
             IsEmpty = rows.Count == 0;
             (EmptyTitle, EmptyMessage) = EmptyTexts();
-            ShowImportHint = IsEmpty && _target.Scope == LibraryScope.All && _target.SearchText is null && MediaFilterIndex == 0 && FavoritesOnly != true;
+            ShowImportHint = IsEmpty && _target is { Scope: LibraryScope.All, SearchText: null, Keyword: null, Camera: null, PersonId: null, Ids: null } && MediaFilterIndex == 0 && FavoritesOnly != true;
         }
         catch (OperationCanceledException)
         {
@@ -301,9 +312,9 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         }
     }
 
-    private sealed record ShownGrid(IReadOnlyList<AssetSummary> Rows, IReadOnlyList<GridGroupShape> Groups)
+    private sealed record ShownGrid(IReadOnlyList<AssetSummary> Rows, IReadOnlyList<GridGroupShape> Groups, IReadOnlyList<YearMark> Years)
     {
-        public static ShownGrid Empty { get; } = new([], []);
+        public static ShownGrid Empty { get; } = new([], [], []);
     }
 
     /// <summary>The grid after a query and how to get to it: a few changes, or all of it again (<see cref="Changes"/> is null).</summary>
@@ -315,14 +326,14 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         /// </summary>
         private const int MaxIncrementalPhotos = 600;
 
-        public static NextGrid Compare(ShownGrid shown, IReadOnlyList<AssetSummary> rows, GroupingMode mode, CancellationToken ct)
+        public static NextGrid Compare(ShownGrid shown, IReadOnlyList<AssetSummary> rows, GroupingMode mode, bool dated, CancellationToken ct)
         {
             var split = GridTimeline.Split(rows, mode, CultureInfo.CurrentCulture);
             var shape = split.Select(g => new GridGroupShape(g.Title, Enumerable.Range(g.Start, g.Count).Select(i => rows[i].Id).ToList())).ToList();
             var changes = shown.Groups.Count == 0 ? null : GridDiff.Plan(shown.Groups, shape, MaxIncrementalPhotos);
             ct.ThrowIfCancellationRequested();
             var photos = rows.Count(r => r.MediaType == MediaType.Photo);
-            var grid = new ShownGrid(rows, shape);
+            var grid = new ShownGrid(rows, shape, dated ? DateIndex.Build(rows) : []);
             if (changes is null)
             {
                 var tiles = new Dictionary<long, AssetItemViewModel>(rows.Count);
@@ -389,7 +400,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
     private (string, string) EmptyTexts()
     {
-        if (_target.SearchText is not null) return (Loc.Get("Empty_SearchTitle"), Loc.Get("Empty_SearchMessage"));
+        if (_target.SearchText is not null || _target.Keyword is not null || _target.Camera is not null) return (Loc.Get("Empty_SearchTitle"), Loc.Get("Empty_SearchMessage"));
         if (IsSmartAlbum) return (Loc.Get("Empty_SmartTitle"), Loc.Get("Empty_SmartMessage"));
         if (IsManualAlbum) return (Loc.Get("Empty_AlbumTitle"), Loc.Get("Empty_AlbumMessage"));
         if (_target.PersonId is not null) return (Loc.Get("Empty_PersonTitle"), Loc.Get("Empty_PersonMessage"));
@@ -467,6 +478,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     [RelayCommand] private Task UnfavoriteAsync() => _actions.SetFavoriteAsync(SelectedIds, false);
     [RelayCommand] private Task AddToAlbumAsync() => _actions.AddToAlbumAsync(SelectedIds);
     [RelayCommand] private Task AddKeywordsAsync() => _actions.AddKeywordsAsync(SelectedIds);
+    [RelayCommand] private Task ChangeDateAsync() => _actions.ChangeDateAsync(SelectedIds);
     [RelayCommand] private Task HideAsync() => _actions.SetHiddenAsync(SelectedIds, true);
     [RelayCommand] private Task UnhideAsync() => _actions.SetHiddenAsync(SelectedIds, false);
     [RelayCommand] private Task TrashAsync() => _actions.MoveToTrashAsync(SelectedIds);

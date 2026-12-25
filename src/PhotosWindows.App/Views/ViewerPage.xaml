@@ -140,6 +140,7 @@
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
+                <HyperlinkButton x:Uid="Info_ChangeDate" AutomationProperties.AutomationId="Info_ChangeDate" Content="Change date…" Command="{x:Bind ViewModel.ChangeDateCommand}" />
                 <HyperlinkButton x:Uid="Info_ClearLocation" AutomationProperties.AutomationId="Info_ClearLocation" Content="Remove location from catalogue" Command="{x:Bind ViewModel.ClearLocationCommand}" />
             </StackPanel>
         </ScrollViewer>

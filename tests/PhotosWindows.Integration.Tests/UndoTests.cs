@@ -30,7 +30,7 @@ public sealed class UndoTests : IAsyncLifetime
     private async Task<string> StateAsync()
     {
         await using var c = new SqliteConnection($"Data Source={_host.Get<ILibraryContext>().Current!.DatabasePath};Mode=ReadOnly");
-        var assets = await c.QueryAsync<string>("SELECT id || ':' || is_favorite || is_hidden || ':' || coalesce(deleted_utc, '-') FROM assets ORDER BY id");
+        var assets = await c.QueryAsync<string>("SELECT id || ':' || is_favorite || is_hidden || ':' || coalesce(deleted_utc, '-') || ':' || capture_local || coalesce(capture_offset_min, '-') || date_source FROM assets ORDER BY id");
         var albums = await c.QueryAsync<string>("SELECT album_id || '/' || asset_id || '@' || position || ' ' || added_utc FROM album_assets ORDER BY album_id, asset_id");
         var found = await c.QueryAsync<string>("SELECT f.rowid || '=' || f.albums FROM assets_fts f ORDER BY f.rowid");
         return string.Join('\n', [.. assets, .. albums, .. found]);
@@ -95,6 +95,35 @@ public sealed class UndoTests : IAsyncLifetime
         Assert.Equal(UndoableKind.RemoveFromAlbum, (await Undo.UndoAsync(Ct))!.Change.Kind);
         Assert.Equal(original, await StateAsync());
         Assert.Equal(_ids, await _host.Get<IAlbumRepository>().GetAlbumAssetIdsAsync(album, Ct));
+    }
+
+    [Fact]
+    public async Task Corrected_dates_move_together_and_go_back_to_what_they_were()
+    {
+        await _host.Assets.SetCaptureDatesAsync([new DatedAsset(_ids[2], new CaptureDate(new DateTime(2022, 3, 1, 0, 30, 15, 250), TimeSpan.FromHours(2), DateSource.ExifOriginal))], Ct);
+        var before = await StateAsync();
+        var span = (await _host.Organization.GetCaptureSpanAsync([_ids[0], _ids[2]], Ct))!;
+        Assert.Equal(new CaptureSpan(2, new DateTime(2020, 5, 1, 12, 0, 0), new DateTime(2022, 3, 1, 0, 30, 15, 250)), span);
+
+        await _host.Organization.ShiftCaptureDatesAsync([_ids[0], _ids[2]], TimeSpan.FromHours(-1), Ct);
+
+        Assert.Equal(new CaptureDate(new DateTime(2020, 5, 1, 11, 0, 0), TimeSpan.FromHours(2), DateSource.Manual), (await _host.Assets.GetAsync(_ids[0], Ct))!.CaptureDate);
+        Assert.Equal(new CaptureDate(new DateTime(2022, 2, 28, 23, 30, 15, 250), TimeSpan.FromHours(2), DateSource.Manual), (await _host.Assets.GetAsync(_ids[2], Ct))!.CaptureDate);
+        Assert.Equal(2, (await Undo.UndoAsync(Ct))!.Count);
+        Assert.Equal(before, await StateAsync());
+    }
+
+    [Fact]
+    public async Task Dates_that_do_not_exist_change_nothing()
+    {
+        var before = await StateAsync();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _host.Organization.ShiftCaptureDatesAsync(_ids, new DateTime(1828, 1, 1) - new DateTime(2025, 5, 1), Ct));
+        await _host.Organization.ShiftCaptureDatesAsync(_ids, TimeSpan.Zero, Ct);
+
+        Assert.Equal(before, await StateAsync());
+        Assert.False(Undo.CanUndo);
+        Assert.Null(await _host.Organization.GetCaptureSpanAsync([-1], Ct));
     }
 
     [Fact]
@@ -177,7 +206,7 @@ public sealed class UndoTests : IAsyncLifetime
             _host.Clock.UtcNow = _host.Clock.UtcNow.AddMinutes(7);
             var some = _ids.Where(_ => random.Next(2) == 0).ToList();
             var shuffled = _ids.OrderBy(_ => random.Next()).ToList();
-            await (random.Next(8) switch
+            await (random.Next(9) switch
             {
                 0 => _host.Organization.SetFavoriteAsync(some, random.Next(2) == 0, Ct),
                 1 => _host.Organization.SetHiddenAsync(some, random.Next(2) == 0, Ct),
@@ -186,6 +215,7 @@ public sealed class UndoTests : IAsyncLifetime
                 4 => _host.Organization.AddToAlbumAsync(album, shuffled.Take(3).ToList(), Ct),
                 5 => _host.Organization.RemoveFromAlbumAsync(album, some, Ct),
                 6 => _host.Organization.SetAlbumOrderAsync(album, shuffled, Ct),
+                7 => _host.Organization.ShiftCaptureDatesAsync(some, TimeSpan.FromMinutes(random.Next(1, 100_000)), Ct),
                 _ => MoveOneAsync(album, random),
             });
         }

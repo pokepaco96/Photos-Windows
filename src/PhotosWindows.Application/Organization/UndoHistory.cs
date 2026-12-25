@@ -13,6 +13,7 @@ public enum UndoableKind
     AddToAlbum,
     RemoveFromAlbum,
     ReorderAlbum,
+    CaptureDate,
 }
 
 /// <summary>Something the user did that can be taken back. <paramref name="Ids"/> are only the photos that really changed.</summary>

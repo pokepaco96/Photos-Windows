@@ -110,6 +110,31 @@ public sealed record EditRecipe
         };
     }
 
+    /// <summary>The adjustments that differ from <paramref name="other"/>, by their property names; "Geometry" stands for turns and flips.</summary>
+    public IReadOnlyList<string> DifferencesFrom(EditRecipe other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var (a, b) = (Normalize(), other.Normalize());
+        return new (string Name, bool Differs)[]
+        {
+            (nameof(Crop), a.Crop != b.Crop),
+            ("Geometry", a.QuarterTurns != b.QuarterTurns || a.FlipHorizontal != b.FlipHorizontal || a.FlipVertical != b.FlipVertical),
+            (nameof(StraightenDegrees), a.StraightenDegrees != b.StraightenDegrees),
+            (nameof(Exposure), a.Exposure != b.Exposure),
+            (nameof(Brightness), a.Brightness != b.Brightness),
+            (nameof(Contrast), a.Contrast != b.Contrast),
+            (nameof(Highlights), a.Highlights != b.Highlights),
+            (nameof(Shadows), a.Shadows != b.Shadows),
+            (nameof(Saturation), a.Saturation != b.Saturation),
+            (nameof(Vibrance), a.Vibrance != b.Vibrance),
+            (nameof(Temperature), a.Temperature != b.Temperature),
+            (nameof(Tint), a.Tint != b.Tint),
+            (nameof(BlackAndWhite), a.BlackAndWhite != b.BlackAndWhite),
+            (nameof(Vignette), a.Vignette != b.Vignette),
+            (nameof(Sharpness), a.Sharpness != b.Sharpness),
+        }.Where(x => x.Differs).Select(x => x.Name).ToList();
+    }
+
     /// <summary>Resets a single adjustment by its property name (as used by the editor UI).</summary>
     public EditRecipe Reset(string adjustment) => adjustment switch
     {

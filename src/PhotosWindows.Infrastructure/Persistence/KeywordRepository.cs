@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using PhotosWindows.Application.Abstractions;
@@ -14,8 +15,9 @@ public sealed class KeywordRepository : IKeywordRepository
     public Task<IReadOnlyList<Keyword>> GetAllAsync(CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<Keyword>>(async c =>
             (await c.QueryAsync<(long Id, string Name, long Count)>("""
-                SELECT k.id, k.name, count(ak.asset_id) FROM keywords k
+                SELECT k.id, k.name, count(a.id) FROM keywords k
                 LEFT JOIN asset_keywords ak ON ak.keyword_id = k.id
+                LEFT JOIN assets a ON a.id = ak.asset_id AND a.is_hidden = 0 AND a.deleted_utc IS NULL
                 GROUP BY k.id ORDER BY k.name COLLATE NOCASE
                 """).ConfigureAwait(false)).Select(r => new Keyword(r.Id, r.Name, (int)r.Count)).ToList(),
             cancellationToken);
@@ -56,34 +58,43 @@ public sealed class KeywordRepository : IKeywordRepository
             await AssetRepository.RefreshFtsAsync(c, t, assetIds).ConfigureAwait(false);
         }, cancellationToken);
 
-    public Task RenameAsync(long keywordId, string newName, CancellationToken cancellationToken)
+    public Task RenameAsync(IReadOnlyCollection<long> keywordIds, string newName, CancellationToken cancellationToken)
     {
         var name = LibraryRules.NormalizeName(newName, nameof(newName));
         return _db.WriteAsync(async (c, t) =>
         {
-            var existing = await c.ExecuteScalarAsync<long?>("SELECT id FROM keywords WHERE name = @name AND id <> @keywordId", new { name, keywordId }, t).ConfigureAwait(false);
-            if (existing is { } target)
-            {
-                // Merge into the existing keyword with that name.
-                await c.ExecuteAsync("INSERT OR IGNORE INTO asset_keywords(asset_id, keyword_id) SELECT asset_id, @target FROM asset_keywords WHERE keyword_id = @keywordId", new { target, keywordId }, t).ConfigureAwait(false);
-                await c.ExecuteAsync("DELETE FROM keywords WHERE id = @keywordId", new { keywordId }, t).ConfigureAwait(false);
-                keywordId = target;
-            }
-            else
-            {
-                await c.ExecuteAsync("UPDATE keywords SET name = @name WHERE id = @keywordId", new { name, keywordId }, t).ConfigureAwait(false);
-            }
+            var renamed = (await c.QueryAsync<(long Id, string Name)>("SELECT id, name FROM keywords WHERE id IN (SELECT value FROM json_each(@ids)) ORDER BY id", new { ids = AssetRepository.Json(keywordIds) }, t).ConfigureAwait(false)).ToList();
+            if (renamed.Count == 0) return;
+            var target = await c.ExecuteScalarAsync<long?>("SELECT id FROM keywords WHERE name = @name", new { name }, t).ConfigureAwait(false) ?? renamed[0].Id;
+            var others = AssetRepository.Json(renamed.Select(k => k.Id).Where(id => id != target).ToList());
+            await c.ExecuteAsync("INSERT OR IGNORE INTO asset_keywords(asset_id, keyword_id) SELECT asset_id, @target FROM asset_keywords WHERE keyword_id IN (SELECT value FROM json_each(@others))", new { target, others }, t).ConfigureAwait(false);
+            await c.ExecuteAsync("DELETE FROM keywords WHERE id IN (SELECT value FROM json_each(@others))", new { others }, t).ConfigureAwait(false);
+            // Also when it already had that name: "dog" can be renamed to "Dog".
+            if (renamed.Any(k => k.Id == target)) await c.ExecuteAsync("UPDATE keywords SET name = @name WHERE id = @target", new { name, target }, t).ConfigureAwait(false);
+            await RenameInSmartAlbumsAsync(c, t, renamed.Select(k => k.Name).ToHashSet(StringComparer.OrdinalIgnoreCase), name).ConfigureAwait(false);
 
-            var ids = (await c.QueryAsync<long>("SELECT asset_id FROM asset_keywords WHERE keyword_id = @keywordId", new { keywordId }, t).ConfigureAwait(false)).ToList();
+            var ids = (await c.QueryAsync<long>("SELECT asset_id FROM asset_keywords WHERE keyword_id = @target", new { target }, t).ConfigureAwait(false)).ToList();
             await AssetRepository.RefreshFtsAsync(c, t, ids).ConfigureAwait(false);
         }, cancellationToken);
     }
 
-    public Task DeleteAsync(long keywordId, CancellationToken cancellationToken) =>
+    private static async Task RenameInSmartAlbumsAsync(SqliteConnection c, SqliteTransaction t, HashSet<string> names, string name)
+    {
+        foreach (var (id, json) in (await c.QueryAsync<(long Id, string Json)>("SELECT id, smart_json FROM albums WHERE smart_json IS NOT NULL", transaction: t).ConfigureAwait(false)).ToList())
+        {
+            if (JsonSerializer.Deserialize<SmartAlbumDefinition>(json, AlbumRepository.JsonOptions) is not { } album) continue;
+            var rules = album.Rules.Select(r => r is { Field: SmartField.Keyword, Operator: SmartOperator.Is or SmartOperator.IsNot } && names.Contains(r.Value.Trim()) ? r with { Value = name } : r).ToList();
+            if (rules.SequenceEqual(album.Rules)) continue;
+            await c.ExecuteAsync("UPDATE albums SET smart_json = @json WHERE id = @id", new { id, json = JsonSerializer.Serialize(album with { Rules = rules }, AlbumRepository.JsonOptions) }, t).ConfigureAwait(false);
+        }
+    }
+
+    public Task DeleteAsync(IReadOnlyCollection<long> keywordIds, CancellationToken cancellationToken) =>
         _db.WriteAsync(async (c, t) =>
         {
-            var ids = (await c.QueryAsync<long>("SELECT asset_id FROM asset_keywords WHERE keyword_id = @keywordId", new { keywordId }, t).ConfigureAwait(false)).ToList();
-            await c.ExecuteAsync("DELETE FROM keywords WHERE id = @keywordId", new { keywordId }, t).ConfigureAwait(false);
+            var p = new { keywords = AssetRepository.Json(keywordIds) };
+            var ids = (await c.QueryAsync<long>("SELECT DISTINCT asset_id FROM asset_keywords WHERE keyword_id IN (SELECT value FROM json_each(@keywords))", p, t).ConfigureAwait(false)).ToList();
+            await c.ExecuteAsync("DELETE FROM keywords WHERE id IN (SELECT value FROM json_each(@keywords))", p, t).ConfigureAwait(false);
             await AssetRepository.RefreshFtsAsync(c, t, ids).ConfigureAwait(false);
         }, cancellationToken);
 }

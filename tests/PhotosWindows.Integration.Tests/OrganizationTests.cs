@@ -103,6 +103,18 @@ public class OrganizationTests
         var matches = await host.Assets.QueryAsync(new AssetQuery { Smart = album.SmartDefinition }, CancellationToken.None);
         Assert.Equal([ids[2]], matches.Select(m => m.Id).ToArray());
 
+        // The card of the album says how many there are, with the one its grid shows first as the cover; a hidden photo is neither.
+        Assert.Equal((1, (long?)ids[2]), await host.Organization.GetSmartContentAsync(album, CancellationToken.None));
+        var second = await host.Organization.CreateSmartAlbumAsync("Any", null, definition with { Match = SmartMatch.Any }, CancellationToken.None);
+        var cameras = (await host.Organization.GetAlbumAsync(second, CancellationToken.None))!;
+        var newest = (await host.Assets.QueryAsync(new AssetQuery { Smart = cameras.SmartDefinition }, CancellationToken.None))[0].Id;
+        Assert.Equal((4, (long?)newest), await host.Organization.GetSmartContentAsync(cameras, CancellationToken.None));
+        await host.Organization.SetHiddenAsync([newest], true, CancellationToken.None);
+        var (left, cover) = await host.Organization.GetSmartContentAsync(cameras, CancellationToken.None);
+        Assert.Equal(3, left);
+        Assert.NotEqual(newest, cover);
+        await host.Organization.SetHiddenAsync([newest], false, CancellationToken.None);
+
         var any = await host.Assets.QueryAsync(new AssetQuery { Smart = definition with { Match = SmartMatch.Any } }, CancellationToken.None);
         Assert.Equal(4, any.Count); // every photo matches the camera rule
 
@@ -130,9 +142,45 @@ public class OrganizationTests
         var all = await org.GetKeywordsAsync(CancellationToken.None);
         var park = all.Single(k => k.Name == "park");
         Assert.Equal(1, park.UsageCount);
-        await org.RenameKeywordAsync(park.Id, "DOG", CancellationToken.None); // merges into "dog"
+        await org.RenameKeywordsAsync([park.Id], "DOG", CancellationToken.None); // merges into "dog"
         Assert.Single(await org.GetKeywordsAsync(CancellationToken.None));
         Assert.Equal(2, (await host.Assets.QueryAsync(new AssetQuery { Keywords = ["dog"] }, CancellationToken.None)).Count);
+    }
+
+    [Fact]
+    public async Task Managing_keywords_keeps_photos_searches_and_smart_albums_right_and_tells_the_views()
+    {
+        var (host, ids) = await SeedAsync(3);
+        await using var _ = host;
+        var org = host.Organization;
+        await org.AddKeywordsAsync([ids[0]], ["perro"], CancellationToken.None);
+        await org.AddKeywordsAsync([ids[0], ids[1]], ["can"], CancellationToken.None);
+        await org.AddKeywordsAsync([ids[2]], ["chucho", "playa"], CancellationToken.None);
+        SmartAlbumDefinition Rules(string value) => new(SmartMatch.Any, [new SmartRule(SmartField.Keyword, SmartOperator.Is, value), new SmartRule(SmartField.Title, SmartOperator.Is, value)]);
+        var smart = await org.CreateSmartAlbumAsync("Perros", null, Rules("Can"), CancellationToken.None);
+        async Task<Keyword> Find(string name) => (await org.GetKeywordsAsync(CancellationToken.None)).Single(k => k.Name == name);
+        async Task<int> Search(string text) => (await host.Assets.QueryAsync(new AssetQuery { Text = text }, CancellationToken.None)).Count;
+        async Task<SmartAlbumDefinition> Smart() => (await org.GetAlbumAsync(smart, CancellationToken.None))!.SmartDefinition!;
+        var told = 0;
+        org.LibraryContentChanged += (_, _) => told++;
+
+        await org.RenameKeywordsAsync([(await Find("perro")).Id, (await Find("can")).Id, (await Find("chucho")).Id], "Perro", CancellationToken.None);
+
+        Assert.Equal(["Perro", "playa"], (await org.GetKeywordsAsync(CancellationToken.None)).Select(k => k.Name));
+        Assert.Equal(3, (await Find("Perro")).UsageCount);
+        Assert.Equal((3, 0, 0), (await Search("perro"), await Search("can"), await Search("chucho")));
+        Assert.Equal(["Perro", "Can"], (await Smart()).Rules.Select(r => r.Value)); // only the rule about keywords
+        Assert.Equal(3, (await host.Assets.QueryAsync(new AssetQuery { Smart = await Smart() }, CancellationToken.None)).Count);
+
+        await org.SetHiddenAsync([ids[2]], true, CancellationToken.None);
+        Assert.Equal((2, 0), ((await Find("Perro")).UsageCount, (await Find("playa")).UsageCount));
+
+        await org.DeleteKeywordsAsync([(await Find("Perro")).Id, (await Find("playa")).Id], CancellationToken.None);
+
+        Assert.Empty(await org.GetKeywordsAsync(CancellationToken.None));
+        Assert.Equal(0, await Search("perro"));
+        Assert.Equal(2, (await host.AllAsync()).Count);
+        Assert.Equal(3, told); // merged, hidden and deleted
     }
 
     [Fact]
@@ -192,8 +240,10 @@ public class OrganizationTests
         var path = host.Get<ILibraryContext>().Current!.Resolve((await host.Assets.GetOriginalFileAsync(ids[0], CancellationToken.None))!);
         var hash = Fixtures.Sha256(path);
         await host.Organization.UpdateDetailsAsync(ids[0], new AssetDetailsUpdate("Title", "Desc", 9, new GeoLocation(10, 20)), CancellationToken.None);
-        await host.Organization.SetCaptureDateAsync(ids[0], new DateTime(1999, 12, 31, 23, 59, 0), null, CancellationToken.None);
+        var taken = (await host.Assets.GetAsync(ids[0], CancellationToken.None))!.CaptureDate.LocalDateTime;
+        await host.Organization.ShiftCaptureDatesAsync([ids[0]], new DateTime(1999, 12, 31, 23, 59, 0) - taken, CancellationToken.None);
         var a = (await host.Assets.GetAsync(ids[0], CancellationToken.None))!;
+        Assert.Equal(new DateTime(1999, 12, 31, 23, 59, 0), a.CaptureDate.LocalDateTime);
         Assert.Equal(("Title", "Desc", 5), (a.Title, a.Description, a.Rating));
         Assert.Equal(10, a.Location!.Value.Latitude);
         Assert.Equal(DateSource.Manual, a.CaptureDate.Source);

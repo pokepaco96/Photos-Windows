@@ -110,7 +110,7 @@ public sealed class AppSession : IDisposable
             {
                 window = _automation.FromHandle(handle);
             }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or TimeoutException)
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or TimeoutException or FlaUI.Core.Exceptions.ElementNotAvailableException)
             {
                 // It closed meanwhile.
             }
@@ -571,7 +571,10 @@ public sealed class AppSession : IDisposable
             MainWindow.SetForeground();
             Thread.Sleep(200);
             // Only the app's window: the whole screen would record whatever else the person running this has open.
-            Capture.Rectangle(MainWindow.BoundingRectangle).ToFile(path);
+            // Without the invisible borders of the window, which showed a strip of what is behind.
+            var bounds = MainWindow.BoundingRectangle;
+            if (DwmGetWindowAttribute(_mainHandle, 9, out var frame, 16) == 0) bounds = System.Drawing.Rectangle.FromLTRB(frame.Left, frame.Top, frame.Right, frame.Bottom);
+            Capture.Rectangle(bounds).ToFile(path);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException)
         {
@@ -580,6 +583,11 @@ public sealed class AppSession : IDisposable
 
         return path;
     }
+
+    private readonly record struct Frame(int Left, int Top, int Right, int Bottom);
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint window, int attribute, out Frame value, int size);
 
     public string DumpTree(string name)
     {

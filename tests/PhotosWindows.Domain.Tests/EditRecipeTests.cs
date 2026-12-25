@@ -96,4 +96,24 @@ public class EditRecipeTests
     {
         Assert.Equal(new EditRecipe { Exposure = 0.5 }, new EditRecipe { Exposure = 0.5 });
     }
+
+    /// <summary>The list of earlier edits says what each one changed: an adjustment missing here would be shown as "nothing".</summary>
+    [Fact]
+    public void Every_adjustment_is_told_when_it_differs()
+    {
+        Assert.Empty(EditRecipe.Identity.DifferencesFrom(EditRecipe.Identity));
+        string[] informative = [nameof(EditRecipe.FormatVersion), nameof(EditRecipe.AspectRatio), nameof(EditRecipe.PresetName)];
+        foreach (var property in typeof(EditRecipe).GetProperties().Where(p => p.CanWrite && !informative.Contains(p.Name)))
+        {
+            var changed = new EditRecipe();
+            property.SetValue(changed, property.PropertyType == typeof(double) ? 0.5
+                : property.PropertyType == typeof(int) ? 1
+                : property.PropertyType == typeof(bool) ? true
+                : (object)new NormalizedRect(0.1, 0.1, 0.5, 0.5));
+            var expected = property.Name is nameof(EditRecipe.QuarterTurns) or nameof(EditRecipe.FlipHorizontal) or nameof(EditRecipe.FlipVertical) ? "Geometry" : property.Name;
+            Assert.Equal([expected], changed.DifferencesFrom(EditRecipe.Identity));
+            Assert.Equal([expected], EditRecipe.Identity.DifferencesFrom(changed));
+            Assert.Empty(changed.DifferencesFrom(changed));
+        }
+    }
 }

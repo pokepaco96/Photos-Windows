@@ -6,7 +6,7 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.App.Services;
 
 /// <summary>What a library grid should show.</summary>
-public sealed record LibraryNavigation(LibraryScope Scope, long? AlbumId = null, string? SearchText = null, long? PersonId = null, IReadOnlyList<long>? Ids = null, string? Title = null)
+public sealed record LibraryNavigation(LibraryScope Scope, long? AlbumId = null, string? SearchText = null, long? PersonId = null, IReadOnlyList<long>? Ids = null, string? Title = null, string? Keyword = null, string? Camera = null)
 {
     public static LibraryNavigation AllPhotos { get; } = new(LibraryScope.All);
 }
@@ -66,6 +66,8 @@ public sealed class NavigationService
     public void ToEditor(long assetId) => Navigate(typeof(EditorPage), assetId, new DrillInNavigationTransitionInfo());
 
     public void ToAlbums() => Navigate(typeof(AlbumsPage), null);
+
+    public void ToKeywords() => Navigate(typeof(KeywordsPage), null);
 
     public void ToPlaces() => Navigate(typeof(PlacesPage), null);
 
