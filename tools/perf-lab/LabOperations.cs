@@ -8,6 +8,7 @@ using PhotosWindows.Application.Duplicates;
 using PhotosWindows.Application.Export;
 using PhotosWindows.Application.Import;
 using PhotosWindows.Application.Library;
+using PhotosWindows.Application.People;
 using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;
 using PhotosWindows.Imaging;
@@ -34,6 +35,7 @@ internal static class LabOperations
             foreach (var items in sizes) await CatalogAsync(work, Wanted, items, reps);
         }
 
+        if (Wanted("people")) await PeopleAsync(work, reps);
         if (Wanted("import")) await ImportAsync(data, work, Math.Max(3, reps / 2));
         if (Wanted("thumbs")) await ThumbnailsAsync(data, work, Math.Max(3, reps / 2));
         if (Wanted("exports")) await ExportsAsync(data, work, Math.Max(3, reps / 2));
@@ -149,6 +151,18 @@ internal static class LabOperations
             await SyntheticCatalog.AddAlbumsAsync(host.Library.DatabasePath, 200, 1000, items);
             await Measure($"list of 200 albums of 1,000, in {items:N0}", 2, reps, () => host.Get<IAlbumRepository>().GetAlbumsAsync(None));
         }
+    }
+
+    /// <summary>Grouping the faces of a library: reading them, comparing them and saving the groups.</summary>
+    private static async Task PeopleAsync(string work, int reps)
+    {
+        const int Faces = 10_000;
+        await using var host = await Host.CreateAsync(work);
+        var people = host.Get<PeopleService>();
+        await SyntheticCatalog.FillAsync(host.Library.DatabasePath, Faces, pendingThumbnails: 0);
+        await SyntheticCatalog.AddFacesAsync(host.Library.DatabasePath, Faces, people.ModelVersion);
+        await Measure($"group {Faces:N0} faces", 1, reps, () => people.RegroupAsync(None), () => SyntheticCatalog.UngroupFacesAsync(host.Library.DatabasePath));
+        if ((await people.GetPeopleAsync(None)).Count < 400) throw new InvalidOperationException("The faces were not grouped.");
     }
 
     // ---------------- Import and thumbnails ----------------

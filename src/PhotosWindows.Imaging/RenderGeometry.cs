@@ -13,6 +13,7 @@ internal sealed class RenderGeometry
 {
     private readonly Affine _total;
     private readonly bool _exact;
+    private readonly bool _straightened;
     private readonly double _effectiveScale;
     private readonly int _sourceWidth;
     private readonly int _sourceHeight;
@@ -43,7 +44,8 @@ internal sealed class RenderGeometry
 
         // Same size and no straightening: every output pixel is one source pixel (moved, turned or mirrored). Resampling
         // it anyway softened every photo exported or edited at full size, and took half of the time of an editor preview.
-        _exact = scale == 1.0 && recipe.StraightenDegrees == 0;
+        _straightened = recipe.StraightenDegrees != 0;
+        _exact = scale == 1.0 && !_straightened;
         if (_exact)
         {
             cropX = Math.Clamp(Math.Round(cropX), 0, Math.Max(0, ow - wholeWidth));
@@ -107,9 +109,21 @@ internal sealed class RenderGeometry
     /// The same into a bitmap of the right size. Resampling was the slowest part of opening a photo and used one thread. Each
     /// pixel is worked out from its own position, so drawing the picture in strips at the same time gives the same bytes.
     /// </summary>
-    public void Draw(SKBitmap source, PixelArea area, SKBitmap output)
+    public void Draw(SKBitmap source, PixelArea area, SKBitmap output, bool onlySkia = false)
     {
         var total = _total.After(Affine.Translate(area.X, area.Y));
+        // One photo of many made at once in the background: their threads are already using the PC.
+        var strips = HeavyDecodeGate.CurrentPriority == DecodePriority.Background ? 1 : Math.Clamp((int)((long)Width * Height / MinStripPixels), 1, Environment.ProcessorCount);
+        if (!onlySkia && !_exact && !_straightened && source.AlphaType == SKAlphaType.Opaque && output.AlphaType == SKAlphaType.Opaque && Resampler.CanDraw(total, _effectiveScale, source.Width, source.Height))
+        {
+            unsafe
+            {
+                Resampler.Draw((byte*)source.GetPixels(), source.Width, source.Height, source.RowBytes, total, _effectiveScale, (byte*)output.GetPixels(), Width, Height, output.RowBytes, strips);
+            }
+
+            return;
+        }
+
         var matrix = new SKMatrix((float)total.M11, (float)total.M12, (float)total.Dx, (float)total.M21, (float)total.M22, (float)total.Dy, 0, 0, 1);
         var sampling = _exact
             ? new SKSamplingOptions(SKFilterMode.Nearest)
@@ -119,8 +133,6 @@ internal sealed class RenderGeometry
         // FromPixels, not FromBitmap: that one first copies the whole decoded photo.
         using var pixels = source.PeekPixels();
         using var image = SKImage.FromPixels(pixels);
-        // One photo of many made at once in the background: their threads are already using the PC.
-        var strips = HeavyDecodeGate.CurrentPriority == DecodePriority.Background ? 1 : Math.Clamp((int)((long)Width * Height / MinStripPixels), 1, Environment.ProcessorCount);
         if (strips == 1)
         {
             DrawStrip(0, Height);
@@ -138,7 +150,9 @@ internal sealed class RenderGeometry
             if (strips > 1) canvas.ClipRect(new SKRect(0, top, Width, bottom), SKClipOperation.Intersect, false);
             canvas.Clear(output.AlphaType == SKAlphaType.Opaque ? SKColors.Black : SKColors.Transparent);
             canvas.SetMatrix(matrix);
-            using var paint = new SKPaint { IsAntialias = !_exact };
+            // Smooth edges are only for a turned photo. The size of the others is rarely a whole number of pixels, and the last row
+            // or column was mixed with the black behind: a photo of a white wall ended in a grey line.
+            using var paint = new SKPaint { IsAntialias = _straightened };
             canvas.DrawImage(image, new SKRect(0, 0, source.Width, source.Height), new SKRect(0, 0, source.Width, source.Height), sampling, paint);
             canvas.Flush();
         }

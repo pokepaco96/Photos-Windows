@@ -64,6 +64,57 @@ internal static class SyntheticCatalog
         await t.CommitAsync();
     }
 
+    /// <summary>One face in each photo: 400 people with 5 to 35 faces each, and 2 in 10 faces of somebody who is only seen once.</summary>
+    public static async Task AddFacesAsync(string database, int faces, string modelVersion)
+    {
+        const int Size = 128;
+        var random = new Random(11);
+        float[] Direction()
+        {
+            var v = new float[Size];
+            for (var i = 0; i < Size; i++) v[i] = (float)(Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(2 * Math.PI * random.NextDouble()));
+            return Unit(v);
+        }
+
+        static float[] Unit(float[] v)
+        {
+            var length = (float)Math.Sqrt(v.Sum(x => (double)x * x));
+            return Array.ConvertAll(v, x => x / length);
+        }
+
+        var people = Enumerable.Range(0, 400).Select(_ => Direction()).ToArray();
+        await using var c = await OpenAsync(database);
+        await using var t = (SqliteTransaction)await c.BeginTransactionAsync();
+        await using var face = Command(c, t, """
+            INSERT INTO faces (asset_id, model_version, x, y, w, h, score, embedding, person_id, review, created_utc)
+            VALUES ($asset, $model, 0.4, 0.3, 0.2, 0.2, 0.9, $embedding, NULL, 0, '2026-01-01T00:00:00.0000000Z')
+            """);
+        for (var i = 1; i <= faces; i++)
+        {
+            var vector = Direction();
+            if (random.Next(10) >= 2)
+            {
+                // Two photos of the same person are about 0.6 alike.
+                var person = people[(int)(people.Length * Math.Pow(random.NextDouble(), 1.3))];
+                vector = Unit(vector.Select((noise, j) => person[j] + 0.8f * noise).ToArray());
+            }
+
+            var blob = new byte[Size * sizeof(float)];
+            Buffer.BlockCopy(vector, 0, blob, 0, blob.Length);
+            await RunAsync(face, ("$asset", i), ("$model", modelVersion), ("$embedding", blob));
+        }
+
+        await t.CommitAsync();
+    }
+
+    public static async Task UngroupFacesAsync(string database)
+    {
+        await using var c = await OpenAsync(database);
+        await using var command = c.CreateCommand();
+        command.CommandText = "UPDATE faces SET person_id = NULL; DELETE FROM people;";
+        await command.ExecuteNonQueryAsync();
+    }
+
     private static async Task<SqliteConnection> OpenAsync(string database)
     {
         var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ToString());
