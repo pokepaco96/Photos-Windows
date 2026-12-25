@@ -44,6 +44,7 @@ public static partial class ToneProcessor
         var p = new ToneParams(r);
         var vectors = UseVectors;
         var (tableR, tableG, tableB) = vectors ? (ChannelTable(p.GainR, in p), ChannelTable(p.GainG, in p), ChannelTable(p.GainB, in p)) : ([], [], []);
+        var powers = vectors && p.PowerPerPixel ? new PowerTable(p.BrightnessGamma) : null;
         fixed (byte* basePtr = bgra)
         {
             var ptr = (IntPtr)basePtr;
@@ -53,7 +54,8 @@ public static partial class ToneProcessor
                 var done = 0;
                 if (vectors)
                 {
-                    fixed (float* tr = tableR, tg = tableG, tb = tableB) done = ToneRow(row, width, in p, tr, tg, tb);
+                    fixed (float* tr = tableR, tg = tableG, tb = tableB)
+                    fixed (double* inverse = powers?.Inverse, value = powers?.Value, series = powers?.Series) done = ToneRow(row, width, in p, tr, tg, tb, inverse, value, series);
                 }
 
                 TonePixels(row, done, width, in p);
@@ -273,10 +275,13 @@ public static partial class ToneProcessor
             Vibrance = (float)r.Vibrance * 0.8f;
             BlackAndWhite = (float)r.BlackAndWhite;
             BrightnessInTable = BrightnessGamma != 1f && Shadows == 0 && Highlights == 0;
+            PowerPerPixel = BrightnessGamma != 1f && !BrightnessInTable;
         }
 
         /// <summary>Nothing that mixes channels comes before the brightness: it can be worked out with the rest of each channel.</summary>
         public bool BrightnessInTable { get; }
+
+        public bool PowerPerPixel { get; }
 
         public float ExposureGain { get; }
         public float GainR { get; }

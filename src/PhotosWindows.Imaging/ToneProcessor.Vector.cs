@@ -33,14 +33,14 @@ public static partial class ToneProcessor
 
     /// <summary>Processes the pixels of a row in groups of eight and returns how many were done.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)] // fast from the first photo, without a slow first version
-    private static unsafe int ToneRow(byte* row, int width, in ToneParams p, float* tableR, float* tableG, float* tableB)
+    private static unsafe int ToneRow(byte* row, int width, in ToneParams p, float* tableR, float* tableG, float* tableB, double* inverse, double* value, double* series)
     {
         var (one, zero, half) = (Vector256.Create(1f), Vector256<float>.Zero, Vector256.Create(0.5f));
         var (lumaR, lumaG, lumaB) = (Vector256.Create(LumaR), Vector256.Create(LumaG), Vector256.Create(LumaB));
         var low = Vector256.Create(0xFF);
         var alpha = Vector256.Create(0xFF000000u);
         var light = p.Shadows != 0 || p.Highlights != 0;
-        var power = p.BrightnessGamma != 1f && !p.BrightnessInTable;
+        var power = p.PowerPerPixel;
         var contrast = p.Contrast != 1f;
         var colour = p.Vibrance != 0 || p.Saturation != 1f;
         var grey = p.BlackAndWhite > 0;
@@ -76,10 +76,9 @@ public static partial class ToneProcessor
 
             if (power)
             {
-                var gamma = Vector256.Create((double)p.BrightnessGamma);
-                r = Power(Limit(r, zero, one), gamma);
-                g = Power(Limit(g, zero, one), gamma);
-                b = Power(Limit(b, zero, one), gamma);
+                r = PowerTable.Of(Limit(r, zero, one), inverse, value, series);
+                g = PowerTable.Of(Limit(g, zero, one), inverse, value, series);
+                b = PowerTable.Of(Limit(b, zero, one), inverse, value, series);
             }
 
             if (contrast)
@@ -186,42 +185,64 @@ public static partial class ToneProcessor
     }
 
     /// <summary>
-    /// <paramref name="v"/> (0 to 1) to the power of <paramref name="gamma"/>, as 2^(gamma · log2 v). In double precision: the
-    /// result has to be the same as MathF.Pow's, because sharpening makes a difference of one level four times bigger. Those
-    /// of .NET are slow until they have been used many times, so the first changes in the editor took four times longer.
+    /// Numbers from 0 to 1 to the power of the brightness, eight at a time. The range is cut in 8 parts for each power of two,
+    /// and the result in the middle of every part is known: v^g = c^g · (1 + r)^g, where r = v/c − 1 is so small that a few terms
+    /// of its series are enough. In double precision: the result has to be the same as MathF.Pow's, because sharpening makes a
+    /// difference of one level four times bigger.
     /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> Power(Vector256<float> v, Vector256<double> gamma)
+    internal sealed class PowerTable
     {
-        // v = m · 2^e with m between √½ and √2.
-        var bits = v.AsInt32() - Vector256.Create(0x3F3504F3); // the bits of √½
-        var e = Vector256.ShiftRightArithmetic(bits, 23);
-        var m = ((bits & Vector256.Create(0x007FFFFF)) + Vector256.Create(0x3F3504F3)).AsSingle();
-        return Vector256.Create(Half(m.GetLower(), e.GetLower(), gamma), Half(m.GetUpper(), e.GetUpper(), gamma));
+        private const int PartBits = 3;
+        private const int Octaves = 24; // below 2^-24 nothing is left of a level of 255
+        private const int First = (127 - Octaves) << PartBits;
+        private const int Shift = 23 - PartBits;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static Vector128<float> Half(Vector128<float> mantissa, Vector128<int> exponent, Vector256<double> gamma)
+        public PowerTable(double power)
         {
-            // log2 m from the series of the inverse hyperbolic tangent: 2/ln 2 · (t + t³/3 + t⁵/5 + …).
-            var (m, one) = (Avx.ConvertToVector256Double(mantissa), Vector256.Create(1d));
-            var t = (m - one) / (m + one);
-            var u = t * t;
-            var log = Then(Then(Then(Then(Then(Vector256.Create(0.2623081892525388), u, 0.3205988979753252), u, 0.4121985831111324), u, 0.5770780163555854), u, 0.9617966939259756), u, 2.8853900817779268);
-            log = log * t + Avx.ConvertToVector256Double(exponent);
+            for (var i = 1; i < Inverse.Length; i++)
+            {
+                var part = i - 1;
+                var middle = Math.ScaleB(1 + ((part & ((1 << PartBits) - 1)) + 0.5) / (1 << PartBits), (part >> PartBits) - Octaves);
+                Inverse[i] = 1 / middle;
+                Value[i] = Math.Pow(middle, power);
+            }
 
-            // 2^y = 2^i · 2^f with f between -½ and ½.
-            var y = Avx.Max(log * gamma, Vector256.Create(-1000d));
-            var i = Avx.ConvertToVector128Int32(y);
-            var f = y - Avx.ConvertToVector256Double(i);
-            var power = Then(Then(Then(Then(Vector256.Create(1.0178086009239699e-07), f, 1.3215486790144307e-06), f, 1.525273380405984e-05), f, 0.00015403530393381608), f, 0.0013333558146428443);
-            power = Then(Then(Then(Then(Then(power, f, 0.009618129107628477), f, 0.05550410866482158), f, 0.2402265069591007), f, 0.6931471805599453), f, 1);
-            var scale = Vector256.ShiftLeft(Avx2.ConvertToVector256Int64(i) + Vector256.Create(1023L), 52).AsDouble();
-            return Avx.ConvertToVector128Single(power * scale);
+            // The first place is for 0, and for what is too small: 0 · (1 + …) = 0.
+            var term = 1d;
+            for (var i = 0; i < Series.Length; i++)
+            {
+                term *= (power - i) / (i + 1);
+                Series[i] = term;
+            }
         }
 
-        // The next term of a polynomial, from the last to the first.
+        public double[] Inverse { get; } = new double[((Octaves + 1) << PartBits) + 1];
+
+        public double[] Value { get; } = new double[((Octaves + 1) << PartBits) + 1];
+
+        /// <summary>The binomial numbers of the power, from the one that multiplies r.</summary>
+        public double[] Series { get; } = new double[6];
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static Vector256<double> Then(Vector256<double> sum, Vector256<double> x, double term) => Vector256.MultiplyAddEstimate(sum, x, Vector256.Create(term));
+        public static unsafe Vector256<float> Of(Vector256<float> v, double* inverse, double* value, double* series)
+        {
+            var part = Avx2.Max(Vector256.ShiftRightLogical(v.AsInt32(), Shift) - Vector256.Create(First - 1), Vector256<int>.Zero);
+            return Vector256.Create(Half(v.GetLower(), part.GetLower(), inverse, value, series), Half(v.GetUpper(), part.GetUpper(), inverse, value, series));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe Vector128<float> Half(Vector128<float> v, Vector128<int> part, double* inverse, double* value, double* series)
+        {
+            var one = Vector256.Create(1d);
+            var r = Vector256.MultiplyAddEstimate(Avx.ConvertToVector256Double(v), Avx2.GatherVector256(inverse, part, 8), -one);
+            var sum = Vector256.MultiplyAddEstimate(Vector256.Create(series[5]), r, Vector256.Create(series[4]));
+            sum = Vector256.MultiplyAddEstimate(sum, r, Vector256.Create(series[3]));
+            sum = Vector256.MultiplyAddEstimate(sum, r, Vector256.Create(series[2]));
+            sum = Vector256.MultiplyAddEstimate(sum, r, Vector256.Create(series[1]));
+            sum = Vector256.MultiplyAddEstimate(sum, r, Vector256.Create(series[0]));
+            sum = Vector256.MultiplyAddEstimate(sum, r, one);
+            return Avx.ConvertToVector128Single(sum * Avx2.GatherVector256(value, part, 8));
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

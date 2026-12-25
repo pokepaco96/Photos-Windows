@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using PhotosWindows.Domain;
 
@@ -45,6 +46,34 @@ public class ToneVectorTests
             for (var i = 0; i < 256 * 256; i++) (pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3]) = ((byte)blue, (byte)(i >> 8), (byte)i, 255);
             var (max, mean) = Compare(pixels, 256, 256, recipe);
             Assert.True(max <= 1 && mean < 0.001, $"{max} {mean}");
+        }
+    }
+
+    [Theory]
+    [InlineData(0.4)]
+    [InlineData(0.77)]
+    [InlineData(1.3)]
+    [InlineData(2.5)]
+    public unsafe void The_power_is_the_one_of_the_library(double power)
+    {
+        if (!Avx2.IsSupported || !Fma.IsSupported) return; // the simple version is used there
+        var table = new ToneProcessor.PowerTable(power);
+        var random = new Random(5);
+        var values = stackalloc float[8];
+        fixed (double* inverse = table.Inverse, value = table.Value, series = table.Series)
+        {
+            for (var round = 0; round < 50_000; round++)
+            {
+                // From 1 down to 2^-23, and both ends of the range.
+                for (var i = 0; i < 8; i++) values[i] = (float)Math.Pow(2, -23 * random.NextDouble());
+                if (round % 100 == 0) (values[0], values[1], values[2]) = (0, 1, MathF.BitDecrement(1));
+                var actual = ToneProcessor.PowerTable.Of(Vector256.Load(values), inverse, value, series);
+                for (var i = 0; i < 8; i++)
+                {
+                    var expected = Math.Pow(values[i], power);
+                    Assert.True(Math.Abs(actual[i] - expected) <= expected * 1e-7, $"{values[i]:R}^{power}: {actual[i]:R}, not {expected:R}");
+                }
+            }
         }
     }
 
