@@ -31,6 +31,13 @@
     <RuntimeIdentifier Condition="'$(Platform)' != 'ARM64'">win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
+    <!--
+      The garbage collector gives memory back instead of keeping it. Decoded photos are 12 MB each: going through 120 photos
+      of 12 MP left 900 MB in use, and 270 MB with this. No operation is slower (docs/PERFORMANCE.md).
+    -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\PhotosWindows.Infrastructure\PhotosWindows.Infrastructure.csproj" />
     <ProjectReference Include="..\PhotosWindows.Imaging\PhotosWindows.Imaging.csproj" />
     <ProjectReference Include="..\PhotosWindows.Platform.Windows\PhotosWindows.Platform.Windows.csproj" />

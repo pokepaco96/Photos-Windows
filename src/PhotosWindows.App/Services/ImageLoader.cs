@@ -58,11 +58,16 @@ public sealed class ImageLoader(UiThread ui)
 
     /// <summary>
     /// Shows decoded pixels as they are, without encoding and decoding them again. Call it on the UI thread; the copy is
-    /// made on the thread pool. The source keeps its own copy of the pixels until it is disposed.
+    /// made on the thread pool. The source keeps the pixels until it is disposed.
     /// </summary>
+    /// <remarks>
+    /// The bitmap must not be closed here. When SetBitmapAsync ends XAML has not necessarily finished with it: a source that
+    /// is not on screen yet (the next photo, prepared in advance) gives up its surface and reads the bitmap again when it is
+    /// shown. Closed, that read failed with RO_E_CLOSED on a XAML thread and the app closed (0xC000027B; dump of 2026-12-25).
+    /// </remarks>
     public static async Task<SoftwareBitmapSource> FromPixelsAsync(RasterImage image)
     {
-        using var bitmap = await Task.Run(() =>
+        var bitmap = await Task.Run(() =>
         {
             // Without transparency both ways of storing it are the same bytes.
             if (image.IsOpaque) return SoftwareBitmap.CreateCopyFromBuffer(image.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, image.Width, image.Height, BitmapAlphaMode.Premultiplied);
@@ -78,6 +83,9 @@ public sealed class ImageLoader(UiThread ui)
         });
         var source = new SoftwareBitmapSource();
         await source.SetBitmapAsync(bitmap);
+        // Only our own reference is given up, now and not when the garbage collector runs: the pixels last as long as XAML
+        // holds them, and no longer.
+        ((WinRT.IWinRTObject)bitmap).NativeObject.Dispose();
         return source;
     }
 

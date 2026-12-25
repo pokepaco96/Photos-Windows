@@ -42,8 +42,9 @@ public sealed partial class LibraryPage : Page
 
     private readonly MarqueeSelector _marquee;
 
-    /// <summary>Photos from the first visible one on, while the grid is being replaced.</summary>
+    /// <summary>Photos from the first visible one on, and the selected ones, while the grid is being replaced.</summary>
     private IReadOnlyList<long> _visibleBefore = [];
+    private IReadOnlyList<long> _selectedBefore = [];
 
     public LibraryViewModel ViewModel { get; }
 
@@ -107,6 +108,7 @@ public sealed partial class LibraryPage : Page
     private void OnGridChanging(bool replaced)
     {
         _marquee.Stop();
+        _selectedBefore = replaced && ViewModel.HasSelection ? ViewModel.SelectedIds : [];
         _visibleBefore = replaced && AssetsGrid.ItemsPanelRoot is ItemsWrapGrid { FirstVisibleIndex: > 0 and var first } ? ViewModel.IdsFrom(first) : [];
     }
 
@@ -123,6 +125,12 @@ public sealed partial class LibraryPage : Page
         // of going back to the top.
         var item = _visibleBefore.Select(ViewModel.Find).FirstOrDefault(i => i is not null);
         _visibleBefore = [];
+        foreach (var range in _selectedBefore.Count > 0 ? ViewModel.RangesOf(_selectedBefore.ToHashSet()) : [])
+        {
+            AssetsGrid.SelectRange(new ItemIndexRange(range.First, (uint)range.Length));
+        }
+
+        _selectedBefore = [];
         if (item is not null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => AssetsGrid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading));
     }
 
@@ -198,7 +206,7 @@ public sealed partial class LibraryPage : Page
         if (args.Item is not AssetItemViewModel item) return;
         if (args.InRecycleQueue)
         {
-            item.Recycle();
+            ViewModel.RecycleTile(item);
             return;
         }
 
