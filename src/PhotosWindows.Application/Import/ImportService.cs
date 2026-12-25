@@ -253,7 +253,9 @@ public sealed class ImportService
             }
             catch (OperationCanceledException)
             {
-                status = ImportJobStatus.Cancelled;
+                // Cancelled when everything was already done: there is nothing left to resume, so it does not say so.
+                status = counters.Processed < counters.Total ? ImportJobStatus.Cancelled
+                    : counters.Failed > 0 ? ImportJobStatus.CompletedWithErrors : ImportJobStatus.Completed;
             }
             finally
             {

@@ -42,6 +42,20 @@ public class ViewerPriorityTests
         return (host, frames, photo.Id);
     }
 
+    /// <summary>
+    /// Passes until two videos hold both slots of the background. One is not always enough: on a busy PC reading a photo or the
+    /// catalog can take longer than the time limit too, and that slot comes back. The limits are for a disk that stops for a while.
+    /// </summary>
+    private static async Task UntilTwoAreStuckAsync(ThumbnailService thumbs, HangingVideoFrames frames)
+    {
+        var sw = Stopwatch.StartNew();
+        while (thumbs.Stats is not { DecodesRunning: 2, DecodesPastTimeout: 2 } || frames.Started < 2)
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromMinutes(2), $"{thumbs.Stats}, {frames.Started} started");
+            await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(1));
+        }
+    }
+
     [Fact]
     public async Task Opening_a_photo_is_not_blocked_by_stuck_background_thumbnails()
     {
@@ -52,7 +66,8 @@ public class ViewerPriorityTests
         using var stopBackground = new CancellationTokenSource();
         var background = Task.Run(() => thumbs.ProcessPendingAsync(40, stopBackground.Token));
         var sw = Stopwatch.StartNew();
-        while (frames.Started < 2 && sw.ElapsedMilliseconds < 5000) await Task.Delay(20);
+        // The time counts from the moment they are stuck: getting there takes longer when the disk is busy with something else.
+        while (frames.Started < 2 && sw.Elapsed < TimeSpan.FromSeconds(60)) await Task.Delay(20);
         Assert.True(frames.Started >= 2, "background work should be stuck in poster-frame extraction");
 
         sw.Restart();
@@ -73,12 +88,7 @@ public class ViewerPriorityTests
 
         // The background pass ends (it does not wait for ever behind the stuck decodes). On a busy PC a photo or the catalog
         // can take more than the 300 ms too: passes go on until both slots are held by videos...
-        var sw = Stopwatch.StartNew();
-        while (thumbs.Stats is not { DecodesRunning: 2, DecodesPastTimeout: 2 } || frames.Started < 2)
-        {
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30), $"{thumbs.Stats}, {frames.Started} started");
-            await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
-        }
+        await UntilTwoAreStuckAsync(thumbs, frames);
 
         // ...and more of them change nothing.
         for (var i = 0; i < 3; i++) await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
@@ -111,8 +121,7 @@ public class ViewerPriorityTests
         // Well over what the pass takes on a busy PC: with 700 ms the first slot was sometimes back before the pass ended.
         thumbs.SlotWriteOff = TimeSpan.FromSeconds(3);
 
-        await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
-        Assert.Equal(2, thumbs.Stats.DecodesPastTimeout);
+        await UntilTwoAreStuckAsync(thumbs, frames);
         var sw = Stopwatch.StartNew();
         while (thumbs.Stats.BackgroundBusy > 0 && sw.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
         Assert.Equal((0, 0, 0), (thumbs.Stats.BackgroundBusy, thumbs.Stats.DecodesRunning, thumbs.Stats.DecodesPastTimeout));

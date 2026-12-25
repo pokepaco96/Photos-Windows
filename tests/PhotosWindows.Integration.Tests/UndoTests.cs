@@ -21,7 +21,8 @@ public sealed class UndoTests : IAsyncLifetime
         var dir = _host.SourceDir("seed");
         for (var i = 0; i < 6; i++) Fixtures.Jpeg(Path.Combine(dir, $"photo{i}.jpg"), new Fixtures.PhotoSpec { Seed = i, Taken = new DateTime(2020 + i, 5, 1, 12, 0, 0) });
         await _host.ImportAsync(dir, ImportMode.AddInPlace);
-        _ids = (await _host.AllAsync()).Select(s => s.Id).Order().ToList();
+        // By file name: the photos are read at the same time, and the first one to be ready is the first one added.
+        _ids = (await _host.AllAsync()).OrderBy(s => s.FileName, StringComparer.Ordinal).Select(s => s.Id).ToList();
     }
 
     public async Task DisposeAsync() => await _host.DisposeAsync();
