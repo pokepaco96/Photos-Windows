@@ -35,10 +35,10 @@ public sealed class FirstPhotos(IAssetRepository assets, ISettingsStore settings
             var mode = byDate ? GroupingMode.Days : GroupingMode.None;
             var rows = await assets.QueryAsync(query, CancellationToken.None).ConfigureAwait(false);
             var grid = PreparedGrid.Make(GridContents.Empty, rows, mode, byDate, CultureInfo.CurrentCulture, CancellationToken.None);
-            foreach (var row in rows.Take(ThumbnailsRead))
+            foreach (var (group, i) in grid.Groups.SelectMany(g => Enumerable.Range(0, g.Count).Select(i => (g, i))).Take(ThumbnailsRead))
             {
-                var (picture, stream) = await ImageLoader.ReadAsync(() => thumbnails.TryGetCached(row, ThumbnailSize.Small), CancellationToken.None).ConfigureAwait(false);
-                if (stream is not null) grid.Tiles[row.Id].Prepare(picture!, stream);
+                var (picture, stream) = await ImageLoader.ReadAsync(() => thumbnails.TryGetCached(group.Photo(i), ThumbnailSize.Small), CancellationToken.None).ConfigureAwait(false);
+                if (stream is not null) group.Tile(i).Prepare(picture!, stream);
             }
 
             _reading = new Reading(query, mode, change, grid);
@@ -49,6 +49,7 @@ public sealed class FirstPhotos(IAssetRepository assets, ISettingsStore settings
         }
     }
 
-    public PreparedGrid? Take(AssetQuery query, GroupingMode mode) =>
-        Interlocked.Exchange(ref _reading, null) is { } reading && reading.Query == query && reading.Mode == mode && !reading.Change.IsCompleted ? reading.Grid : null;
+    /// <summary>The grid, and the change of the catalog that will leave it out of date.</summary>
+    public (PreparedGrid Grid, Task Change)? Take(AssetQuery query, GroupingMode mode) =>
+        Interlocked.Exchange(ref _reading, null) is { } reading && reading.Query == query && reading.Mode == mode && !reading.Change.IsCompleted ? (reading.Grid, reading.Change) : null;
 }

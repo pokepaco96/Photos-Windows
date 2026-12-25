@@ -32,21 +32,27 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private readonly FirstPhotos _firstPhotos;
     private readonly Microsoft.Extensions.Logging.ILogger<LibraryViewModel> _logger;
     private Person? _person;
-    private Dictionary<long, AssetItemViewModel> _byId = [];
+    private readonly RecentGrids _recent;
+    private readonly CatalogActivity _changes;
 
     /// <summary>What the grid shows, to compare a new query with it off the UI thread. Null when the grid was changed by hand.</summary>
     private GridContents? _shown = GridContents.Empty;
+
+    /// <summary>The query, the grouping and the state of the catalog that gave what is shown.</summary>
+    private (AssetQuery Query, GroupingMode Mode, Task Change)? _shownFor;
     private CancellationTokenSource? _loadCts;
     private LibraryNavigation _target = LibraryNavigation.AllPhotos;
     private Album? _album;
     private bool _refreshQueued;
 
     public LibraryViewModel(IAssetRepository assets, OrganizationService organization, ThumbnailService thumbnails,
-        NavigationService navigation, SelectionActions actions, ImportCoordinator import, EditingService editing, ISettingsStore settings, UiThread ui, PeopleCoordinator people, FirstPhotos firstPhotos,
+        NavigationService navigation, SelectionActions actions, ImportCoordinator import, EditingService editing, ISettingsStore settings, UiThread ui, PeopleCoordinator people, FirstPhotos firstPhotos, RecentGrids recent, CatalogActivity changes,
         Microsoft.Extensions.Logging.ILogger<LibraryViewModel> logger)
     {
         _logger = logger;
         _firstPhotos = firstPhotos;
+        _recent = recent;
+        _changes = changes;
         _people = people;
         _assets = assets;
         _organization = organization;
@@ -93,16 +99,18 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Ids of the photos shown, from the given position on.</summary>
-    public IReadOnlyList<long> IdsFrom(int index) => Groups.SelectMany(g => g).Skip(index).Select(i => i.Id).ToList();
+    public IReadOnlyList<long> IdsFrom(int index) => Photos.Skip(index).Select(p => p.Id).ToList();
+
+    private IEnumerable<AssetSummary> Photos => _shown?.Rows ?? Groups.SelectMany(g => g.Photos);
 
     /// <summary>Where the given photos are in the grid.</summary>
     public IReadOnlyList<IndexRange> RangesOf(IReadOnlySet<long> ids)
     {
         var ranges = new List<IndexRange>();
         var index = 0;
-        foreach (var item in Groups.SelectMany(g => g))
+        foreach (var photo in Photos)
         {
-            if (ids.Contains(item.Id))
+            if (ids.Contains(photo.Id))
             {
                 if (ranges.Count > 0 && ranges[^1].End == index) ranges[^1] = new IndexRange(ranges[^1].First, ranges[^1].Length + 1);
                 else ranges.Add(new IndexRange(index, 1));
@@ -151,6 +159,9 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
     private double TilePixels => ItemSize * DisplayScale;
 
+    /// <summary>The page is laid out. Its photos come after: both at once stopped the window for more than 50 ms.</summary>
+    public Task FirstLayout { get; set; } = Task.CompletedTask;
+
     private int _savedItemSize;
     private CancellationTokenSource? _resizing;
 
@@ -177,7 +188,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         }
 
         SaveItemSize();
-        foreach (var item in _realized)
+        foreach (var item in _realized.Values)
         {
             if (item.IsTooSmallFor(TilePixels)) item.ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
         }
@@ -248,7 +259,23 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private AssetQuery BuildQuery() => _target.Query(_album, MediaFilterIndex switch { 1 => MediaType.Photo, 2 => MediaType.Video, _ => null }, FavoritesOnly == true, _settings.Load().DefaultSort);
 
     /// <summary>The tile of an asset in the current grid, if it is shown.</summary>
-    public AssetItemViewModel? Find(long assetId) => _byId.GetValueOrDefault(assetId);
+    public AssetItemViewModel? Find(long assetId)
+    {
+        if (_realized.TryGetValue(assetId, out var tile)) return tile;
+        if (_places is null)
+        {
+            _places = [];
+            foreach (var group in Groups)
+            {
+                for (var i = 0; i < group.Count; i++) _places[group.Photo(i).Id] = (group, i);
+            }
+        }
+
+        return _places.TryGetValue(assetId, out var place) ? place.Group.Tile(place.Index) : null;
+    }
+
+    /// <summary>Where each photo is. Only made when one that has no tile is looked for, and forgotten when the grid changes.</summary>
+    private Dictionary<long, (AssetGroup Group, int Index)>? _places;
 
     public async Task ReloadAsync()
     {
@@ -262,13 +289,25 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             var query = BuildQuery();
             var mode = CanGroup ? (GroupingMode)GroupingIndex : GroupingMode.None;
             var queryMs = 0L;
-            if (_firstPhotos.Take(query, mode) is not { } grid)
+            KeepShown(); // the same photos may be what is asked for, grouped in another way
+            var change = _changes.NextChange; // before reading: a change while it reads leaves this out of date
+            PreparedGrid grid;
+            if (_firstPhotos.Take(query, mode) is { } first)
             {
-                var found = await _assets.QueryAsync(query, cts.Token);
+                (grid, change) = first;
+            }
+            else
+            {
+                var known = _recent.Find(query);
+                if (known is not null) change = known.Change;
+                var found = known?.Contents.Rows ?? await _assets.QueryAsync(query, cts.Token);
                 if (cts.IsCancellationRequested) return;
                 queryMs = sw.ElapsedMilliseconds;
-                var shown = _shown ?? new GridContents(Groups.SelectMany(g => g).Select(i => i.Summary).ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Select(i => i.Id).ToList())).ToList(), []);
-                grid = await Task.Run(() => PreparedGrid.Make(shown, found, mode, CanGroup, CultureInfo.CurrentCulture, cts.Token), cts.Token);
+                var shown = _shown ?? new GridContents(Photos.ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Photos.Select(p => p.Id).ToList())).ToList(), []);
+                grid = await Task.Run(() => known?.Mode == mode && shown.Groups.Count == 0
+                    ? PreparedGrid.Make(known.Contents)
+                    : PreparedGrid.Make(shown, found, mode, CanGroup, CultureInfo.CurrentCulture, cts.Token), cts.Token);
+                await FirstLayout.WaitAsync(cts.Token);
                 if (cts.IsCancellationRequested) return;
             }
 
@@ -278,9 +317,11 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
             GridChanging?.Invoke(this, next.Changes is null ? grid.Groups.Count : null);
             _shown = null; // if a change fails half way, the next comparison looks at the grid itself
-            if (next.Changes is null) ReplaceGrid(grid.Groups, grid.Tiles);
+            _places = null;
+            if (next.Changes is null) ReplaceGrid(grid.Groups);
             else UpdateGrid(next, next.Changes);
             _shown = next.Contents;
+            _shownFor = (query, mode, change);
             StartupClock.Mark("grid");
             GridChanged?.Invoke(this, next.Changes is null);
 
@@ -305,16 +346,21 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ReplaceGrid(List<AssetGroup> groups, Dictionary<long, AssetItemViewModel> tiles)
+    /// <summary>For the next grid that asks for the same photos.</summary>
+    private void KeepShown()
     {
-        foreach (var item in _realized) item.Unload();
+        if (_shown is not null && _shownFor is { } from) _recent.Keep(new RecentGrids.Grid(from.Query, from.Mode, _shown, from.Change));
+    }
+
+    private void ReplaceGrid(List<AssetGroup> groups)
+    {
+        foreach (var item in _realized.Values) item.Unload();
         _realized.Clear();
-        _byId = tiles;
         Groups.ReplaceAll(groups); // one Reset instead of one change per group
     }
 
     /// <summary>The tiles with a picture: the ones on screen and just outside it.</summary>
-    private readonly HashSet<AssetItemViewModel> _realized = [];
+    private readonly Dictionary<long, AssetItemViewModel> _realized = [];
 
     /// <summary>
     /// Applies a few changes to the grid on screen: the position, the selection and the thumbnails already loaded stay.
@@ -322,11 +368,9 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private void UpdateGrid(GridUpdate next, IReadOnlyList<GridChange> changes)
     {
         var target = next.Contents.Groups;
-        AssetItemViewModel Create(long id) => _byId[id] = new AssetItemViewModel(next.Changed[id]);
-        void Forget(AssetItemViewModel item)
+        void Forget(AssetGroup group, int index)
         {
-            RecycleTile(item);
-            _byId.Remove(item.Id);
+            if (group.MadeTile(index) is { } tile) RecycleTile(tile);
         }
 
         foreach (var change in changes)
@@ -334,25 +378,31 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             switch (change.Kind)
             {
                 case GridChangeKind.RemoveGroup:
-                    foreach (var item in Groups[change.Group]) Forget(item);
+                    for (var i = 0; i < Groups[change.Group].Count; i++) Forget(Groups[change.Group], i);
                     Groups.RemoveAt(change.Group);
                     break;
                 case GridChangeKind.RemoveItem:
-                    Forget(Groups[change.Group][change.Item]);
+                    Forget(Groups[change.Group], change.Item);
                     Groups[change.Group].RemoveAt(change.Item);
                     break;
                 case GridChangeKind.InsertGroup:
-                    Groups.Insert(change.Group, new AssetGroup(target[change.Group].Title, target[change.Group].Ids.Select(Create)));
+                    var photos = target[change.Group].Ids.Select(id => next.Changed[id]).ToList();
+                    Groups.Insert(change.Group, new AssetGroup(target[change.Group].Title, photos, 0, photos.Count));
                     break;
                 case GridChangeKind.InsertItem:
-                    Groups[change.Group].Insert(change.Item, Create(target[change.Group].Ids[change.Item]));
+                    Groups[change.Group].Insert(change.Item, next.Changed[target[change.Group].Ids[change.Item]]);
                     break;
             }
         }
 
-        foreach (var row in next.Changed.Values)
+        if (next.Changed.Count == 0) return;
+        var at = 0;
+        foreach (var group in Groups)
         {
-            if (_byId[row.Id] is var item && item.Update(row) && item.IsRealized) item.ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
+            for (var i = 0; i < group.Count; i++, at++)
+            {
+                if (group.Update(i, next.Contents.Rows[at])) group.Tile(i).ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
+            }
         }
     }
 
@@ -373,7 +423,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
     public Task LoadTileAsync(AssetItemViewModel item)
     {
-        _realized.Add(item);
+        _realized[item.Id] = item;
         var loading = item.LoadThumbnailAsync(_thumbnails, TilePixels);
         return StartupClock.IsRunning ? EndOfStartAsync(loading) : loading;
     }
@@ -388,7 +438,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     public void RecycleTile(AssetItemViewModel item)
     {
         item.Recycle();
-        _realized.Remove(item);
+        if (_realized.TryGetValue(item.Id, out var shown) && shown == item) _realized.Remove(item.Id); // not the new tile of the same photo
     }
 
     /// <summary>The selection changed: how many photos it has, and how to read which ones if a command needs them.</summary>
@@ -402,7 +452,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
     public void Open(AssetItemViewModel item)
     {
-        var ids = Groups.SelectMany(g => g).Select(i => i.Id).ToList();
+        var ids = Photos.Select(p => p.Id).ToList();
         _navigation.ToViewer(new ViewerNavigation(ids, Math.Max(0, ids.IndexOf(item.Id))));
     }
 
@@ -458,8 +508,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task EmptyTrashAsync()
     {
-        var all = Groups.SelectMany(g => g).Select(i => i.Id).ToList();
-        await _actions.DeletePermanentlyAsync(all);
+        await _actions.DeletePermanentlyAsync(Photos.Select(p => p.Id).ToList());
     }
 
     /// <summary>Saves the order in which a manual album is shown (after dragging photos in it).</summary>
@@ -477,7 +526,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     /// </summary>
     private void OnLibraryGrew(object? sender, EventArgs e) => _ui.Post(() =>
     {
-        if (!HasSelection && _byId.Count < ProgressiveRefreshLimit) QueueRefresh();
+        if (!HasSelection && Groups.Sum(g => g.Count) < ProgressiveRefreshLimit) QueueRefresh();
     });
 
     private const int ProgressiveRefreshLimit = 2000;
@@ -500,7 +549,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     {
         // The tile gave up on this photo and is still on screen: show it now. Only clearing the "failed" mark left the
         // tile empty until it was scrolled away and back.
-        if (_byId.TryGetValue(assetId, out var item) && item.IsRealized && (item.ThumbnailFailed || item.IsOutdated)) item.ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
+        if (_realized.TryGetValue(assetId, out var item) && (item.ThumbnailFailed || item.IsOutdated)) item.ReloadThumbnailAsync(_thumbnails, TilePixels).Forget();
     });
 
     public void Dispose()
@@ -514,7 +563,8 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         _loadCts?.Cancel();
         _resizing?.Cancel();
         SaveItemSize();
-        foreach (var item in _realized) item.Recycle();
+        KeepShown();
+        foreach (var item in _realized.Values) item.Recycle();
         _realized.Clear();
     }
 

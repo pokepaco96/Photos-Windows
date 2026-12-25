@@ -52,6 +52,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<OrganizationService>();
         services.AddSingleton<SearchService>();
         services.AddSingleton<SearchSuggestions>();
+        services.AddSingleton<RecentGrids>();
         services.AddSingleton<PhotosWindows.Application.Places.PlacesService>();
         services.AddSingleton<EditingService>();
         services.AddSingleton<ExportService>();

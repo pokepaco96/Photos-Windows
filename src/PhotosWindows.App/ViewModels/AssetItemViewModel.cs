@@ -32,6 +32,10 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
     public bool IsUnavailable => !Summary.IsAvailable;
     public bool HasBadges => IsVideo || IsEdited || IsLive || IsRaw || IsFavorite || IsUnavailable;
 
+    /// <summary>Favourite, live photo, edited and video, as characters of the font of symbols.</summary>
+    public string BadgeIcons => string.Join(' ', new[] { IsFavorite ? "\uEB52" : null, IsLive ? "\uE8B8" : null, IsEdited ? "\uE70F" : null, IsVideo ? "\uE714" : null }.OfType<string>());
+    public bool HasBadgeIcons => IsFavorite || IsLive || IsEdited || IsVideo;
+
     public string DurationText => Summary.Duration is { } d
         ? (d.TotalHours >= 1 ? d.ToString(@"h\:mm\:ss", CultureInfo.CurrentCulture) : d.ToString(@"m\:ss", CultureInfo.CurrentCulture))
         : string.Empty;
@@ -179,14 +183,69 @@ public sealed partial class AssetItemViewModel(AssetSummary summary) : Observabl
     }
 }
 
-public sealed class AssetGroup(string title, IEnumerable<AssetItemViewModel> items) : ObservableCollection<AssetItemViewModel>(items)
+/// <summary>
+/// The photos of a day. The tile of each one is made the first time it is asked for: the grid only asks for those on screen
+/// and near it, and making the 50,000 of a library each time it was shown was a third of the work of the garbage collector.
+/// </summary>
+public sealed partial class AssetGroup : ObservableCollection<object>
 {
-    public string Title { get; } = title;
+    /// <param name="title">What its header says.</param>
+    /// <param name="rows">Where its photos are, among those of the whole grid.</param>
+    /// <param name="first">The first of its photos.</param>
+    /// <param name="count">How many it has.</param>
+    public AssetGroup(string title, IReadOnlyList<AssetSummary> rows, int first, int count)
+    {
+        Title = title;
+        if (Items is List<object> slots) slots.EnsureCapacity(count);
+        for (var i = first; i < first + count; i++) Items.Add(rows[i]); // nobody listens yet
+    }
+
+    public string Title { get; }
+
+    /// <summary>The tile of a photo.</summary>
+    public AssetItemViewModel Tile(int index)
+    {
+        if (Items[index] is AssetItemViewModel made) return made;
+        var tile = new AssetItemViewModel((AssetSummary)Items[index]);
+        Items[index] = tile; // without a notice: for the grid nothing changes
+        return tile;
+    }
+
+    /// <summary>The tile of a photo if the grid has asked for it.</summary>
+    public AssetItemViewModel? MadeTile(int index) => Items[index] as AssetItemViewModel;
+
+    public AssetSummary Photo(int index) => Items[index] is AssetItemViewModel tile ? tile.Summary : (AssetSummary)Items[index];
+
+    public IEnumerable<AssetSummary> Photos => Enumerable.Range(0, Count).Select(Photo);
+
+    /// <summary>All the tiles made, also those of the photos that come later: for a grid that reads this collection itself.</summary>
+    public AssetGroup WithTiles()
+    {
+        _onlyTiles = true;
+        for (var i = 0; i < Count; i++) Tile(i);
+        return this;
+    }
+
+    private bool _onlyTiles;
+
+    /// <summary>The photo has new data. True when its tile is on screen and the picture has changed.</summary>
+    public bool Update(int index, AssetSummary photo)
+    {
+        if (MadeTile(index) is { } tile) return tile.Update(photo) && tile.IsRealized;
+        Items[index] = photo;
+        return false;
+    }
 
     public string CountText => Loc.Format("Group_Count", Count);
 
     /// <summary>What a screen reader says for the header, which selects these photos.</summary>
     public string AccessibleName => (Title.Length == 0 ? string.Empty : Title + ", ") + Loc.Count("Keywords_Photos", Count);
+
+    protected override void InsertItem(int index, object item)
+    {
+        if (item is not (AssetSummary or AssetItemViewModel)) throw new ArgumentException("Only photos and their tiles.", nameof(item));
+        base.InsertItem(index, _onlyTiles && item is AssetSummary photo ? new AssetItemViewModel(photo) : item);
+    }
 
     protected override void OnCollectionChanged(System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {

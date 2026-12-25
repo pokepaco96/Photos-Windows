@@ -199,9 +199,10 @@ public sealed class SqliteDb
 
         await transaction.CommitAsync().ConfigureAwait(false);
         CheckpointInBackground(connection, path, queue);
+        // Before the callers go on: what they read next must not come from a grid kept from before the change (RecentGrids).
+        if (!IsThumbnailStore(path)) _activity?.Changed();
         foreach (var (write, error) in failed) write.Fail(error);
         foreach (var write in group) write.Complete(); // no effect on the failed ones
-        if (!IsThumbnailStore(path)) _activity?.Changed();
         return true;
     }
 

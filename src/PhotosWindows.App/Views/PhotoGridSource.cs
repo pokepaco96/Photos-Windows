@@ -38,7 +38,7 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
         var group = GroupAt(index);
-        return _shown[group].Photos[index - _starts[group]];
+        return _shown[group].Photos.Tile(index - _starts[group]);
     }
 
     /// <summary>The group of a position, by halves. Empty groups start where the next one does: the last of them is the one with photos.</summary>
@@ -210,7 +210,11 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
         foreach (var item in this) array[arrayIndex++] = item;
     }
 
-    public IEnumerator<object> GetEnumerator() => _shown.SelectMany(g => g.Photos).GetEnumerator();
+    public IEnumerator<object> GetEnumerator()
+    {
+        for (var i = 0; i < Count; i++) yield return PhotoAt(i);
+    }
+
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     public void Add(object item) => throw new NotSupportedException();
     public void Insert(int index, object item) => throw new NotSupportedException();
@@ -272,7 +276,7 @@ internal sealed partial class PhotoGridSource : ICollectionView, ISelectionInfo
         object ICollectionViewGroup.Group => photos;
         public IObservableVector<object> GroupItems => this;
         public override int Count => Told;
-        public override object this[int index] { get => photos[index]; set => throw new NotSupportedException(); }
+        public override object this[int index] { get => photos.Tile(index); set => throw new NotSupportedException(); }
         public override int IndexOf(object item) => item is AssetItemViewModel i && photos.IndexOf(i) is var at && at < Told ? at : -1;
     }
 }

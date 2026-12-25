@@ -46,8 +46,11 @@ public sealed partial class LibraryPage : Page
             if (e.PropertyName == nameof(LibraryViewModel.ItemSize)) ApplyItemSize();
             if (e.PropertyName == nameof(LibraryViewModel.IsManualAlbum)) ConfigureReorder();
         };
+        var laidOut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ViewModel.FirstLayout = laidOut.Task;
         AssetsGrid.Loaded += (_, _) =>
         {
+            laidOut.TrySetResult();
             ApplyItemSize();
             if (_scroller is null && (_scroller = MarqueeSelector.Descendant<ScrollViewer>(AssetsGrid)) is not null) _scroller.ViewChanged += (_, _) => QueueDates();
         };
@@ -272,8 +275,16 @@ public sealed partial class LibraryPage : Page
         if (AssetsGrid.ItemsPanelRoot is not { } panel) return;
         foreach (var container in panel.Children.OfType<GridViewItem>())
         {
-            if (container.Content is AssetItemViewModel item) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, item.AutomationName);
+            if (container.Content is not AssetItemViewModel item) continue;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, item.AutomationName);
+            ShowBadges(container, item);
         }
+    }
+
+    /// <summary>The badges of a tile are made the first time it has a photo with any, and then stay for the next photos.</summary>
+    private static void ShowBadges(Microsoft.UI.Xaml.Controls.Primitives.SelectorItem tile, AssetItemViewModel item)
+    {
+        if (item.HasBadges) (tile.ContentTemplateRoot as FrameworkElement)?.FindName("Badges");
     }
 
     /// <summary>Pages below this one in the back stack when it was shown: the key of its saved view options.</summary>
@@ -320,7 +331,7 @@ public sealed partial class LibraryPage : Page
         AssetsGrid.AllowDrop = reorder;
         if (reorder)
         {
-            object source = ViewModel.Groups.Count == 1 ? ViewModel.Groups[0] : new List<AssetItemViewModel>();
+            object source = ViewModel.Groups.Count == 1 ? ViewModel.Groups[0].WithTiles() : new List<AssetItemViewModel>();
             if (!ReferenceEquals(AssetsGrid.ItemsSource, source)) AssetsGrid.ItemsSource = source;
             AssetsGrid.GroupStyle.Clear();
         }
@@ -352,6 +363,7 @@ public sealed partial class LibraryPage : Page
             // Accessible name/id on the container itself, so screen readers and UI automation can identify each tile.
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(args.ItemContainer, item.AutomationName);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "Tile_" + item.Summary.FileName);
+            ShowBadges(args.ItemContainer, item);
             // Phase 1 runs after the layout pass, so fast scrolling does not start loads for tiles that are only passing by.
             // Nothing is passing by in the first layout: its photos do not wait for a grid without them to be drawn.
             if (AssetsGrid.IsLoaded) args.RegisterUpdateCallback(1, OnContainerContentChanging);

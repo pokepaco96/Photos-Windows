@@ -25,6 +25,13 @@ public sealed record GridUpdate(GridContents Contents, IReadOnlyList<GridChange>
     /// </summary>
     private const int MaxIncrementalPhotos = 600;
 
+    /// <summary>Everything new, in a grid that shows nothing yet, with contents that are already known.</summary>
+    public static GridUpdate Fill(GridContents contents)
+    {
+        ArgumentNullException.ThrowIfNull(contents);
+        return new GridUpdate(contents, null, new Dictionary<long, AssetSummary>(), contents.Rows.Count(r => r.MediaType == MediaType.Photo));
+    }
+
     /// <param name="shown">What is on screen.</param>
     /// <param name="rows">Result of the query, in order.</param>
     /// <param name="mode">How it is grouped now.</param>
