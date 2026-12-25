@@ -29,7 +29,7 @@ internal static class LabOperations
         Directory.CreateDirectory(data);
         Directory.CreateDirectory(work);
         bool Wanted(string op) => ops.Length == 0 || ops.Contains(op, StringComparer.Ordinal);
-        if (Wanted("editor") || Wanted("viewer") || Wanted("export") || Wanted("thumb")) await ImagesAsync(data, Wanted, reps);
+        if (Wanted("editor") || Wanted("viewer") || Wanted("export") || Wanted("strip") || Wanted("thumb")) await ImagesAsync(data, Wanted, reps);
         if (Wanted("grid") || Wanted("pending") || Wanted("albums") || Wanted("similar") || Wanted("search"))
         {
             foreach (var items in sizes) await CatalogAsync(work, Wanted, items, reps);
@@ -90,6 +90,14 @@ internal static class LabOperations
         if (wanted("export"))
         {
             await Measure("export: 12 MP edited and sharp", 1, Math.Max(3, reps), () => renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditedSharp, null, EncodeOptions.PreviewJpeg, None));
+        }
+
+        if (wanted("strip"))
+        {
+            // A panorama cut from a photo: all its width and a fifth of the height.
+            var strip = EditRecipe.Identity with { Crop = new NormalizedRect(0, 0.4, 1, 0.2) };
+            await Measure("viewer size of a wide strip of 12 MP", 2, reps, () => renderer.RenderAsync(jpeg, FormatFamily.Jpeg, strip, 2048, EncodeOptions.PreviewJpeg, None));
+            await Measure("grid thumbnail of a wide strip of 12 MP", 2, reps, () => renderer.RenderAsync(jpeg, FormatFamily.Jpeg, strip, 360, EncodeOptions.ThumbnailJpeg, None));
         }
 
         if (wanted("thumb")) await Measure("grid thumbnail of 12 MP", 3, reps * 2, () => renderer.RenderAsync(jpeg, FormatFamily.Jpeg, EditRecipe.Identity, 360, EncodeOptions.ThumbnailJpeg, None));
