@@ -28,7 +28,7 @@ switch (args.Length > 0 ? args[0] : "")
     case "run":
     {
         var samples = await LabOperations.RunAsync(Required("data"), Required("work"), ops, sizes, Number("reps", 7));
-        foreach (var (name, times) in samples) Console.WriteLine($"{name,-34} {Stats.Of(times)}");
+        foreach (var (name, m) in samples) Console.WriteLine($"{name,-44} {Stats.Of(m.Ms)}; {Stats.Of(m.AllocatedMb).Median:0.00} MB, stopped {m.PausedMs.Average():0.00} ms");
         if (options.TryGetValue("json", out var json)) await File.WriteAllTextAsync(json, JsonSerializer.Serialize(samples));
         break;
     }
@@ -50,7 +50,7 @@ async Task CompareAsync()
     var work = Required("work");
     Directory.CreateDirectory(work);
     var programs = new[] { ("before", Required("before")), ("after", Required("after")) };
-    var all = new Dictionary<string, Dictionary<string, List<double>>>(StringComparer.Ordinal) { ["before"] = [], ["after"] = [] };
+    var all = new Dictionary<string, Dictionary<string, Measured>>(StringComparer.Ordinal) { ["before"] = [], ["after"] = [] };
     for (var round = 0; round < Number("rounds", 5); round++)
     {
         foreach (var (label, exe) in round % 2 == 0 ? programs : programs.Reverse())
@@ -68,22 +68,33 @@ async Task CompareAsync()
             await process.StandardOutput.ReadToEndAsync();
             await process.WaitForExitAsync();
             if (process.ExitCode != 0) throw new InvalidOperationException($"{label} ended with code {process.ExitCode}");
-            foreach (var (name, times) in JsonSerializer.Deserialize<Dictionary<string, List<double>>>(await File.ReadAllTextAsync(json))!)
+            foreach (var (name, m) in JsonSerializer.Deserialize<Dictionary<string, Measured>>(await File.ReadAllTextAsync(json))!)
             {
-                if (!all[label].TryGetValue(name, out var into)) all[label][name] = into = [];
-                into.AddRange(times);
+                if (!all[label].TryGetValue(name, out var into)) all[label][name] = into = new Measured([], [], []);
+                into.Ms.AddRange(m.Ms);
+                into.AllocatedMb.AddRange(m.AllocatedMb);
+                into.PausedMs.AddRange(m.PausedMs);
             }
         }
 
         Console.Error.WriteLine($"round {round + 1} done");
     }
 
-    var rows = all["after"].Keys.Where(all["before"].ContainsKey).Select(name => (Name: name, Before: Stats.Of(all["before"][name]), After: Stats.Of(all["after"][name]))).ToList();
+    var rows = all["after"].Keys.Where(all["before"].ContainsKey).Select(name => (Name: name, Before: Stats.Of(all["before"][name].Ms), After: Stats.Of(all["after"][name].Ms))).ToList();
     Console.WriteLine("| Operation | Before: median (p95, range) | After: median (p95, range) | Change | n |");
     Console.WriteLine("|---|---|---|---|---|");
     foreach (var (name, before, after) in rows)
     {
         Console.WriteLine($"| {name} | {before} | {after} | {(after.Median / before.Median - 1) * 100:+0;-0;0} % | {before.Count}+{after.Count} |");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine("| Operation | Memory asked for, MB: before → after | Stopped by the garbage collector, ms: before → after |");
+    Console.WriteLine("|---|---|---|");
+    foreach (var name in rows.Select(r => r.Name))
+    {
+        var (b, a) = (all["before"][name], all["after"][name]);
+        Console.WriteLine($"| {name} | {Stats.Of(b.AllocatedMb).Median:0.0} → {Stats.Of(a.AllocatedMb).Median:0.0} | {b.PausedMs.Average():0.00} → {a.PausedMs.Average():0.00} |");
     }
 
     if (options.TryGetValue("json", out var report))

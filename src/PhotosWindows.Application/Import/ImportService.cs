@@ -617,11 +617,11 @@ public sealed class ImportService
         // Signature check: never trust the extension alone.
         var diag = Diagnostics;
         var header = new byte[MediaFormats.SniffLength];
-        int read;
+        var read = 0;
         using (diag.Measure(ImportPhase.Signature))
-        await using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var file = File.OpenHandle(path, options: FileOptions.Asynchronous))
         {
-            read = await s.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+            for (int more; read < header.Length && (more = await RandomAccess.ReadAsync(file, header.AsMemory(read), read, ct).ConfigureAwait(false)) > 0;) read += more;
         }
 
         var family = MediaFormats.Sniff(header.AsSpan(0, read), Path.GetExtension(path).ToLowerInvariant());

@@ -40,7 +40,7 @@ public sealed partial class MetadataExtractorReader : IMetadataReader
         IReadOnlyList<Directory> directories;
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan);
+            using var stream = new PooledFileReader(path);
             directories = ImageMetadataReader.ReadMetadata(stream, Path.GetFileName(path));
         }
         catch (Exception ex) when (ex is ImageProcessingException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or OverflowException or IndexOutOfRangeException)

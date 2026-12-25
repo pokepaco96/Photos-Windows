@@ -36,7 +36,7 @@ internal static class PerformanceGuard
         Console.WriteLine("|---|---|---|---|");
         foreach (var (operation, there, margin) in Limits)
         {
-            var now = Stats.Of(samples[operation]).Median;
+            var now = Stats.Of(samples[operation].Ms).Median;
             var limit = there * margin * scale;
             if (now > limit) slow++;
             Console.WriteLine($"| {operation} | {now:0.0} ms | {limit:0} ms | {(now > limit ? "TOO SLOW" : "ok")} |");

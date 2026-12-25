@@ -16,15 +16,18 @@ using PhotosWindows.Infrastructure;
 using PhotosWindows.Infrastructure.Settings;
 using SkiaSharp;
 
+/// <summary>For each repetition: how long it took, the memory it asked .NET for, and how long the garbage collector stopped it.</summary>
+internal sealed record Measured(List<double> Ms, List<double> AllocatedMb, List<double> PausedMs);
+
 /// <summary>Each operation is what somebody waits for, from beginning to end, and not one function on its own.</summary>
 internal static class LabOperations
 {
     private static readonly EditRecipe Edit = EditRecipe.Identity with { Exposure = 0.5, Contrast = 0.3, Shadows = 0.2, Highlights = -0.2, Saturation = 0.2, Vibrance = 0.2, Brightness = 0.1, Temperature = 0.1 };
     private static readonly EditRecipe EditedSharp = EditRecipe.Identity with { Exposure = 0.5, Contrast = 0.3, Shadows = 0.2, Saturation = 0.2, Sharpness = 0.5, Vignette = 0.3 };
-    private static readonly Dictionary<string, List<double>> Samples = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Measured> Samples = new(StringComparer.Ordinal);
     private static readonly CancellationToken None = CancellationToken.None;
 
-    public static async Task<Dictionary<string, List<double>>> RunAsync(string data, string work, string[] ops, int[] sizes, int reps)
+    public static async Task<Dictionary<string, Measured>> RunAsync(string data, string work, string[] ops, int[] sizes, int reps)
     {
         Directory.CreateDirectory(data);
         Directory.CreateDirectory(work);
@@ -45,13 +48,12 @@ internal static class LabOperations
 
     private static async Task Measure(string name, int warmUp, int reps, Func<Task> action, Func<Task>? before = null)
     {
-        var times = Samples[name] = [];
         for (var i = -warmUp; i < reps; i++)
         {
             if (before is not null) await before();
-            var start = Stopwatch.GetTimestamp();
+            var start = Mark.Now;
             await action();
-            if (i >= 0) times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            if (i >= 0) Add(name, start);
         }
     }
 
@@ -181,7 +183,7 @@ internal static class LabOperations
         for (var i = -1; i < reps; i++)
         {
             await using var host = await Host.CreateAsync(work);
-            var start = Stopwatch.GetTimestamp();
+            var start = Mark.Now;
             var result = await host.Get<ImportService>().ImportAsync(new ImportRequest([photos], ImportMode.AddInPlace, false), null, None);
             if (result.Imported != 4000) throw new InvalidOperationException($"{result.Imported} imported");
             if (i >= 0) Add("import 4,000 small photos in place", start);
@@ -199,7 +201,7 @@ internal static class LabOperations
                 await using var host = await Host.CreateAsync(work, freePc);
                 await host.Get<ImportService>().ImportAsync(new ImportRequest([photos], ImportMode.AddInPlace, true), null, None);
                 var thumbnails = host.Get<ThumbnailService>();
-                var start = Stopwatch.GetTimestamp();
+                var start = Mark.Now;
                 while (await thumbnails.ProcessPendingAsync(200, None) > 0)
                 {
                 }
@@ -255,10 +257,18 @@ internal static class LabOperations
         }));
     }
 
-    private static void Add(string name, long start)
+    private static void Add(string name, Mark start)
     {
-        if (!Samples.TryGetValue(name, out var times)) Samples[name] = times = [];
-        times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        var end = Mark.Now;
+        if (!Samples.TryGetValue(name, out var samples)) Samples[name] = samples = new Measured([], [], []);
+        samples.Ms.Add(Stopwatch.GetElapsedTime(start.Time, end.Time).TotalMilliseconds);
+        samples.AllocatedMb.Add((end.Allocated - start.Allocated) / 1048576.0);
+        samples.PausedMs.Add((end.Paused - start.Paused).TotalMilliseconds);
+    }
+
+    private readonly record struct Mark(long Time, long Allocated, TimeSpan Paused)
+    {
+        public static Mark Now => new(Stopwatch.GetTimestamp(), GC.GetTotalAllocatedBytes(), GC.GetTotalPauseDuration());
     }
 
     private static string SmallPhotos(string data, int count)
