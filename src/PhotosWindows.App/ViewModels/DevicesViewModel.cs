@@ -54,6 +54,7 @@ public sealed partial class DevicesViewModel(
     IPortableMediaDeviceProvider provider,
     PhoneImportCoordinator coordinator,
     ILibraryContext library,
+    Announcer announcer,
     DialogService dialogs) : ObservableObject
 {
     private IPortableDeviceSession? _session;
@@ -430,6 +431,7 @@ public sealed partial class DevicesViewModel(
         IsLoading = false;
         await CloseSessionAsync();
         Status = Loc.Get("Devices_Lost");
+        announcer.Say(Status, "device", important: true);
         ShowHelp = true;
         if (!keepResult) HasResult = false;
     }

@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Common;
+using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Application.Thumbnails;
 using PhotosWindows.Domain;

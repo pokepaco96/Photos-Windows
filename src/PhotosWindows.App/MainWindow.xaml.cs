@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
 using PhotosWindows.App.Views;
+using PhotosWindows.Application.Library;
 using PhotosWindows.Domain;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -191,13 +192,16 @@ public sealed partial class MainWindow : Window
                 var t => t.Scope.ToString(),
             }
             : null;
+        if (tag is null && page != typeof(LibraryPage) && page != typeof(SettingsPage)) return; // the viewer and the editor belong to the section they were opened from
+        // The box says what is being looked for: it kept the last search in every other section.
+        var search = page == typeof(LibraryPage) ? (parameter as LibraryNavigation)?.SearchText : null;
+        if (SearchBox.Text != (search ?? string.Empty)) SearchBox.Text = search ?? string.Empty;
         if (page == typeof(SettingsPage))
         {
             NavView.SelectedItem = NavView.SettingsItem;
             return;
         }
 
-        if (tag is null && page != typeof(LibraryPage)) return; // the viewer and the editor belong to the section they were opened from
         NavView.SelectedItem = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == tag);
     }
 

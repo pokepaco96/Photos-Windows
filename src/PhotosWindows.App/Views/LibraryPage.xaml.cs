@@ -3,9 +3,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
+using PhotosWindows.Application.Library;
 using PhotosWindows.Domain;
 using Windows.System;
 
@@ -95,6 +97,7 @@ public sealed partial class LibraryPage : Page
         else navigation.LibraryViewStates.Remove(_depth);
         await ViewModel.LoadAsync(Target, restore);
         ConfigureReorder();
+        if (Target.SearchText is not null) _announcer.Say(ViewModel.IsEmpty ? ViewModel.EmptyTitle : ViewModel.Subtitle, "search");
         if (returnTo is { } id && ViewModel.Find(id) is { } item) ScrollBackTo(item);
     }
 
@@ -145,6 +148,7 @@ public sealed partial class LibraryPage : Page
     {
         _marquee.Stop();
         (_selectedBefore, _visibleBefore) = ([], []);
+        RememberFocus();
         if (groups is null) return;
         if (ViewModel.HasSelection) _selectedBefore = ViewModel.SelectedIds;
         if (AssetsGrid.ItemsPanelRoot is ItemsWrapGrid { FirstVisibleIndex: > 0 and var first } && AssetsGrid.ContainerFromIndex(first) is GridViewItem tile)
@@ -166,6 +170,7 @@ public sealed partial class LibraryPage : Page
         {
             RefreshTileNames();
             PublishSelection(); // removed photos leave the selection without the grid saying so
+            RestoreFocus(false);
             return;
         }
 
@@ -176,13 +181,83 @@ public sealed partial class LibraryPage : Page
         if (_selectedBefore.Count > 0) _marquee.Select(ViewModel.RangesOf(_selectedBefore.ToHashSet()));
         PublishSelection();
         _selectedBefore = [];
-        if (item is null) return;
+        if (item is null)
+        {
+            RestoreFocus(true);
+            return;
+        }
+
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             AssetsGrid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
             AssetsGrid.UpdateLayout();
             if (AssetsGrid.ContainerFromItem(item) is GridViewItem tile) PutAt(tile, _topBefore);
+            RestoreFocus(true);
         });
+    }
+
+    /// <summary>The photo with the keyboard focus (or the first selected one, when a command took it) and those after it that are not selected.</summary>
+    private IReadOnlyList<long> _focusBefore = [];
+    private bool _tileHadFocus;
+
+    /// <summary>How many of those are kept: more than what is deleted around a photo that stays.</summary>
+    private const int Neighbours = 200;
+
+    /// <summary>
+    /// Deleting, hiding or taking photos out of an album removes the tile with the focus, and the focus went to the first
+    /// button of the window: with the keyboard, everything had to be gone through again for each photo.
+    /// </summary>
+    private void RememberFocus()
+    {
+        _focusBefore = [];
+        var selected = MarqueeSelector.Ranges(AssetsGrid);
+        var focused = AssetsGrid.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
+        var at = focused is GridViewItem tile ? AssetsGrid.IndexFromContainer(tile) : -1;
+        _tileHadFocus = at >= 0;
+        if (at < 0)
+        {
+            // From the menu or the bar of commands. Somebody writing in the search box stays there.
+            if (focused is TextBox || selected.Count == 0) return;
+            at = selected[0].First;
+        }
+
+        var photos = AssetsGrid.Items;
+        if (at >= photos.Count) return;
+        var next = new List<long> { ((AssetItemViewModel)photos[at]).Id };
+        var skip = selected.SkipWhile(r => r.End <= at).ToList();
+        for (var (i, r) = (at + 1, 0); i < photos.Count && next.Count < Neighbours; i++)
+        {
+            while (r < skip.Count && skip[r].End <= i) r++;
+            if (r < skip.Count && skip[r].First <= i) i = skip[r].End - 1;
+            else next.Add(((AssetItemViewModel)photos[i]).Id);
+        }
+
+        _focusBefore = next;
+    }
+
+    /// <summary>The photo with the focus is gone: the next one takes it, or the last one when there is none after it.</summary>
+    private void RestoreFocus(bool replaced)
+    {
+        var before = _focusBefore;
+        _focusBefore = [];
+        if (before.Count == 0) return;
+        if (AssetsGrid.Items.Count == 0)
+        {
+            ListFocus.GoToStartOf(this);
+            return;
+        }
+
+        if (ViewModel.Find(before[0]) is { } same)
+        {
+            // Still there. With all the tiles made again, it is another tile.
+            if (replaced && _tileHadFocus) (AssetsGrid.ContainerFromItem(same) as GridViewItem)?.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        var item = before.Select(ViewModel.Find).FirstOrDefault(i => i is not null) ?? (AssetItemViewModel)AssetsGrid.Items[^1];
+        AssetsGrid.ScrollIntoView(item);
+        AssetsGrid.UpdateLayout();
+        (AssetsGrid.ContainerFromItem(item) as GridViewItem)?.Focus(FocusState.Programmatic);
     }
 
     /// <summary>The accessible names of the tiles on screen say whether a photo is a favourite or edited.</summary>
@@ -284,8 +359,14 @@ public sealed partial class LibraryPage : Page
     /// Only the number of photos is needed while selecting. Their ids are read from the selected ranges when a command
     /// asks for them: listing every selected photo on each change made selecting n photos cost n².
     /// </summary>
-    private void PublishSelection() =>
-        ViewModel.UpdateSelection(IndexRanges.Count(MarqueeSelector.Ranges(AssetsGrid)), () => MarqueeSelector.Ranges(AssetsGrid));
+    private void PublishSelection()
+    {
+        var count = IndexRanges.Count(MarqueeSelector.Ranges(AssetsGrid));
+        ViewModel.UpdateSelection(count, () => MarqueeSelector.Ranges(AssetsGrid));
+        _announcer.SaySelection(count);
+    }
+
+    private readonly Announcer _announcer = App.Services.GetRequiredService<Announcer>();
 
     private AssetItemViewModel? FirstSelected => MarqueeSelector.Ranges(AssetsGrid) is [var first, ..] ? (AssetItemViewModel)AssetsGrid.Items[first.First] : null;
 
@@ -294,6 +375,18 @@ public sealed partial class LibraryPage : Page
     {
         if ((sender as FrameworkElement)?.DataContext is not AssetGroup group) return;
         SelectGroup(group, IsDown(VirtualKey.Control) ? MarqueeMode.Toggle : IsDown(VirtualKey.Shift) ? MarqueeMode.Add : MarqueeMode.Replace);
+    }
+
+    /// <summary>With the arrows the focus goes to the container of the header, that has no name of its own.</summary>
+    private void OnGroupHeaderLoaded(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        for (var parent = VisualTreeHelper.GetParent(button); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (parent is not GridViewHeaderItem header) continue;
+            header.SetBinding(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, new Microsoft.UI.Xaml.Data.Binding { Source = button.DataContext, Path = new PropertyPath(nameof(AssetGroup.AccessibleName)) });
+            return;
+        }
     }
 
     private void SelectGroup(AssetGroup group, MarqueeMode mode)
@@ -329,6 +422,11 @@ public sealed partial class LibraryPage : Page
     {
         switch (e.Key)
         {
+            // The arrows also go through the headers: the space bar does there the same as a click.
+            case VirtualKey.Space or VirtualKey.Enter when FocusManager.GetFocusedElement(XamlRoot) is GridViewHeaderItem { Content: AssetGroup group }:
+                SelectGroup(group, IsDown(VirtualKey.Control) ? MarqueeMode.Toggle : IsDown(VirtualKey.Shift) ? MarqueeMode.Add : MarqueeMode.Replace);
+                e.Handled = true;
+                break;
             case VirtualKey.Enter when FirstSelected is { } item:
                 ViewModel.Open(item);
                 e.Handled = true;

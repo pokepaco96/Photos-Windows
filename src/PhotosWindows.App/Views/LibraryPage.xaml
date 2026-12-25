@@ -157,7 +157,7 @@
                     <GroupStyle>
                         <GroupStyle.HeaderTemplate>
                             <DataTemplate x:DataType="vm:AssetGroup">
-                                <Button x:Uid="Library_GroupHeader" AutomationProperties.AutomationId="Library_GroupHeader" Style="{StaticResource GroupHeaderStyle}" Click="OnGroupHeaderClick"
+                                <Button x:Uid="Library_GroupHeader" AutomationProperties.AutomationId="Library_GroupHeader" Style="{StaticResource GroupHeaderStyle}" Click="OnGroupHeaderClick" Loaded="OnGroupHeaderLoaded"
                                         AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" ToolTipService.ToolTip="Select all these photos (with Ctrl, add them or take them out)">
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <TextBlock Text="{x:Bind Title}" Style="{StaticResource SubtitleTextBlockStyle}" />

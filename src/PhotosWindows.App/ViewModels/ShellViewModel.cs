@@ -44,12 +44,15 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly PhotosWindows.Application.Devices.PhoneImportCoordinator _devices;
 
     private readonly SearchSuggestions _suggestions;
+    private readonly FirstPhotos _firstPhotos;
+    private Task? _opening;
 
     public ShellViewModel(LibraryManager libraries, ILibraryContext context, ISettingsStore settings, NavigationService navigation, DialogService dialogs,
-        ImportCoordinator import, ActivityCenter activity, ThumbnailProgress thumbnails, UndoNotice undo, PeopleCoordinator people,
+        ImportCoordinator import, ActivityCenter activity, ThumbnailProgress thumbnails, UndoNotice undo, PeopleCoordinator people, FirstPhotos firstPhotos,
         PhotosWindows.Application.Devices.PhoneImportCoordinator devices, SearchSuggestions suggestions, UiThread ui, ILogger<ShellViewModel> logger)
     {
         _devices = devices;
+        _firstPhotos = firstPhotos;
         _suggestions = suggestions;
         _people = people;
         _libraries = libraries;
@@ -97,11 +100,25 @@ public sealed partial class ShellViewModel : ObservableObject
         }
     }
 
-    /// <summary>Opens the last library if it is still available; otherwise shows the welcome page with an explanation.</summary>
+    /// <summary>
+    /// Opens the last library and reads its photos while the window is made: one after the other, the start took as long as
+    /// both. What goes wrong is told by <see cref="StartAsync"/>, when there is a window to tell it in.
+    /// </summary>
+    public void StartOpening()
+    {
+        if (_settings.Load().LastLibraryPath is not { Length: > 0 } last) return;
+        _opening = Task.Run(async () =>
+        {
+            await _libraries.OpenAsync(last, CancellationToken.None);
+            StartupClock.Mark("library");
+            _firstPhotos.Read();
+        });
+    }
+
+    /// <summary>Shows the last library if it is still available; otherwise the welcome page with an explanation.</summary>
     public async Task StartAsync()
     {
-        var last = _settings.Load().LastLibraryPath;
-        if (string.IsNullOrEmpty(last))
+        if (_opening is null)
         {
             _navigation.ToWelcome();
             return;
@@ -109,7 +126,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
         try
         {
-            await _libraries.OpenAsync(last, CancellationToken.None);
+            await _opening;
             Task.Run(_devices.CleanStaging).Forget(); // what a crash while importing from a phone may have left
             _navigation.ToLibrary(LibraryNavigation.AllPhotos);
             _navigation.ClearHistory();

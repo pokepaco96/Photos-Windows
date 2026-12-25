@@ -150,43 +150,57 @@ public sealed partial class EndToEndTests
 
         Top();
         var newest = FirstTile();
-        OpenSettings();
-        App.SelectComboIndex("Settings_Order", 1);
-        App.SetText("Settings_SlideshowSeconds", "7");
-        App.Find("Settings_Order").Focus();
-        Thread.Sleep(500);
-        App.Screenshot("89_settings");
-        Top();
-        var oldest = FirstTile();
-        if (oldest == newest) throw new InvalidOperationException($"The library still starts with {newest}.");
-        App.Screenshot("89_oldest_first");
+        try
+        {
+            OpenSettings();
+            App.SelectComboIndex("Settings_Order", 1);
+            App.SetText("Settings_SlideshowSeconds", "7");
+            App.Find("Settings_Order").Focus();
+            Thread.Sleep(500);
+            App.Screenshot("89_settings");
+            Top();
+            var oldest = FirstTile();
+            if (oldest == newest) throw new InvalidOperationException($"The library still starts with {newest}.");
+            App.Screenshot("89_oldest_first");
 
-        App.MoveWindow(140, 90, 1120, 760);
-        Thread.Sleep(700);
-        qa.CloseApp();
-        qa.Launch();
-        App.Find("AssetsGrid", TimeSpan.FromSeconds(40));
-        WaitLibraryIdle();
-        var place = App.MainWindow.BoundingRectangle;
-        qa.Evidence.Log("window after restarting: " + place);
-        if (place != new Rectangle(140, 90, 1120, 760)) throw new InvalidOperationException($"The window opened at {place}.");
-        Top();
-        if (FirstTile() != oldest) throw new InvalidOperationException("The order of the library was not kept.");
+            App.MoveWindow(140, 90, 1120, 760);
+            Thread.Sleep(700);
+            qa.CloseApp();
+            qa.Launch();
+            App.Find("AssetsGrid", TimeSpan.FromSeconds(40));
+            WaitLibraryIdle();
+            var place = App.MainWindow.BoundingRectangle;
+            qa.Evidence.Log("window after restarting: " + place);
+            if (place != new Rectangle(140, 90, 1120, 760)) throw new InvalidOperationException($"The window opened at {place}.");
+            Top();
+            if (FirstTile() != oldest) throw new InvalidOperationException("The order of the library was not kept.");
 
-        App.MainWindow.Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Maximized);
-        Thread.Sleep(700);
-        qa.CloseApp();
-        qa.Launch();
-        App.Find("AssetsGrid", TimeSpan.FromSeconds(40));
-        if (App.MainWindow.Patterns.Window.Pattern.WindowVisualState.Value != WindowVisualState.Maximized) throw new InvalidOperationException("The window was closed maximised and did not open so.");
-        App.MainWindow.Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Normal);
-        Thread.Sleep(700);
-        if (App.MainWindow.BoundingRectangle != place) throw new InvalidOperationException($"Restored from maximised it is at {App.MainWindow.BoundingRectangle} instead of {place}.");
+            App.MainWindow.Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Maximized);
+            Thread.Sleep(700);
+            qa.CloseApp();
+            qa.Launch();
+            App.Find("AssetsGrid", TimeSpan.FromSeconds(40));
+            if (App.MainWindow.Patterns.Window.Pattern.WindowVisualState.Value != WindowVisualState.Maximized) throw new InvalidOperationException("The window was closed maximised and did not open so.");
+            App.MainWindow.Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Normal);
+            Thread.Sleep(700);
+            if (App.MainWindow.BoundingRectangle != place) throw new InvalidOperationException($"Restored from maximised it is at {App.MainWindow.BoundingRectangle} instead of {place}.");
 
-        OpenSettings();
-        if (App.Find("Settings_SlideshowSeconds").FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit)) is not { } seconds || !seconds.AsTextBox().Text.StartsWith('7')) throw new InvalidOperationException("The seconds of slideshows were not kept.");
-        App.SelectComboIndex("Settings_Order", 0);
-        App.SetText("Settings_SlideshowSeconds", "3");
+            OpenSettings();
+            if (App.Find("Settings_SlideshowSeconds").FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit)) is not { } seconds || !seconds.AsTextBox().Text.StartsWith('7')) throw new InvalidOperationException("The seconds of slideshows were not kept.");
+        }
+        catch (Exception ex)
+        {
+            qa.Evidence.Log("failed: " + ex.Message); // what follows may fail as well and hide it
+            throw;
+        }
+        finally
+        {
+            // Also when something fails: the scenarios that follow count on the usual order.
+            OpenSettings();
+            App.SelectComboIndex("Settings_Order", 0);
+            App.SetText("Settings_SlideshowSeconds", "3");
+        }
+
         Top();
         if (FirstTile() != newest) throw new InvalidOperationException("Back to the usual order the library does not start with the newest photo.");
     });

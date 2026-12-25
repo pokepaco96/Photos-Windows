@@ -23,4 +23,34 @@ public sealed class Announcer
             important ? AutomationNotificationProcessing.ImportantMostRecent : AutomationNotificationProcessing.MostRecent,
             text, about);
     }
+
+    /// <summary>
+    /// The number of selected photos changed: read once it stops changing. Not when it goes to a single photo, which the
+    /// screen reader already reads when the focus arrives there.
+    /// </summary>
+    public void SaySelection(int selected)
+    {
+        _selected = selected;
+        _settled ??= CreateTimer();
+        _settled.Stop();
+        _settled.Start();
+    }
+
+    private int _selected;
+    private int _said;
+    private DispatcherTimer? _settled;
+
+    private DispatcherTimer CreateTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var before = _said;
+            _said = _selected;
+            if (_said == before || (_said <= 1 && before <= 1)) return;
+            Say(_said == 0 ? Loc.Get("Selection_None") : Loc.Format("Selection_Count", _said), "selection");
+        };
+        return timer;
+    }
 }

@@ -23,7 +23,7 @@ public sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
 /// Shows one long-running operation (import, export, backup, verification) in the shell's status bar with real
 /// progress and a Cancel button. Operations run off the UI thread; progress is marshalled back.
 /// </summary>
-public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> logger) : ObservableObject
+public sealed partial class ActivityCenter(UiThread ui, Announcer announcer, ILogger<ActivityCenter> logger) : ObservableObject
 {
     private CancellationTokenSource? _cts;
     private Action? _action;
@@ -47,13 +47,13 @@ public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> 
         if (IsBusy) return false;
         _cts = new CancellationTokenSource();
         IsBusy = true;
-        IsOpen = true;
         Title = title;
         Message = Loc.Get("Activity_Starting");
         IsIndeterminate = true;
         Percent = 0;
         Severity = InfoBarSeverity.Informational;
         HasAction = false;
+        IsOpen = true; // last: a screen reader reads the bar when it opens, and that was the result of the previous task
         var run = ++_run;
         var progress = new LatestProgress<ActivityProgress>(ui.Post, p =>
         {
@@ -95,6 +95,7 @@ public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> 
             _action = outcome.Action;
             ActionText = outcome.ActionText;
             HasAction = outcome.Action is not null;
+            announcer.Say($"{title}: {outcome.Message}", "activity", outcome.Severity == InfoBarSeverity.Error); // the bar only speaks when it opens
             Completed?.Invoke(this, EventArgs.Empty);
         });
         return true;

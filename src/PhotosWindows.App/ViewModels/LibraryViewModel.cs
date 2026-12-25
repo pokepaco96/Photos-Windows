@@ -29,22 +29,24 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private readonly ISettingsStore _settings;
     private readonly UiThread _ui;
     private readonly PeopleCoordinator _people;
+    private readonly FirstPhotos _firstPhotos;
     private readonly Microsoft.Extensions.Logging.ILogger<LibraryViewModel> _logger;
     private Person? _person;
     private Dictionary<long, AssetItemViewModel> _byId = [];
 
     /// <summary>What the grid shows, to compare a new query with it off the UI thread. Null when the grid was changed by hand.</summary>
-    private ShownGrid? _shown = ShownGrid.Empty;
+    private GridContents? _shown = GridContents.Empty;
     private CancellationTokenSource? _loadCts;
     private LibraryNavigation _target = LibraryNavigation.AllPhotos;
     private Album? _album;
     private bool _refreshQueued;
 
     public LibraryViewModel(IAssetRepository assets, OrganizationService organization, ThumbnailService thumbnails,
-        NavigationService navigation, SelectionActions actions, ImportCoordinator import, EditingService editing, ISettingsStore settings, UiThread ui, PeopleCoordinator people,
+        NavigationService navigation, SelectionActions actions, ImportCoordinator import, EditingService editing, ISettingsStore settings, UiThread ui, PeopleCoordinator people, FirstPhotos firstPhotos,
         Microsoft.Extensions.Logging.ILogger<LibraryViewModel> logger)
     {
         _logger = logger;
+        _firstPhotos = firstPhotos;
         _people = people;
         _assets = assets;
         _organization = organization;
@@ -222,7 +224,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         IsSmartAlbum = _album?.Kind == AlbumKind.Smart;
         IsNormalScope = !IsTrash && !IsHiddenScope;
         // Days, months and years only make sense when the photos come in the order they were taken.
-        CanGroup = !IsManualAlbum && target.Scope is not LibraryScope.RecentlyAdded && _settings.Load().DefaultSort is AssetSort.CaptureDateAscending or AssetSort.CaptureDateDescending;
+        CanGroup = target.IsByDate(_album, _settings.Load().DefaultSort);
         GroupingIndex = CanGroup ? (int)GroupingMode.Days : (int)GroupingMode.None;
         if (restore is { } state)
         {
@@ -241,25 +243,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         await ReloadAsync();
     }
 
-    private AssetQuery BuildQuery()
-    {
-        var baseQuery = new AssetQuery
-        {
-            Scope = _target.Scope,
-            AlbumId = IsManualAlbum ? _album!.Id : null,
-            PersonId = _target.PersonId,
-            Ids = _target.Ids,
-            Keywords = _target.Keyword is { } keyword ? [keyword] : [],
-            Camera = _target.Camera,
-            Smart = IsSmartAlbum ? _album!.SmartDefinition : null,
-            MediaType = MediaFilterIndex switch { 1 => MediaType.Photo, 2 => MediaType.Video, _ => null },
-            Favorite = FavoritesOnly == true ? true : null,
-            Sort = IsManualAlbum ? AssetSort.AlbumOrder
-                : _target.Scope == LibraryScope.RecentlyAdded ? AssetSort.ImportDateDescending
-                : _settings.Load().DefaultSort,
-        };
-        return _target.SearchText is { } text ? SearchService.Parse(text, baseQuery) with { MediaType = baseQuery.MediaType ?? SearchService.Parse(text).MediaType } : baseQuery;
-    }
+    private AssetQuery BuildQuery() => _target.Query(_album, MediaFilterIndex switch { 1 => MediaType.Photo, 2 => MediaType.Video, _ => null }, FavoritesOnly == true, _settings.Load().DefaultSort);
 
     /// <summary>The tile of an asset in the current grid, if it is shown.</summary>
     public AssetItemViewModel? Find(long assetId) => _byId.GetValueOrDefault(assetId);
@@ -273,22 +257,28 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            var rows = await _assets.QueryAsync(BuildQuery(), cts.Token);
+            var query = BuildQuery();
+            var rows = await (_firstPhotos.Take(query) ?? _assets.QueryAsync(query, cts.Token));
             if (cts.IsCancellationRequested) return;
             var queryMs = sw.ElapsedMilliseconds;
             var mode = CanGroup ? (GroupingMode)GroupingIndex : GroupingMode.None;
-            var shown = _shown ?? new ShownGrid(Groups.SelectMany(g => g).Select(i => i.Summary).ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Select(i => i.Id).ToList())).ToList(), []);
-            // Everything that goes through all the photos happens here: with 100,000 of them, on the UI thread it was a pause.
-            var dated = CanGroup && rows.Count >= DateBar.MinPhotos;
-            var next = await Task.Run(() => NextGrid.Compare(shown, rows, mode, dated, cts.Token), cts.Token);
+            var shown = _shown ?? new GridContents(Groups.SelectMany(g => g).Select(i => i.Summary).ToList(), Groups.Select(g => new GridGroupShape(g.Title, g.Select(i => i.Id).ToList())).ToList(), []);
+            var years = CanGroup && rows.Count >= DateBar.MinPhotos;
+            var (next, groups, tiles) = await Task.Run(() =>
+            {
+                var update = GridUpdate.Plan(shown, rows, mode, years, CultureInfo.CurrentCulture, cts.Token);
+                var (all, byId) = update.Changes is null ? CreateTiles(update.Contents) : ([], []);
+                return (update, all, byId);
+            }, cts.Token);
             if (cts.IsCancellationRequested) return;
             var groupMs = sw.ElapsedMilliseconds;
 
-            GridChanging?.Invoke(this, next.Changes is null ? next.Groups.Count : null);
+            GridChanging?.Invoke(this, next.Changes is null ? groups.Count : null);
             _shown = null; // if a change fails half way, the next comparison looks at the grid itself
-            if (next.Changes is null) ReplaceGrid(next);
+            if (next.Changes is null) ReplaceGrid(groups, tiles);
             else UpdateGrid(next, next.Changes);
-            _shown = next.Grid;
+            _shown = next.Contents;
+            StartupClock.Mark("grid");
             GridChanged?.Invoke(this, next.Changes is null);
 
             Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(_logger, "Library reload: {Count} items in {Groups} groups ({Changes}); query {Query} ms, grouping {Grouping} ms, UI update {Ui} ms",
@@ -312,47 +302,27 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         }
     }
 
-    private sealed record ShownGrid(IReadOnlyList<AssetSummary> Rows, IReadOnlyList<GridGroupShape> Groups, IReadOnlyList<YearMark> Years)
+    /// <summary>A tile for each photo, when the whole grid is replaced.</summary>
+    private static (List<AssetGroup> Groups, Dictionary<long, AssetItemViewModel> Tiles) CreateTiles(GridContents contents)
     {
-        public static ShownGrid Empty { get; } = new([], [], []);
-    }
-
-    /// <summary>The grid after a query and how to get to it: a few changes, or all of it again (<see cref="Changes"/> is null).</summary>
-    private sealed record NextGrid(ShownGrid Grid, IReadOnlyList<GridChange>? Changes, int Photos, List<AssetGroup> Groups, Dictionary<long, AssetItemViewModel> Tiles, Dictionary<long, AssetSummary> Changed)
-    {
-        /// <summary>
-        /// Above this many photos that come or go, the grid is replaced: WinUI takes about 45 µs for each one, and the window
-        /// must not stop for more than 50 ms.
-        /// </summary>
-        private const int MaxIncrementalPhotos = 600;
-
-        public static NextGrid Compare(ShownGrid shown, IReadOnlyList<AssetSummary> rows, GroupingMode mode, bool dated, CancellationToken ct)
+        var tiles = new Dictionary<long, AssetItemViewModel>(contents.Rows.Count);
+        var groups = new List<AssetGroup>(contents.Groups.Count);
+        var start = 0;
+        foreach (var group in contents.Groups)
         {
-            var split = GridTimeline.Split(rows, mode, CultureInfo.CurrentCulture);
-            var shape = split.Select(g => new GridGroupShape(g.Title, Enumerable.Range(g.Start, g.Count).Select(i => rows[i].Id).ToList())).ToList();
-            var changes = shown.Groups.Count == 0 ? null : GridDiff.Plan(shown.Groups, shape, MaxIncrementalPhotos);
-            ct.ThrowIfCancellationRequested();
-            var photos = rows.Count(r => r.MediaType == MediaType.Photo);
-            var grid = new ShownGrid(rows, shape, dated ? DateIndex.Build(rows) : []);
-            if (changes is null)
-            {
-                var tiles = new Dictionary<long, AssetItemViewModel>(rows.Count);
-                var groups = split.Select(g => new AssetGroup(g.Title, Enumerable.Range(g.Start, g.Count).Select(i => tiles[rows[i].Id] = new AssetItemViewModel(rows[i])))).ToList();
-                return new NextGrid(grid, null, photos, groups, tiles, []);
-            }
-
-            // The new photos and those with something different (a favourite, an edit).
-            var before = shown.Rows.ToDictionary(r => r.Id);
-            return new NextGrid(grid, changes, photos, [], [], rows.Where(r => !before.TryGetValue(r.Id, out var old) || old != r).ToDictionary(r => r.Id));
+            groups.Add(new AssetGroup(group.Title, Enumerable.Range(start, group.Ids.Count).Select(i => tiles[contents.Rows[i].Id] = new AssetItemViewModel(contents.Rows[i]))));
+            start += group.Ids.Count;
         }
+
+        return (groups, tiles);
     }
 
-    private void ReplaceGrid(NextGrid next)
+    private void ReplaceGrid(List<AssetGroup> groups, Dictionary<long, AssetItemViewModel> tiles)
     {
         foreach (var item in _realized) item.Unload();
         _realized.Clear();
-        _byId = next.Tiles;
-        Groups.ReplaceAll(next.Groups); // one Reset instead of one change per group
+        _byId = tiles;
+        Groups.ReplaceAll(groups); // one Reset instead of one change per group
     }
 
     /// <summary>The tiles with a picture: the ones on screen and just outside it.</summary>
@@ -361,9 +331,9 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Applies a few changes to the grid on screen: the position, the selection and the thumbnails already loaded stay.
     /// </summary>
-    private void UpdateGrid(NextGrid next, IReadOnlyList<GridChange> changes)
+    private void UpdateGrid(GridUpdate next, IReadOnlyList<GridChange> changes)
     {
-        var target = next.Grid.Groups;
+        var target = next.Contents.Groups;
         AssetItemViewModel Create(long id) => _byId[id] = new AssetItemViewModel(next.Changed[id]);
         void Forget(AssetItemViewModel item)
         {
@@ -416,7 +386,14 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     public Task LoadTileAsync(AssetItemViewModel item)
     {
         _realized.Add(item);
-        return item.LoadThumbnailAsync(_thumbnails, TilePixels);
+        var loading = item.LoadThumbnailAsync(_thumbnails, TilePixels);
+        return StartupClock.IsRunning ? EndOfStartAsync(loading) : loading;
+    }
+
+    private async Task EndOfStartAsync(Task firstPhoto)
+    {
+        await firstPhoto;
+        StartupClock.End("first photo", _logger);
     }
 
     /// <summary>The tile left the screen.</summary>

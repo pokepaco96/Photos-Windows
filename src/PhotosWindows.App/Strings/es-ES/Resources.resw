@@ -1025,4 +1025,5 @@
   <data name="Editor_VersionNone" xml:space="preserve"><value>Original, sin ediciones</value></data>
   <data name="Edit_Turned" xml:space="preserve"><value>Giro</value></data>
   <data name="Tile_Live" xml:space="preserve"><value>Foto con movimiento</value></data>
+  <data name="Selection_None" xml:space="preserve"><value>Nada seleccionado</value></data>
 </root>

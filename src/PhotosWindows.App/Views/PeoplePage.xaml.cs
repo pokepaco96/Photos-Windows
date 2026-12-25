@@ -18,6 +18,8 @@ public sealed partial class PeoplePage : Page
         // The page disposes it in OnNavigatedFrom.
         ViewModel = ActivatorUtilities.CreateInstance<PeopleViewModel>(App.Services);
         InitializeComponent();
+        ListFocus.Keep(PeopleGrid, this);
+        ListFocus.Keep(UngroupedGrid, this);
         AutomationProperties.SetName(PeopleGrid, Title);
         AutomationProperties.SetName(UngroupedGrid, Loc.Get("People_UngroupedName"));
     }
@@ -42,6 +44,7 @@ public sealed partial class PeoplePage : Page
     private void OnPersonContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not PersonCardViewModel card) return;
+        RowMenu.MoveToContainer(args.ItemContainer);
         AutomationProperties.SetName(args.ItemContainer, card.AutomationName);
         AutomationProperties.SetAutomationId(args.ItemContainer, card.IsNamed ? "PersonCard_" + card.Name : $"PersonCard_{card.Person.Id}");
     }
@@ -49,6 +52,7 @@ public sealed partial class PeoplePage : Page
     private void OnFaceContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not FaceTileViewModel tile) return;
+        RowMenu.MoveToContainer(args.ItemContainer);
         AutomationProperties.SetName(args.ItemContainer, Loc.Format("People_FaceName", tile.Face.Id));
         AutomationProperties.SetAutomationId(args.ItemContainer, $"UngroupedFace_{tile.Face.Id}");
     }

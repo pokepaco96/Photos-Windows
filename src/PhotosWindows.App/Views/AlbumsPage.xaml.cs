@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
 
 namespace PhotosWindows.App.Views;
@@ -12,6 +13,7 @@ public sealed partial class AlbumsPage : Page
     {
         ViewModel = App.Services.GetRequiredService<AlbumsViewModel>();
         InitializeComponent();
+        ListFocus.Keep(Cards, this);
     }
 
     public AlbumsViewModel ViewModel { get; }
@@ -37,6 +39,7 @@ public sealed partial class AlbumsPage : Page
         }
 
         var container = args.ItemContainer;
+        RowMenu.MoveToContainer(container);
         void Name() => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, $"{card.Name}, {card.Subtitle}");
         Name();
         if (!_named.ContainsKey(container)) card.PropertyChanged += _named[container] = (_, _) => Name(); // how many photos a smart album has is known later

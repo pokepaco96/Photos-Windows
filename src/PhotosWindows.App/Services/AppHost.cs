@@ -59,6 +59,7 @@ public static class AppHost
         services.AddSingleton<SelectionActions>();
         services.AddSingleton<PeopleCoordinator>();
 
+        services.AddSingleton<FirstPhotos>();
         services.AddSingleton<ShellViewModel>();
         services.AddTransient<WelcomeViewModel>();
         // LibraryViewModel and PeopleViewModel are IDisposable: their pages create them with ActivatorUtilities, never

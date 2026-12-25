@@ -119,9 +119,19 @@ public sealed class AppSession : IDisposable
         }
     }
 
-    /// <summary>Moves and resizes the main window, in physical pixels (its whole rectangle, with the invisible borders).</summary>
+    /// <summary>
+    /// Moves and resizes the main window, in physical pixels (its whole rectangle, with the invisible borders). A maximised one
+    /// is restored first, as when somebody drags it: Windows would move it and still count it as maximised.
+    /// </summary>
     public void MoveWindow(int x, int y, int width, int height)
     {
+        var state = MainWindow.Patterns.Window.Pattern;
+        if (state.WindowVisualState.Value != WindowVisualState.Normal)
+        {
+            state.SetWindowVisualState(WindowVisualState.Normal);
+            WaitUntil(() => state.WindowVisualState.Value == WindowVisualState.Normal, "the window to be restored");
+        }
+
         if (!SetWindowPos(_mainHandle, 0, x, y, width, height, 0x0014)) throw new InvalidOperationException("The window could not be moved.");
     }
 

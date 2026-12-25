@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Common;
+using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Domain;
 

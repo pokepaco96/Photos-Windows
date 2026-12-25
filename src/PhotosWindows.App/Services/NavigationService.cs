@@ -1,15 +1,10 @@
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
 using PhotosWindows.App.Views;
+using PhotosWindows.Application.Library;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.Services;
-
-/// <summary>What a library grid should show.</summary>
-public sealed record LibraryNavigation(LibraryScope Scope, long? AlbumId = null, string? SearchText = null, long? PersonId = null, IReadOnlyList<long>? Ids = null, string? Title = null, string? Keyword = null, string? Camera = null)
-{
-    public static LibraryNavigation AllPhotos { get; } = new(LibraryScope.All);
-}
 
 /// <summary>Opens the viewer on <see cref="Ids"/>[<see cref="Index"/>]; the list enables previous/next.</summary>
 public sealed record ViewerNavigation(IReadOnlyList<long> Ids, int Index);

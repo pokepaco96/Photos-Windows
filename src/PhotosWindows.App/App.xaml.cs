@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using PhotosWindows.App.Services;
+using PhotosWindows.App.ViewModels;
 
 namespace PhotosWindows.App;
 
@@ -12,6 +13,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     public App()
     {
+        StartupClock.Mark("app");
         ApplyQaLanguage();
         InitializeComponent();
         UnhandledException += OnUnhandledException;
@@ -32,6 +34,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         Services = AppHost.Build(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         _logger = Services.GetRequiredService<ILogger<App>>();
         _logger.LogInformation("Photos Windows {Version} starting", typeof(App).Assembly.GetName().Version);
+        StartupClock.Mark("services");
+        Services.GetRequiredService<BackgroundProcessing>(); // from here on it works on whatever library is opened
+        Services.GetRequiredService<ShellViewModel>().StartOpening();
 
         // XAML problems (missing resources, failed bindings) are reported with their details in the local log.
         DebugSettings.IsXamlResourceReferenceTracingEnabled = true;
@@ -53,8 +58,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         Services.GetRequiredService<WindowContext>().Attach(_window);
-        Services.GetRequiredService<BackgroundProcessing>(); // from here on it works on whatever library is opened
         _window.Activate();
+        StartupClock.Mark("window");
         var window = _window;
         Program.Instance?.OnAnotherStarted(() => window.DispatcherQueue.TryEnqueue(window.BringToFront));
         _ = StartAsync(_window);

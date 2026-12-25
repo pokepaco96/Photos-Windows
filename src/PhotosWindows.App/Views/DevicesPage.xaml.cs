@@ -22,6 +22,7 @@ public sealed partial class DevicesPage : Page
     }
 
     private readonly MarqueeSelector _marquee;
+    private readonly Announcer _announcer = App.Services.GetRequiredService<Announcer>();
 
     public DevicesViewModel ViewModel { get; }
 
@@ -43,6 +44,7 @@ public sealed partial class DevicesPage : Page
     private void PublishSelection()
     {
         var ranges = MarqueeSelector.Ranges(ItemsGrid);
+        _announcer.SaySelection(IndexRanges.Count(ranges));
         if (_marquee.IsActive) ViewModel.ShowCount(IndexRanges.Count(ranges));
         else ViewModel.UpdateSelection(ranges.SelectMany(r => Enumerable.Range(r.First, r.Length)).Select(i => ViewModel.Items[i]).ToList());
     }

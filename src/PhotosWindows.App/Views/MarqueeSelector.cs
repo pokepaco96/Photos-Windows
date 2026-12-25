@@ -24,9 +24,6 @@ namespace PhotosWindows.App.Views;
 /// </remarks>
 internal sealed class MarqueeSelector
 {
-    /// <summary>Movement that turns a click into a drag (the system default is 4 px).</summary>
-    private const double Threshold = 5;
-
     private readonly GridView _grid;
     private readonly FrameworkElement _box;
     private readonly Func<IReadOnlyList<int>> _groupSizes;
@@ -46,14 +43,9 @@ internal sealed class MarqueeSelector
 
     private Panel? _panel;
     private ScrollViewer? _scroller;
-    private TileGridLayout? _layout;
-    private double _shift;
+    private MarqueeDrag? _drag;
     private double _measuredWidth;
-    private double _scrollTarget;
-    private TimeSpan? _lastFrame;
-    private TileRect? _drawn;
     private IReadOnlyList<IndexRange> _before = [];
-    private IReadOnlyList<IndexRange> _applied = [];
 
     /// <param name="grid">Grid whose panel is an ItemsWrapGrid with equal tiles.</param>
     /// <param name="box">Element drawn as the rectangle; its parent must overlap the grid exactly.</param>
@@ -125,7 +117,7 @@ internal sealed class MarqueeSelector
         _last = point.Position;
         if (!IsActive)
         {
-            if (Math.Abs(_last.X - _pressedAt.X) < Threshold && Math.Abs(_last.Y - _pressedAt.Y) < Threshold) return;
+            if (!MarqueeDrag.IsDrag(_last.X - _pressedAt.X, _last.Y - _pressedAt.Y)) return;
             if (!Begin())
             {
                 _pressed = false;
@@ -169,9 +161,9 @@ internal sealed class MarqueeSelector
     /// <summary>Escape: ends the drag and restores what was selected before it.</summary>
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (!IsActive || e.Key != VirtualKey.Escape) return;
+        if (_drag is null || e.Key != VirtualKey.Escape) return;
         e.Handled = true;
-        Apply(_before);
+        Apply(_drag.Cancel());
         End(holdPointer: true);
     }
 
@@ -180,13 +172,9 @@ internal sealed class MarqueeSelector
 
     private bool Begin()
     {
-        if (_panel is null || Measure() is not { } layout) return false;
-        _layout = layout;
+        if (_panel is null || Measure() is not var (layout, shift)) return false;
+        _drag = new MarqueeDrag(layout, shift, (_anchor.X, _anchor.Y), _mode, _before);
         _scroller = Descendant<ScrollViewer>(_grid);
-        _scrollTarget = _scroller?.VerticalOffset ?? 0;
-        _lastFrame = null;
-        _drawn = null;
-        _applied = _before;
         IsActive = true;
         // Takes the pointer from the pressed tile, which then does not treat the release as a click on it.
         if (_pointer is not null) _grid.CapturePointer(_pointer);
@@ -214,7 +202,7 @@ internal sealed class MarqueeSelector
         _holding = holdPointer;
         if (_pointer is not null && !holdPointer) _grid.ReleasePointerCapture(_pointer);
         _pointer = null;
-        _layout = null;
+        _drag = null;
         SelectionUpdated?.Invoke(this, EventArgs.Empty);
         FocusSelection();
     }
@@ -243,9 +231,10 @@ internal sealed class MarqueeSelector
     }
 
     /// <summary>
-    /// The layout the panel is using, taken from the panel and one of its tiles. Null while there are no tiles to measure.
+    /// The layout the panel is using, taken from the panel and one of its tiles, and how much lower the real tiles are. Null
+    /// while there are no tiles to measure.
     /// </summary>
-    private TileGridLayout? Measure()
+    private (TileGridLayout Layout, double Shift)? Measure()
     {
         if (_panel is not ItemsWrapGrid wrap) return null;
         foreach (var child in wrap.Children)
@@ -267,9 +256,8 @@ internal sealed class MarqueeSelector
             if (index >= layout.Count) return null;
             // The real position of this tile corrects any constant difference (panel margins, group padding).
             var actual = tile.TransformToVisual(wrap).TransformPoint(default).Y - margin.Top;
-            _shift = actual - layout.PositionOf(index).Y;
             _measuredWidth = wrap.ActualWidth;
-            return layout;
+            return (layout, actual - layout.PositionOf(index).Y);
         }
 
         return null;
@@ -277,22 +265,11 @@ internal sealed class MarqueeSelector
 
     private void OnRendering(object? sender, object e)
     {
+        if (_drag is null) return;
         var now = (e as RenderingEventArgs)?.RenderingTime ?? TimeSpan.Zero;
-        var elapsed = Math.Min(0.1, (now - (_lastFrame ?? now)).TotalSeconds);
-        _lastFrame = now;
-        var speed = EdgeScroll.Speed(_last.Y, _grid.ActualHeight);
-        if (speed != 0 && _scroller is { ScrollableHeight: > 0 } scroller)
+        if (_scroller is { } scroller && _drag.Scroll(now, _last.Y, _grid.ActualHeight, scroller.VerticalOffset, scroller.ScrollableHeight) is { } offset)
         {
-            var target = Math.Clamp(_scrollTarget + speed * elapsed, 0, scroller.ScrollableHeight);
-            if (Math.Abs(target - _scrollTarget) >= 0.5)
-            {
-                _scrollTarget = target;
-                scroller.ChangeView(null, target, null, disableAnimation: true);
-            }
-        }
-        else
-        {
-            _scrollTarget = _scroller?.VerticalOffset ?? 0;
+            scroller.ChangeView(null, offset, null, disableAnimation: true);
         }
 
         Update();
@@ -300,37 +277,32 @@ internal sealed class MarqueeSelector
 
     private void Update()
     {
-        if (_panel is null || _layout is null) return;
-        if (_panel.ActualWidth != _measuredWidth && Measure() is { } resized) _layout = resized; // the window changed size
+        if (_panel is null || _drag is null) return;
+        if (_panel.ActualWidth != _measuredWidth && Measure() is var (layout, shift)) _drag.Resize(layout, shift); // the window changed size
         // Recomputed every frame: the content also moves with the wheel or the scroll bar while dragging.
         var toPanel = _grid.TransformToVisual(_panel);
         var current = toPanel.TransformPoint(_last);
-        var rect = TileRect.Between(_anchor.X, _anchor.Y, current.X, current.Y);
-        Draw(toPanel.Inverse, rect);
-        if (_drawn == rect) return;
-        _drawn = rect;
-        var touching = _layout.Touching(new TileRect(rect.Left, rect.Top - _shift, rect.Right, rect.Bottom - _shift));
-        if (Apply(IndexRanges.Combine(_before, touching, _mode))) SelectionUpdated?.Invoke(this, EventArgs.Empty);
+        var change = _drag.MoveTo(current.X, current.Y, out var rectangle);
+        Draw(toPanel.Inverse, rectangle);
+        if (change is null) return;
+        Apply(change);
+        SelectionUpdated?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Selects and deselects only what differs from the previous frame. True when something changed.</summary>
-    private bool Apply(IReadOnlyList<IndexRange> selection)
+    /// <summary>Selects and deselects only what differs from what is selected now.</summary>
+    private void Apply(SelectionChange? change)
     {
-        var remove = IndexRanges.Except(_applied, selection);
-        var add = IndexRanges.Except(selection, _applied);
+        if (change is null) return;
         GridSelection.FromCode = true;
         try
         {
-            foreach (var r in remove) _grid.DeselectRange(new ItemIndexRange(r.First, (uint)r.Length));
-            foreach (var r in add) _grid.SelectRange(new ItemIndexRange(r.First, (uint)r.Length));
+            foreach (var r in change.Remove) _grid.DeselectRange(new ItemIndexRange(r.First, (uint)r.Length));
+            foreach (var r in change.Add) _grid.SelectRange(new ItemIndexRange(r.First, (uint)r.Length));
         }
         finally
         {
             GridSelection.FromCode = false;
         }
-
-        _applied = selection;
-        return remove.Count > 0 || add.Count > 0;
     }
 
     /// <summary>Draws the part of the rectangle that is inside the grid's visible area.</summary>
@@ -357,8 +329,8 @@ internal sealed class MarqueeSelector
     /// <summary>These positions and no others.</summary>
     public void Select(IReadOnlyList<IndexRange> selection)
     {
-        _applied = Ranges(_grid);
-        Apply(selection);
+        var now = Ranges(_grid);
+        Apply(new SelectionChange(IndexRanges.Except(now, selection), IndexRanges.Except(selection, now)));
     }
 
     internal static IReadOnlyList<IndexRange> Ranges(GridView grid) =>

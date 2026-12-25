@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
+using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
 using Windows.System;
 
@@ -15,6 +16,7 @@ public sealed partial class KeywordsPage : Page
     {
         ViewModel = App.Services.GetRequiredService<KeywordsViewModel>();
         InitializeComponent();
+        ListFocus.Keep(List, this);
         // Screen readers read the row, not the class of what it shows.
         List.ContainerContentChanging += (_, e) =>
         {
