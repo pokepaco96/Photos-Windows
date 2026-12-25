@@ -31,7 +31,7 @@ public sealed partial class LibraryPage : Page
         _marquee = new MarqueeSelector(AssetsGrid, SelectionBox, () => ViewModel.Groups.Select(g => g.Count).ToList());
         _marquee.SelectionUpdated += (_, _) => PublishSelection();
         ViewModel.Groups.CollectionChanged += (_, _) => ConfigureReorder();
-        ViewModel.GridChanging += (_, replaced) => OnGridChanging(replaced);
+        ViewModel.GridChanging += (_, groups) => OnGridChanging(groups);
         ViewModel.GridChanged += (_, replaced) => OnGridChanged(replaced);
         ViewModel.PropertyChanged += (_, e) =>
         {
@@ -45,6 +45,7 @@ public sealed partial class LibraryPage : Page
 
     /// <summary>Photos from the first visible one on, and the selected ones, while the grid is being replaced.</summary>
     private IReadOnlyList<long> _visibleBefore = [];
+    private double _topBefore;
     private IReadOnlyList<long> _selectedBefore = [];
 
     public LibraryViewModel ViewModel { get; }
@@ -93,24 +94,37 @@ public sealed partial class LibraryPage : Page
             if (AssetsGrid.ContainerFromItem(item) is GridViewItem container)
             {
                 // Leading puts the row at the top; move it to the middle of the visible area.
-                var scroller = MarqueeSelector.Descendant<ScrollViewer>(AssetsGrid);
-                if (scroller is not null)
-                {
-                    var top = container.TransformToVisual(scroller).TransformPoint(default).Y;
-                    var offset = scroller.VerticalOffset + top - (scroller.ViewportHeight - container.ActualHeight) / 2;
-                    scroller.ChangeView(null, Math.Max(0, offset), null, disableAnimation: true);
-                }
-
+                PutAt(container, (AssetsGrid.ActualHeight - container.ActualHeight) / 2);
                 container.Focus(FocusState.Programmatic);
             }
         });
     }
 
-    private void OnGridChanging(bool replaced)
+    /// <summary>Scrolls so that a tile is this far from the top of the grid.</summary>
+    private void PutAt(GridViewItem tile, double top)
+    {
+        if (MarqueeSelector.Descendant<ScrollViewer>(AssetsGrid) is { } scroller)
+        {
+            scroller.ChangeView(null, Math.Max(0, scroller.VerticalOffset + tile.TransformToVisual(AssetsGrid).TransformPoint(default).Y - top), null, disableAnimation: true);
+        }
+    }
+
+    /// <param name="groups">Groups the grid will have when everything is replaced; null when a few photos come or go.</param>
+    private void OnGridChanging(int? groups)
     {
         _marquee.Stop();
-        _selectedBefore = replaced && ViewModel.HasSelection ? ViewModel.SelectedIds : [];
-        _visibleBefore = replaced && AssetsGrid.ItemsPanelRoot is ItemsWrapGrid { FirstVisibleIndex: > 0 and var first } ? ViewModel.IdsFrom(first) : [];
+        (_selectedBefore, _visibleBefore) = ([], []);
+        if (groups is null) return;
+        if (ViewModel.HasSelection) _selectedBefore = ViewModel.SelectedIds;
+        if (AssetsGrid.ItemsPanelRoot is ItemsWrapGrid { FirstVisibleIndex: > 0 and var first } && AssetsGrid.ContainerFromIndex(first) is GridViewItem tile)
+        {
+            _visibleBefore = ViewModel.IdsFrom(first);
+            _topBefore = tile.TransformToVisual(AssetsGrid).TransformPoint(default).Y;
+        }
+
+        // Telling a grid on screen that thousands of days have changed stops the window for 65 ms; taking its photos away and
+        // giving them back (ConfigureReorder does it), 6 ms.
+        if (groups > 1000 && !ViewModel.IsManualAlbum) AssetsGrid.ItemsSource = null;
     }
 
     private void OnGridChanged(bool replaced)
@@ -129,7 +143,13 @@ public sealed partial class LibraryPage : Page
         if (_selectedBefore.Count > 0) _marquee.Select(ViewModel.RangesOf(_selectedBefore.ToHashSet()));
         PublishSelection();
         _selectedBefore = [];
-        if (item is not null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => AssetsGrid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading));
+        if (item is null) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            AssetsGrid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
+            AssetsGrid.UpdateLayout();
+            if (AssetsGrid.ContainerFromItem(item) is GridViewItem tile) PutAt(tile, _topBefore);
+        });
     }
 
     /// <summary>The accessible names of the tiles on screen say whether a photo is a favourite or edited.</summary>
@@ -187,8 +207,7 @@ public sealed partial class LibraryPage : Page
         else if (!ReferenceEquals(AssetsGrid.ItemsSource, _byDay))
         {
             AssetsGrid.ItemsSource = _byDay;
-            AssetsGrid.GroupStyle.Clear();
-            foreach (var style in _groupStyles) AssetsGrid.GroupStyle.Add(style);
+            if (AssetsGrid.GroupStyle.Count == 0) foreach (var style in _groupStyles) AssetsGrid.GroupStyle.Add(style);
         }
     }
 

@@ -80,16 +80,17 @@ public readonly record struct GridChange(GridChangeKind Kind, int Group, int Ite
 public static class GridDiff
 {
     /// <summary>
-    /// Steps to apply in order (none when both are equal), or null when replacing everything is better: too many changes,
-    /// or photos that stay but in another order or group.
+    /// Steps to apply in order (none when both are equal), or null when replacing everything is better: too many photos that
+    /// come or go, or photos that stay but in another order or group.
     /// </summary>
-    public static IReadOnlyList<GridChange>? Plan(IReadOnlyList<GridGroupShape> current, IReadOnlyList<GridGroupShape> target, int maxChanges)
+    public static IReadOnlyList<GridChange>? Plan(IReadOnlyList<GridGroupShape> current, IReadOnlyList<GridGroupShape> target, int maxPhotos)
     {
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(target);
         var wanted = target.SelectMany(g => g.Ids).ToHashSet();
         var present = current.SelectMany(g => g.Ids).ToHashSet();
         var changes = new List<GridChange>();
+        var photos = 0; // the grid is told of each photo, also of those of a whole group
 
         // Removals from the end, so the positions still to visit do not move.
         var groups = current.ToList();
@@ -99,6 +100,8 @@ public static class GridDiff
             var kept = new List<long>(ids.Count);
             foreach (var id in ids) if (wanted.Contains(id)) kept.Add(id);
             if (kept.Count == ids.Count && kept.Count > 0) continue;
+            photos += ids.Count - kept.Count;
+            if (photos > maxPhotos) return null;
             if (kept.Count == 0 && current.Count > 1)
             {
                 changes.Add(new GridChange(GridChangeKind.RemoveGroup, g));
@@ -109,13 +112,12 @@ public static class GridDiff
                 for (var i = ids.Count - 1; i >= 0; i--) if (!wanted.Contains(ids[i])) changes.Add(new GridChange(GridChangeKind.RemoveItem, g, i));
                 groups[g] = new GridGroupShape(groups[g].Title, kept);
             }
-
-            if (changes.Count > maxChanges) return null;
         }
 
         for (var g = 0; g < target.Count; g++)
         {
             var next = target[g];
+            var before = changes.Count;
             if (g < groups.Count && groups[g].Title == next.Title && Follows(groups[g].Ids, next.Ids, present))
             {
                 for (int i = 0, old = 0; i < next.Ids.Count; i++)
@@ -123,15 +125,18 @@ public static class GridDiff
                     if (old < groups[g].Ids.Count && groups[g].Ids[old] == next.Ids[i]) old++;
                     else changes.Add(new GridChange(GridChangeKind.InsertItem, g, i));
                 }
+
+                photos += changes.Count - before;
             }
             else
             {
                 if (next.Ids.Any(present.Contains)) return null;
                 changes.Add(new GridChange(GridChangeKind.InsertGroup, g));
                 groups.Insert(g, next);
+                photos += next.Ids.Count;
             }
 
-            if (changes.Count > maxChanges) return null;
+            if (photos > maxPhotos) return null;
         }
 
         return groups.Count == target.Count ? changes : null;

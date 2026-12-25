@@ -106,10 +106,10 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         return ranges;
     }
 
-    /// <summary>The grid is about to change: true when everything is replaced, false when a few photos come or go.</summary>
-    public event EventHandler<bool>? GridChanging;
+    /// <summary>The grid is about to change: the number of groups it will have when everything is replaced, null when a few photos come or go.</summary>
+    public event EventHandler<int?>? GridChanging;
 
-    /// <summary>The change announced by <see cref="GridChanging"/> is done.</summary>
+    /// <summary>The change announced by <see cref="GridChanging"/> is done: true when everything was replaced.</summary>
     public event EventHandler<bool>? GridChanged;
 
     [ObservableProperty] public partial string Title { get; set; } = string.Empty;
@@ -273,7 +273,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             if (cts.IsCancellationRequested) return;
             var groupMs = sw.ElapsedMilliseconds;
 
-            GridChanging?.Invoke(this, next.Changes is null);
+            GridChanging?.Invoke(this, next.Changes is null ? next.Groups.Count : null);
             _shown = null; // if a change fails half way, the next comparison looks at the grid itself
             if (next.Changes is null) ReplaceGrid(next);
             else UpdateGrid(next, next.Changes);
@@ -309,14 +309,17 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     /// <summary>The grid after a query and how to get to it: a few changes, or all of it again (<see cref="Changes"/> is null).</summary>
     private sealed record NextGrid(ShownGrid Grid, IReadOnlyList<GridChange>? Changes, int Photos, List<AssetGroup> Groups, Dictionary<long, AssetItemViewModel> Tiles, Dictionary<long, AssetSummary> Changed)
     {
-        /// <summary>Above this many steps, one replacement of the grid is faster than changing it photo by photo.</summary>
-        private const int MaxIncrementalChanges = 200;
+        /// <summary>
+        /// Above this many photos that come or go, the grid is replaced: WinUI takes about 45 µs for each one, and the window
+        /// must not stop for more than 50 ms.
+        /// </summary>
+        private const int MaxIncrementalPhotos = 600;
 
         public static NextGrid Compare(ShownGrid shown, IReadOnlyList<AssetSummary> rows, GroupingMode mode, CancellationToken ct)
         {
             var split = GridTimeline.Split(rows, mode, CultureInfo.CurrentCulture);
             var shape = split.Select(g => new GridGroupShape(g.Title, Enumerable.Range(g.Start, g.Count).Select(i => rows[i].Id).ToList())).ToList();
-            var changes = shown.Groups.Count == 0 ? null : GridDiff.Plan(shown.Groups, shape, MaxIncrementalChanges);
+            var changes = shown.Groups.Count == 0 ? null : GridDiff.Plan(shown.Groups, shape, MaxIncrementalPhotos);
             ct.ThrowIfCancellationRequested();
             var photos = rows.Count(r => r.MediaType == MediaType.Photo);
             var grid = new ShownGrid(rows, shape);

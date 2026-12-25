@@ -108,6 +108,16 @@ public class GridTimelineTests
     }
 
     [Fact]
+    public void The_photos_of_a_group_that_comes_or_goes_count_one_by_one()
+    {
+        GridGroupShape[] few = [new("a", [1]), new("b", [2, 3])], many = [new("a", [1]), new("b", [2, 3]), new("c", [4, 5, 6])];
+        Assert.Equal([new GridChange(GridChangeKind.InsertGroup, 2)], GridDiff.Plan(few, many, 3));
+        Assert.Null(GridDiff.Plan(few, many, 2));
+        Assert.Equal([new GridChange(GridChangeKind.RemoveGroup, 2)], GridDiff.Plan(many, few, 3));
+        Assert.Null(GridDiff.Plan(many, few, 2));
+    }
+
+    [Fact]
     public void The_only_group_is_kept_when_it_becomes_empty() =>
         // An album without grouping: the page is bound to that group object.
         Assert.Equal([new GridChange(GridChangeKind.RemoveItem, 0, 1), new GridChange(GridChangeKind.RemoveItem, 0, 0)], GridDiff.Plan([new("", [1, 2])], [new("", [])], 10));
