@@ -59,7 +59,7 @@ La calidad es la misma: donde el cálculo no ha cambiado, los píxeles son idén
 
 La rueda va al máximo que se puede girar: 600 píxeles cada 10 ms. La pantalla da un fotograma cada 13,3 ms.
 
-**Una hora de uso seguido** (cuadrícula, fotos, vídeos, editor, importaciones, secciones, favoritos y deshacer; 66 vueltas): ningún cierre ni error, y la ventana contesta en 1 ms (p95). En los últimos 20 minutos, los hilos no suben y los descriptores suben un 0,1 % por minuto. La memoria sube 1 MB por minuto mientras la biblioteca pasa de 4.000 a 6.500 fotos.
+**Una hora de uso seguido** (cuadrícula, fotos, vídeos, editor, importaciones, secciones, favoritos y deshacer; 66 vueltas): la app no se cerró, y la ventana contesta en 2 ms (p95). En los últimos 20 minutos los hilos no suben, los descriptores suben un 0,3 % por minuto y la memoria 1 MB por minuto. En otra pasada la app se cerró a los 12 minutos: un objeto de Windows liberado a mano dejaba inservible al siguiente. Está corregido y comprobado con 4.000 imágenes seguidas (antes fallaban 95, ahora ninguna), pero la hora entera no se ha repetido después del arreglo.
 
 **Funciones nuevas**, con 50.000 / 100.000 fotos y siempre fuera del hilo de la ventana:
 
