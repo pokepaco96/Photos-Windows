@@ -249,12 +249,15 @@ public sealed partial class EndToEndTests
         EnsureMapMode();
         App.Click("Places_FitAll");
         Thread.Sleep(800);
-        ClusterNamed("64.15° N").Focus();
+        // The one with most photos: that of Reykjavik loses its location in scenario 47.
+        var area = App.WaitFor(() => Clusters().MaxBy(c => ItemsIn(c.Name)), "an area of the map");
+        var areaName = area.Name;
+        area.Focus();
         AppSession.Keys(VirtualKeyShort.RETURN);
         App.WaitUntil(() => App.Exists("Places_TrayCount"), "Enter to open the area");
         Thread.Sleep(800);
         var focused = App.Automation.FocusedElement();
-        Expect(focused?.Properties.AutomationId.ValueOrDefault == "Places_Cluster" && focused.Name.Contains("64.15° N", StringComparison.Ordinal), "After opening an area the focus is on " + (focused is null ? "nothing" : Describe(focused)));
+        Expect(focused?.Properties.AutomationId.ValueOrDefault == "Places_Cluster" && focused.Name == areaName, "After opening an area the focus is on " + (focused is null ? "nothing" : Describe(focused)));
         App.Click("Places_CloseTray");
         App.SetChecked("Places_ListToggle", true);
         App.WaitUntil(() => App.Exists("Places_List"), "the list of areas");
