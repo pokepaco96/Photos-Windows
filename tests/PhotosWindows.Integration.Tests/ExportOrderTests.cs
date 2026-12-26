@@ -57,23 +57,33 @@ public class ExportOrderTests
     [Fact]
     public async Task Cancelling_leaves_no_half_made_file()
     {
-        await using var host = new TestHost();
+        // The tenth photo is not ready until the export is cancelled: the first nine get their name, and the ones behind it
+        // are waiting for their turn. On a computer that finishes them all at once there would be nothing left to cancel.
+        long tenth = 0;
+        using var cancel = new CancellationTokenSource();
+        await using var host = new TestHost(s => s.Intercept<IAssetRepository>((method, args) =>
+        {
+            if (method == nameof(IAssetRepository.GetAsync) && tenth != 0 && args[0] is long id && id == tenth) Assert.True(cancel.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(60)));
+        }));
         await host.CreateLibraryAsync();
         for (var i = 0; i < 30; i++) Fixtures.Jpeg(Path.Combine(host.SourceDir("in"), $"{i}.jpg"), new Fixtures.PhotoSpec { Seed = i, Width = 900, Height = 700 });
         await host.ImportAsync(host.SourceDir("in"), ImportMode.CopyToLibrary);
         var ids = (await host.AllAsync()).Select(a => a.Id).ToList();
         var folder = Path.Combine(host.Root, "out");
         host.Export.Parallelism = 8;
-        using var cancel = new CancellationTokenSource();
+        tenth = ids[9];
         var progress = new SyncProgress<ExportProgress>(p =>
         {
-            if (p.Done >= 5) cancel.Cancel();
+            if (p.Done != 9) return;
+            // Some of those behind are already written, with a provisional name.
+            Assert.True(SpinWait.SpinUntil(() => new DirectoryInfo(folder).GetFiles("*" + PathSafety.PartialSuffix).Count(f => f.Length > 0) >= 2, TimeSpan.FromSeconds(60)));
+            cancel.Cancel();
         });
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => host.Export.ExportAsync(ids, folder, new ExportOptions(), progress, cancel.Token));
 
         var files = Directory.GetFiles(folder);
-        Assert.InRange(files.Length, 5, 29);
+        Assert.Equal(9, files.Length);
         Assert.All(files, f => Assert.Equal(".jpg", Path.GetExtension(f)));
     }
 }
