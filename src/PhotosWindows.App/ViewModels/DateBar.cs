@@ -40,6 +40,7 @@ public sealed partial class DateBar : ObservableObject
 
     private IReadOnlyList<YearMark> _years = [];
     private int _open = -1;
+    private DateBarItem? _year;
     private DateBarItem? _month;
 
     public ObservableCollection<DateBarItem> Items { get; } = [];
@@ -54,10 +55,29 @@ public sealed partial class DateBar : ObservableObject
 
         _years = years;
         _open = -1;
-        _month = null;
+        (_year, _month) = (null, null);
         Items.Clear();
         foreach (var y in years) Items.Add(new DateBarItem(y.Year, null, y.First, y.Count));
         IsVisible = years.Count > 0;
+    }
+
+    /// <summary>
+    /// When the grid has gone to another year, marks it and closes the months of the one that was open, and returns true. Both
+    /// at once, closing them and opening the others, stopped the window for twice as long.
+    /// </summary>
+    public bool CloseOther(int firstVisible)
+    {
+        if (_open < 0 || DateIndex.At(_years, firstVisible) is not { } at || at.Year == _open) return false;
+        for (var i = _years[_open].Months.Count; i > 0; i--) Items.RemoveAt(_open + i);
+        (_open, _month) = (-1, null);
+        Mark(Items[at.Year]);
+        return true;
+    }
+
+    private void Mark(DateBarItem year)
+    {
+        if (_year is not null) _year.IsCurrent = false;
+        (_year = year).IsCurrent = true;
     }
 
     /// <summary>
@@ -69,16 +89,10 @@ public sealed partial class DateBar : ObservableObject
         if (DateIndex.At(_years, firstVisible) is not { } at) return null;
         if (at.Year != _open)
         {
-            if (_open >= 0)
-            {
-                Items[_open].IsCurrent = false;
-                for (var i = _years[_open].Months.Count; i > 0; i--) Items.RemoveAt(_open + i);
-            }
-
+            CloseOther(firstVisible);
             _open = at.Year;
-            _month = null;
             var year = _years[_open];
-            Items[_open].IsCurrent = true;
+            Mark(Items[_open]);
             for (var i = 0; i < year.Months.Count; i++) Items.Insert(_open + 1 + i, new DateBarItem(year.Year, year.Months[i].Month, year.Months[i].First, year.Months[i].Count));
         }
 

@@ -13,6 +13,32 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="Margin" Value="-6,0,0,0" />
+            <!-- That of WinUI, with its transitions, takes 1 ms of the window each time the grid goes to another place. -->
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="4" AutomationProperties.AccessibilityView="Raw">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Presenter.Background" Value="{ThemeResource ButtonBackgroundPointerOver}" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource ButtonForegroundPointerOver}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Presenter.Background" Value="{ThemeResource ButtonBackgroundPressed}" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource ButtonForegroundPressed}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </ContentPresenter>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <!-- As few elements as possible: there are hundreds of tiles, and WinUI goes through every element known to the code each
              time memory is collected (a fifth of a frame for each hundred tiles). What few photos need is only made for them. -->
@@ -65,7 +91,7 @@
                 <ToggleButton IsChecked="{x:Bind ViewModel.FavoritesOnly, Mode=TwoWay}" x:Uid="Filter_Favorites" AutomationProperties.AutomationId="Filter_Favorites" ToolTipService.ToolTip="Favorites only" AutomationProperties.Name="Favorites only">
                     <FontIcon Glyph="&#xEB51;" FontSize="14" />
                 </ToggleButton>
-                <Slider x:Name="ZoomSlider" Width="140" Minimum="90" Maximum="360" StepFrequency="10" Value="{x:Bind ViewModel.ItemSize, Mode=TwoWay}"
+                <Slider x:Name="ZoomSlider" IsThumbToolTipEnabled="False" Width="140" Minimum="90" Maximum="360" StepFrequency="10" Value="{x:Bind ViewModel.ItemSize, Mode=TwoWay}"
                         x:Uid="Library_Zoom" AutomationProperties.AutomationId="Library_Zoom" ToolTipService.ToolTip="Thumbnail size" AutomationProperties.Name="Thumbnail size" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>

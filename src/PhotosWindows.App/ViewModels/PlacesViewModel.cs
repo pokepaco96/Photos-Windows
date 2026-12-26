@@ -61,7 +61,8 @@ public sealed partial class PlacesViewModel(
     ImageLoader images,
     ISettingsStore settings,
     NavigationService navigation,
-    DialogService dialogs) : ObservableObject
+    DialogService dialogs,
+    ILibraryContext context) : ObservableObject
 {
     private PlacesSnapshot? _snapshot;
     private bool _restoring;
@@ -72,6 +73,7 @@ public sealed partial class PlacesViewModel(
     private bool _refit;
     private bool _syncingYear;
     private bool _restored;
+    private Guid _albumLibrary;
 
     public IMapRenderer Renderer => renderer;
 
@@ -213,7 +215,8 @@ public sealed partial class PlacesViewModel(
     private async Task RefreshChoicesAsync(CancellationToken ct)
     {
         var prefs = _restored ? null : settings.Load().Places;
-        var albumId = prefs?.AlbumId ?? SelectedAlbum?.Id;
+        var library = context.RequireCurrent().Id;
+        var albumId = prefs is not null ? prefs.AlbumIn(library) : _albumLibrary == library ? SelectedAlbum?.Id : null;
         var albums = (await organization.GetAlbumsAsync(CancellationToken.None))
             .Where(a => a.Kind == AlbumKind.Manual)
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -241,6 +244,7 @@ public sealed partial class PlacesViewModel(
                 IsListMode = prefs.ViewMode == PlacesViewMode.List;
             }
 
+            _albumLibrary = library;
             // An album that no longer exists falls back to "all albums".
             SelectedAlbum = Albums.FirstOrDefault(a => a.Id == albumId) ?? Albums[0];
         }
@@ -280,6 +284,7 @@ public sealed partial class PlacesViewModel(
             {
                 ViewMode = IsListMode ? PlacesViewMode.List : PlacesViewMode.Map,
                 MapEnabled = IsMapEnabled,
+                AlbumLibraryId = SelectedAlbum?.Id is null ? null : _albumLibrary,
             },
         });
     }

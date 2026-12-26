@@ -189,6 +189,8 @@ public sealed class LibraryMaintenanceService
             ct.ThrowIfCancellationRequested();
             examined++;
             if (progress is not null && throttle.ShouldReport()) progress.Report(new RelinkProgress(examined, 0, wanted.Count, 0));
+            // Those of the library belong to photos that are already in it: a photo left where it was cannot share their file.
+            if (PathSafety.IsUnder(path, library.OriginalsPath)) continue;
             if (byName.TryGetValue(Path.GetFileName(path), out var same)) same.Add(path);
         }
 
@@ -204,7 +206,7 @@ public sealed class LibraryMaintenanceService
                 if (!string.Equals(await FileHashing.Sha256Async(candidate, ct).ConfigureAwait(false), file.Sha256, StringComparison.OrdinalIgnoreCase)) continue;
                 if (await _assets.FindFileByStoredPathAsync(candidate, ct).ConfigureAwait(false) is not null) continue;
                 var info = new FileInfo(candidate);
-                await _assets.UpdateFileLocationAsync(file.Id, PathSafety.IsUnder(candidate, library.OriginalsPath) ? Path.GetRelativePath(library.RootPath, candidate) : candidate, info.Length, info.LastWriteTimeUtc, ct).ConfigureAwait(false);
+                await _assets.UpdateFileLocationAsync(file.Id, candidate, info.Length, info.LastWriteTimeUtc, ct).ConfigureAwait(false);
                 relinked++;
                 break;
             }

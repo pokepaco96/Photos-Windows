@@ -1,5 +1,99 @@
 # Rendimiento
 
+## Versión 0.3.0 en Windows 11 (medido, 2026-12-26)
+
+Equipo: i5-12400F (6 núcleos, 12 hilos), 32 GB, RX 6700 XT, SSD SATA, monitor de 75 Hz, Windows 11 22631, .NET 10, Release. Datos sintéticos. «Antes» es la 0.2.0 (`98ecce6`), medida con el mismo programa y los mismos datos, alternando las dos versiones.
+
+```
+dotnet run -c Release --project tools/perf-lab -- compare --before <PerfLab.exe de otra versión> --after <PerfLab.exe> --data <datos> --work <carpeta> --rounds 5 --reps 5 --json salida.json
+```
+
+**Operaciones** (mediana de 5 rondas de 5 repeticiones, sin contar el calentamiento):
+
+| Operación | 0.2.0 | 0.3.0 | Meta |
+|---|---|---|---|
+| Editor: mover un control (1600×1200, todos los controles) | 47,1 ms | 3,1 ms | 10 ms |
+| Visor: JPEG de 12 MP sin caché, a 2048 px | 140 ms | 32 ms | 60 ms |
+| Exportar editada de 12 MP con nitidez | 264 ms | 159 ms | 190 ms |
+| Exportar 40 editadas / 300 originales | 10,4 s / 972 ms | 1,83 s / 558 ms | |
+| Importar 4.000 fotos pequeñas sin mover | 2.612 ms | 985 ms | 2.000 ms |
+| 300 miniaturas de 12 MP, PC libre | 1.199 ms | 411 ms (730/s) | 550/s |
+| 300 miniaturas de 12 MP, mientras se usa la app | 1.210 ms | 910 ms | |
+| Consulta de la cuadrícula, 50.000 / 100.000 | 120 / 236 ms | 68 / 132 ms | 80 ms |
+| Siguientes miniaturas pendientes, 50.000 / 100.000 | 12,2 / 13,1 ms | 0,11 / 0,13 ms | 1 ms |
+| Buscar similares, 50.000 / 100.000 | 110 / 266 ms | 80 / 205 ms | sin empeorar |
+| Lista de 200 álbumes, 50.000 / 100.000 | 2.443 / 3.689 ms | 18 / 25 ms | 50 ms |
+| Búsqueda, 50.000 / 100.000 | 2,3 / 7,0 ms | 2,2 / 7,1 ms | |
+| Agrupar 10.000 rostros | 922 ms | 507 ms | |
+| Leer 4.000 miniaturas de la caché | 37,1 ms | 22,8 ms | |
+
+La calidad es la misma: donde el cálculo no ha cambiado, los píxeles son idénticos, y donde sí (tono y redimensionado) difieren como mucho en 1 nivel de 255 por canal. Lo comprueban `ExactRenderTests`, `ToneVectorTests` y `ResampleTests`.
+
+**La app, con una biblioteca de 4.000 fotos:**
+
+| | 0.2.0 | 0.3.0 | Meta |
+|---|---|---|---|
+| Desde que empieza a cargar hasta la cuadrícula | 546 ms | 256 ms | 400 ms |
+| Desde el doble clic hasta la primera foto en pantalla | 922 ms | 636 ms | |
+| Primer arranque desde una carpeta nueva, lo mismo | 4,0 s | 1,4 s | |
+| Editor: de mover un control a verlo | 107 ms | 22 ms | |
+| Abierta y sin uso, 40 s: procesador | 31 ms | 0 ms | |
+
+**La app con 50.000 y 100.000 fotos**, 5 rondas alternadas (la rueda, 15 y 20; «parada» es lo que tarda como mucho en responder la ventana):
+
+| | 50.000: 0.2.0 | 0.3.0 | 100.000: 0.2.0 | 0.3.0 |
+|---|---|---|---|---|
+| Desde el doble clic hasta la primera foto | 1,1 s | 684 ms | 1,4 s | 746 ms |
+| Saltar a otra fecha: hasta ver las fotos (media de 60) | 58 ms | 59 ms | 60 ms | 62 ms |
+| Rueda: tiempo por fotograma, p95 | 16,2 ms | 16,4 ms | 16,4 ms | 16,5 ms |
+| Rueda: tiempo por fotograma, p99 | 22,8 ms | 22,1 ms | 23,4 ms | 23,9 ms |
+| Arrastrar la barra: p95 por fotograma | 13,7 ms | 13,7 ms | 13,7 ms | 13,7 ms |
+| Ctrl+A: ventana parada | 18,2 s | 19 ms | 37,1 s | 23 ms |
+| Marcar todas favoritas: ventana parada | 34 ms | 33 ms | 87 ms | 34 ms |
+| Agrupar por meses: ventana parada | 13,0 s | 38 ms | 50,9 s | 41 ms |
+| Agrupar por años: ventana parada | 34 ms | 19 ms | 58 ms | 36 ms |
+| Buscar: ventana parada (con 100.000, 20 rondas) | 44 ms | 40 ms | 57 ms | 40 ms |
+| Eliminar 1.000: ventana parada | 312 ms | 32 ms | 306 ms | 38 ms |
+| Memoria al terminar todo lo anterior | 403 MB | 345 MB | 515 MB | 391 MB |
+| Memoria máxima | 421 MB | 355 MB | 518 MB | 410 MB |
+
+La rueda va al máximo que se puede girar: 600 píxeles cada 10 ms. La pantalla da un fotograma cada 13,3 ms.
+
+**Una hora de uso seguido** (cuadrícula, fotos, vídeos, editor, importaciones, secciones, favoritos y deshacer; 66 vueltas): ningún cierre ni error, y la ventana contesta en 1 ms (p95). En los últimos 20 minutos, los hilos no suben y los descriptores suben un 0,1 % por minuto. La memoria sube 1 MB por minuto mientras la biblioteca pasa de 4.000 a 6.500 fotos.
+
+**Funciones nuevas**, con 50.000 / 100.000 fotos y siempre fuera del hilo de la ventana:
+
+| | 50.000 | 100.000 |
+|---|---|---|
+| Barra de años y meses | 0,2 ms | 0,6 ms |
+| Sugerencias al buscar: la primera tecla tras un cambio / las demás | 66 / 0,03 ms | 122 / 0,03 ms |
+| Página de palabras clave | 9 ms | 10 ms |
+| Portada y número de fotos de un álbum inteligente | 1 a 16 ms | 1 a 32 ms |
+
+### Qué ha hecho falta
+- **Quitar trabajo.** El editor codificaba y volvía a leer un JPEG en cada movimiento; importar abría una transacción por foto (ahora se agrupan, ADR-0019); la lista de álbumes hacía dos subconsultas por álbum; el lector preparaba hasta 400 metadatos que nadie usaba; varias páginas preguntaban al catálogo cada 3 s.
+- **Redimensionado propio** (`Resampler`): los mismos pesos que Skia, con vectores y en paralelo. 2520 → 2048 en 1 ms en vez de 10. Los JPEG se descodifican al tamaño justo según la forma de la foto y del recorte.
+- **Tono con tablas y vectores** (`ToneProcessor`): las curvas se calculan una vez por receta, en tablas, y el resto son instrucciones de 256 bits, con una ruta normal para los procesadores que no las tienen.
+- **Vista previa del editor en la tarjeta gráfica** (ADR-0020, con la comparación de C#, Rust y GPU). `PHOTOSWINDOWS_NO_GPU=1` la desactiva.
+- **Miniaturas pequeñas en un solo archivo** (`small.db`) en vez de una por foto, y un número de trabajos que sube con el PC libre y baja en cuanto el usuario toca algo.
+- **Lectura de archivos con memoria reutilizada** (`PooledFileReader`): importar pide la mitad de memoria (576 → 309 MB para 4.000 fotos).
+- **Mosaicos creados al verse** (`LazyPicture`, `TileGridLayout`) y cuadrícula conservada al salir de una sección (`RecentGrids`): volver a «Todas las fotos» con 50.000 no pregunta otra vez al catálogo.
+- **Textos de Windows recordados** (`Loc`): cada mosaico pedía los suyos otra vez al aparecer.
+- **Compilación anticipada** (ReadyToRun): primera foto 978 → 696 ms, a cambio de 50 MB más en disco (375 MB). La versión compuesta (402 MB) arrancaba en 3,6 s la primera vez: descartada. La app abre además sus bibliotecas en otro hilo mientras se crea la ventana (`StartupLibraries`; el escenario S01 avisa si la lista se queda vieja).
+- **Recolector de memoria**: `GCConserveMemory=7` devuelve la memoria de las fotos grandes (900 → 270 MB tras ver 120 fotos de 12 MP).
+- **Lo que se quedaba con el uso**: la etiqueta de cada control deslizante, cada menú de importar nuevo y, a veces, un reproductor de vídeo entero. Se han quitado, y por eso el valor de cada ajuste se ve ahora junto a su nombre.
+- **Montón de Windows moderno** (`SegmentHeap`, en el manifiesto de la app): WinUI pide y devuelve cientos de miles de bloques pequeños y el montón antiguo dejaba cada vez más huecos entre ellos. Con el mismo cuarto de hora de uso, 462 → 378 MB. El arranque y el cierre tardan lo mismo.
+
+### Probado y descartado
+- Memoria intermedia de SQLite de 32 MB y `mmap`: menos del 10 %, dentro del ruido. Un índice que cubre la consulta de la cuadrícula: 13 ms menos, 5 MB más y un 30 % más lento al guardar.
+- `TieredPGO=0`, recolector no concurrente, umbral de objetos grandes de 2 MB: sin mejora. Generación 0 de 64 MB: gana en las paradas largas, pero solo se puede poner con una variable de entorno.
+- Rust: ninguna operación completa gana un 20 % a la mejor versión en C#.
+- Entregar antes las miniaturas al saltar a otra fecha: poner la imagen antes de que esté descodificada (68 ms en vez de 64), leerla en el hilo de la ventana (81 ms) o pedirla mientras se colocan los mosaicos (66 ms). Están listas a los 30 ms, pero no salen hasta que Windows termina el fotograma en curso.
+- Leer por adelantado las miniaturas en la dirección del desplazamiento: hasta 200 muescas de rueda por segundo no se ve ningún hueco, así que no hay nada que ganar.
+
+### Límite conocido
+Al volver a una sección con 50.000 fotos o más, y mientras se crea la ventana, queda alguna parada de entre 50 y 110 ms (en la 0.2.0, hasta 214). Son recolecciones de memoria: WinUI obliga a tener un objeto por cada día con fotos (4.381 en esa biblioteca) y el recolector los recorre todos con la ventana detenida. Se probaron cinco caminos: crear menos elementos por mosaico, conservar las filas, varios ajustes del recolector, soltar la fuente al salir y agrupar por años (la mitad de tiempo, que es lo que señala la causa).
+
 ## Catálogo (medido)
 
 Prueba: `tests/PhotosWindows.Integration.Tests/PerformanceTests.cs` (`dotnet test --filter Category=Performance`).
@@ -189,20 +283,7 @@ Hilos, descriptores y decodificaciones vivas se mantienen planos. El conjunto de
 
 **Pendiente en Windows 11 con una biblioteca real (QA #43–45):** tiempos por fase de HEIC de 12, 24 y 48 MP (p50, p95 y máximo), CPU y memoria durante 30–60 min, y versión de los códecs. El registro del visor y `tools/diagnostics/Collect-PhotosWindowsPerformance.ps1` recogen estos datos sin rutas.
 
-## Pendiente de medir en Windows (QA manual)
-- Páginas de Lugares y Recuerdos con 10k/50k/100k elementos reales (tiempo hasta el primer pintado, memoria).
-- Importación de 1.000 JPEG reales (copiar y sin mover) en SSD y HDD.
-- Generación de miniaturas por segundo con `MaxBackgroundWorkers` 1, 2 y 4.
-- Desplazamiento de la cuadrícula con 50.000 elementos (fotogramas perdidos, memoria de trabajo).
-- Apertura del visor (primer pintado desde miniatura grande y render a 3840 px).
-
-## Rendimiento en Windows 11 (pendiente, manual)
-
-**No medido.** Las cifras anteriores son de Linux o de Windows Server en CI con datos sintéticos. Procedimiento previsto para un equipo Windows 11 real, con bibliotecas de 10 000, 50 000 y 100 000 elementos:
-
-1. Generar la biblioteca con archivos reales o duplicados de prueba. No usar fotos privadas en informes.
-2. Medir el arranque en frío hasta el primer pintado de la cuadrícula, el desplazamiento rápido y la memoria (Administrador de tareas, conjunto de trabajo).
-3. Medir el primer pintado de Lugares y Recuerdos, el tiempo de búsqueda y el análisis previo de la copia de originales.
-4. Anotar el hardware (CPU, disco SSD/HDD, RAM) y la versión del commit.
-
-Hasta que se haga, la fase 9 no pasa a `DONE`.
+## Pendiente de medir
+- Importación de fotos reales (copiar y sin mover) en HDD y USB: las medidas son con un SSD.
+- HEIC y RAW reales de 24 y 48 MP: el tiempo lo ponen los códecs de Windows.
+- Un PC con pocos núcleos o sin tarjeta gráfica.

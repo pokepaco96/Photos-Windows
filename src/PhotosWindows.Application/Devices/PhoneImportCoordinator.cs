@@ -122,6 +122,8 @@ public sealed class PhoneImportCoordinator
         ArgumentNullException.ThrowIfNull(session);
         var library = _context.RequireCurrent();
         using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
+        // Nothing is asked of the phone while another import runs: what it sent could not be stored when it arrived.
+        if (_import.IsRunning) throw new InvalidOperationException("Another import is already running.").Because(UserError.ImportRunning);
         using var work = _work.Begin();
         var items = WithCompanions(selection, allDeviceItems);
         var delete = mode == PhoneImportMode.DeleteAfterVerifiedCopy;
@@ -310,7 +312,7 @@ public sealed class PhoneImportCoordinator
     /// <summary>Removes staging folders left by a crash. Staging never holds the only copy of anything.</summary>
     public void CleanStaging()
     {
-        if (_import.IsRunning) return;
+        if (_import.IsRunning || IsRunning) return;
         foreach (var root in new[] { StagingRoot, _context.Current is { } library ? SiblingStaging(library) : null })
         {
             if (root is null || !Directory.Exists(root)) continue;

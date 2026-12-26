@@ -4,6 +4,52 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+Versión dedicada a la velocidad y a que no se pierda ni se bloquee nada. Cifras y método en `docs/PERFORMANCE.md`.
+### Added
+- **Deshacer** con Ctrl+Z, o con el botón del aviso, al marcar favoritos, ocultar, eliminar, quitar de un álbum o reordenar.
+- **Seleccionar un día, mes o año** pulsando su cabecera; con Ctrl se añade o se quita. Con el teclado, Ctrl+Mayús+A.
+- **Ir a una fecha** con la barra de años y meses, y **sugerencias** al buscar: álbumes, palabras clave, años, personas y cámaras.
+- **Corregir la fecha** de una o varias fotos, también sumando o restando horas. **Palabras clave**: renombrar, unir y borrar.
+- **Ediciones anteriores** de una foto, con lo que cambió cada una, para recuperarlas.
+- **Ver al 100 %** en el visor (tecla Z), con los píxeles reales también en fotos de 48 MP.
+- Selección arrastrando el ratón en Dispositivos, con la cuenta al momento.
+- La ventana recuerda su tamaño y su sitio. En Ajustes se eligen el orden de la fototeca, los segundos del pase de diapositivas y cuánto trabaja en segundo plano.
+- «Actualizar» las fotos que otro programa ha cambiado. Los álbumes inteligentes muestran su portada y cuántas fotos tienen.
+- Comprobar y restaurar copias, y buscar archivos movidos, muestran el progreso y se pueden cancelar. Una copia de biblioteca cortada continúa donde estaba.
+### Changed
+- **Importar 4.000 fotos** tarda un segundo en vez de 2,6. Del móvil se importa por lotes: ya no hace falta el doble de espacio libre.
+- **Abrir una foto** de 12 MP sin caché: 32 ms en vez de 140. La siguiente, ya preparada, sale al instante.
+- **Editor**: al mover un control, la foto cambia en 22 ms en vez de 107, y también mientras se arrastra. La vista previa usa la tarjeta gráfica si la hay. El valor de cada ajuste se ve siempre junto a su nombre.
+- **Exportar** 40 fotos editadas: 1,8 s en vez de 10,4. **Miniaturas**: unas 700 por segundo con el PC libre en vez de 250, y ceden en cuanto se usa la app.
+- **Bibliotecas grandes**: seleccionar todo, cambiar la agrupación o volver a una sección con 50.000 o 100.000 fotos ya no congela la ventana.
+- La app arranca antes, sobre todo la primera vez, usa menos memoria y no gasta procesador mientras no se usa.
+- Todo se puede hacer con el teclado, y los lectores de pantalla anuncian la selección, los cambios y el final de las tareas, también en español.
+- Los mensajes de error dicen la causa y qué hacer, en el idioma de la app. Los registros ya no contienen rutas ni nombres de archivo.
+### Fixed
+- **Colores apagados** en fotos con perfil Display P3, Adobe RGB o ProPhoto, y en las miniaturas HEIC. Las miniaturas guardadas se rehacen solas.
+- **La app se cerraba** al reproducir vídeos con Narrador u otra herramienta de accesibilidad abierta.
+- **Abrir la app dos veces** interrumpía la importación de la primera: ahora se enseña la ventana que ya estaba.
+- Se avisa antes de empezar si no hay espacio para importar, exportar o copiar, y un disco que se llena a la mitad no deja nada a medias.
+- Vídeos sin miniatura, porque Windows no contestaba o estaba ocupado; fotos de un disco desconectado que mantenían el trabajo de fondo en marcha sin fin.
+- Una importación podía quedarse esperando para siempre con una foto dañada y su RAW del mismo tamaño.
+- Una foto del teléfono que estaba en «Eliminados recientemente» se daba por guardada.
+- Comprobar una copia o la biblioteca se detenía en el primer archivo que otro programa tuviera abierto. Los problemas de una copia desaparecían de la lista al terminar.
+- Eliminar los datos de Personas no borraba los recortes de caras si alguno estaba en uso.
+- Un error inesperado, o quedarse sin Internet al descargar los modelos, dejaba la barra de actividad ocupada hasta reiniciar.
+- Con una fecha mal escrita en un álbum inteligente se perdía lo escrito.
+- La última fila o columna de algunas fotos salía gris. Un recorte de forma fija la perdía en los bordes de la foto. En el visor, las flechas sobre las estrellas cambiaban de foto.
+- Al borrar, el foco del teclado pasa a la foto siguiente en vez de perderse.
+- **Girar una foto reflejada** la giraba hacia el lado contrario. Un recorte de 4:3 girado seguía llamándose 4:3 y cambiaba de forma al tocarlo.
+- Con el uso, la app se quedaba con memoria: al mover un control, al abrir el menú de importar y, a veces, al salir de un vídeo. Ahora la devuelve.
+- Las fotos con transparencia salían con los bordes y las sombras más oscuros.
+- Con la caché en un disco desconectado, la biblioteca no se abría: ahora usa la suya hasta que vuelva.
+- En un pase de diapositivas de un segundo por foto, las que tardaban más en abrirse no llegaban a verse.
+- El álbum elegido en Lugares se confundía con otro al cambiar de biblioteca. En el mapa, acercarse a una zona nada más abrirla a veces no hacía nada.
+- En una ventana pequeña no cabían las fotos y se cortaban textos y botones: ahora el panel lateral se encoge a iconos, los botones siguen en otra línea y la ventana tiene un tamaño mínimo.
+- En un álbum inteligente no se veía el botón de quitar una regla.
+- En una ventana pequeña, al abrir una zona del mapa con el teclado se perdía el foco. Al abrir el editor, el foco se iba a «Atrás» y la barra espaciadora salía de él.
+
 ## [0.2.0] - 2026-12-24
 ### Added
 - **Selección arrastrando el ratón** en la fototeca, los álbumes y Dispositivos, como en el Explorador: Mayús añade, Ctrl invierte, Esc cancela y la cuadrícula se desplaza sola al llegar al borde. Un clic en una zona vacía quita la selección.

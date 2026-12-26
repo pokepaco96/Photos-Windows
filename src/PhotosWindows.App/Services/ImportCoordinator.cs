@@ -14,7 +14,8 @@ public sealed class ImportCoordinator(
     DialogService dialogs,
     WindowContext window,
     ISettingsStore settings,
-    NavigationService navigation)
+    NavigationService navigation,
+    PhotosWindows.Application.Devices.PhoneImportCoordinator phone)
 {
     public event EventHandler? ImportFinished;
 
@@ -40,12 +41,7 @@ public sealed class ImportCoordinator(
     /// <summary>Asks for the import options and starts the import. Used by pickers and drag &amp; drop.</summary>
     public async Task ImportAsync(IReadOnlyList<string> sources)
     {
-        if (import.IsRunning || activity.IsBusy)
-        {
-            await dialogs.ShowMessageAsync(Loc.Get("Import_Title"), Loc.Get("Import_AlreadyRunning"));
-            return;
-        }
-
+        if (await IsBusyAsync()) return;
         var current = settings.Load();
         var addInPlace = new RadioButton { Content = Loc.Get("Import_ModeAdd"), GroupName = "mode", IsChecked = current.DefaultImportMode == ImportMode.AddInPlace };
         var copy = new RadioButton { Content = Loc.Get("Import_ModeCopy"), GroupName = "mode", IsChecked = current.DefaultImportMode == ImportMode.CopyToLibrary };
@@ -88,7 +84,18 @@ public sealed class ImportCoordinator(
     /// <summary>Set when the last run did not start because its files may not fit.</summary>
     private InsufficientSpaceException? _space;
 
-    public Task ResumeAsync(long jobId) => RunAsync((progress, ct) => import.ResumeAsync(jobId, progress, ct));
+    public async Task ResumeAsync(long jobId)
+    {
+        if (!await IsBusyAsync()) await RunAsync((progress, ct) => import.ResumeAsync(jobId, progress, ct));
+    }
+
+    /// <summary>One import at a time, that of a phone included: between its batches the library is free, but not for another.</summary>
+    private async Task<bool> IsBusyAsync()
+    {
+        if (!import.IsRunning && !phone.IsRunning && !activity.IsBusy) return false;
+        await dialogs.ShowMessageAsync(Loc.Get("Import_Title"), Loc.Get("Import_AlreadyRunning"));
+        return true;
+    }
 
     private async Task RunAsync(Func<IProgress<ImportProgress>, CancellationToken, Task<ImportResult>> run)
     {

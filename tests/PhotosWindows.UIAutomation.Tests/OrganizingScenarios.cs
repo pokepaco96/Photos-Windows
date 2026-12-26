@@ -283,6 +283,24 @@ public sealed partial class EndToEndTests
         App.WaitUntil(() => App.TryFindById("Date_2012_01") is not null || App.TryFindById("Date_2012_02") is not null, "the months of 2012 after scrolling to the end");
         App.Screenshot("95_end");
 
+        // With the arrows the focus goes to what is around the button of a day, and the grid uses it again for other days.
+        var around = App.Automation.TreeWalkerFactory.GetRawViewWalker();
+        var said = 0;
+        foreach (var percent in new[] { 0, 60, 20, 100 })
+        {
+            App.Find("AssetsGrid").Patterns.Scroll.Pattern.SetScrollPercent(-1, percent);
+            Thread.Sleep(900);
+            foreach (var button in App.FindAll(cf => cf.ByAutomationId("Library_GroupHeader")))
+            {
+                var (day, name) = (button.Properties.Name.ValueOrDefault, around.GetParent(button)?.Properties.Name.ValueOrDefault);
+                if (day != name) throw new InvalidOperationException($"At {percent} %, a screen reader says '{name}' on the header of '{day}'.");
+                said++;
+            }
+        }
+
+        qa.Evidence.Log($"{said} headers say their day");
+        if (said < 8) throw new InvalidOperationException($"Only {said} headers were found.");
+
         // From the keyboard.
         App.Find("Date_2015").Focus();
         AppSession.Keys(VirtualKeyShort.RETURN);

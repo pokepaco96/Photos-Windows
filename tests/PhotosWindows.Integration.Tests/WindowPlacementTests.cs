@@ -46,6 +46,14 @@ public class WindowPlacementTests
         Assert.Equal(new ScreenRect(300, 0, 1200, 1040), Restore(new(300, 200, 1200, 1390, false)));
     }
 
+    [Fact]
+    public void The_smallest_window_grows_with_the_scale_but_fits_the_monitor()
+    {
+        Assert.Equal((760, 520), WindowPlacement.Smallest(1, Main));
+        Assert.Equal((950, 650), WindowPlacement.Smallest(1.25, Main));
+        Assert.Equal((1366, 728), WindowPlacement.Smallest(2, new ScreenRect(0, 0, 1366, 728)));
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(-5, 900)]

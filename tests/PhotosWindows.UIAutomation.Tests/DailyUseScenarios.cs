@@ -139,6 +139,16 @@ public sealed partial class EndToEndTests
     [Fact, Step(89)]
     public void S89_Settings_and_window_are_remembered() => Run(89, "The order of the library, the seconds of slideshows, and the place and size of the window are kept after restarting", ["library"], null, () =>
     {
+        static bool InSearchBox(AutomationElement? e)
+        {
+            for (; e is not null; e = e.Parent)
+            {
+                if (e.Properties.AutomationId.ValueOrDefault == "SearchBox") return true;
+            }
+
+            return false;
+        }
+
         string FirstTile() => TilesOnScreen().OrderBy(t => t.Bounds.Top).ThenBy(t => t.Bounds.Left).First().Name;
         void Top()
         {
@@ -175,6 +185,21 @@ public sealed partial class EndToEndTests
             Top();
             if (FirstTile() != oldest) throw new InvalidOperationException("The order of the library was not kept.");
 
+            // Smaller than this, buttons and texts would be left out.
+            App.MoveWindow(140, 90, 300, 200);
+            Thread.Sleep(700);
+            var smallest = App.MainWindow.BoundingRectangle;
+            qa.Evidence.Log("the smallest window: " + smallest);
+            App.Screenshot("89_smallest");
+            var photos = App.Find("AssetsGrid").BoundingRectangle;
+            AppSession.Keys(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_F);
+            App.WaitUntil(() => InSearchBox(App.Automation.FocusedElement()), "Ctrl+F to go to the search box, which the narrow pane hides");
+            AppSession.Keys(VirtualKeyShort.ESCAPE);
+            App.MoveWindow(place.X, place.Y, place.Width, place.Height);
+            Thread.Sleep(700);
+            if (smallest.Width < 760 || smallest.Height < 520) throw new InvalidOperationException($"The window can be made {smallest.Width}×{smallest.Height}.");
+            if (photos.Width < 600 || photos.Height < 250) throw new InvalidOperationException($"In the smallest window the photos have {photos.Width}×{photos.Height}.");
+
             App.MainWindow.Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Maximized);
             Thread.Sleep(700);
             qa.CloseApp();
@@ -195,7 +220,7 @@ public sealed partial class EndToEndTests
         }
         finally
         {
-            // Also when something fails: the scenarios that follow count on the usual order.
+            // Also when something fails: the scenarios that follow count on the usual order. They run in this smaller window, so that both sizes are used.
             OpenSettings();
             App.SelectComboIndex("Settings_Order", 0);
             App.SetText("Settings_SlideshowSeconds", "3");

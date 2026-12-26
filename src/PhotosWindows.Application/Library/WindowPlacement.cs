@@ -22,6 +22,13 @@ public static class WindowPlacement
     private const int MinWidth = 500;
     private const int MinHeight = 400;
 
+    /// <summary>
+    /// The smallest window in which everything can be read and used: 760×520 at 100 %, more with a larger scale, and never
+    /// more than the monitor has.
+    /// </summary>
+    public static (int Width, int Height) Smallest(double scale, ScreenRect area) =>
+        (Math.Min((int)Math.Ceiling(760 * scale), area.Width), Math.Min((int)Math.Ceiling(520 * scale), area.Height));
+
     /// <summary>What has to be on a monitor for the user to be able to take the window: a piece of its title bar.</summary>
     private const int TitleBarHeight = 48;
     private const int VisibleWidth = 160;

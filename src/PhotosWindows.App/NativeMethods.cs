@@ -14,4 +14,8 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetForegroundWindow(IntPtr hWnd);
+
+    /// <summary>96 is 100 %.</summary>
+    [LibraryImport("user32.dll")]
+    internal static partial uint GetDpiForWindow(IntPtr hWnd);
 }

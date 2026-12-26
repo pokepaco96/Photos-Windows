@@ -85,10 +85,11 @@ public sealed class BackupService
             throw new ArgumentException("A backup cannot be stored inside the originals folder.", nameof(destinationFolder)).Because(UserError.BackupInsideLibrary);
         }
 
-        var originals = includeManagedOriginals && Directory.Exists(library.OriginalsPath)
-            ? await Task.Run(() => Directory.EnumerateFiles(library.OriginalsPath, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false })
-                .Where(f => !f.EndsWith(PathSafety.PartialSuffix, StringComparison.OrdinalIgnoreCase)).ToList(), ct).ConfigureAwait(false)
-            : [];
+        Task<List<string>> ListOriginalsAsync() => includeManagedOriginals && Directory.Exists(library.OriginalsPath)
+            ? Task.Run(() => Directory.EnumerateFiles(library.OriginalsPath, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false })
+                .Where(f => !f.EndsWith(PathSafety.PartialSuffix, StringComparison.OrdinalIgnoreCase)).ToList(), ct)
+            : Task.FromResult(new List<string>());
+        var originals = await ListOriginalsAsync().ConfigureAwait(false);
         Directory.CreateDirectory(destination);
         var stamp = _clock.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
         var name = Path.Combine(destination, $"{FolderPrefix}{PathSafety.SanitizeFileName(library.Name)}-{stamp}");
@@ -120,6 +121,10 @@ public sealed class BackupService
             }
 
             File.Copy(Path.Combine(library.RootPath, LibraryManifest.FileName), Path.Combine(workDir, LibraryManifest.FileName), overwrite: true);
+
+            // Listed again now that the catalog is copied: a phone may be adding photos meanwhile, and those already in the
+            // catalog of the backup have to come with it. The verification only knows what is in the manifest.
+            originals = await ListOriginalsAsync().ConfigureAwait(false);
 
             // Checksums of the originals as they were read from the library. They used to be computed from the copies, so a
             // copy damaged on its way to the backup drive got a matching checksum and passed the verification; and every
@@ -165,8 +170,9 @@ public sealed class BackupService
                 throw new IOException("The backup could not be verified: " + string.Join("; ", verification.Problems.Take(3))).Because(UserError.BackupNotVerified);
             }
 
-            File.Delete(Path.Combine(workDir, PartialMark));
+            // The name first: without its mark, a folder that could not be renamed would never be continued.
             Directory.Move(workDir, finalDir);
+            DeleteQuietly(Path.Combine(finalDir, PartialMark));
             _logger.LogInformation("Backup created ({Files} files)", entries.Count);
             return finalDir;
         }
@@ -197,6 +203,19 @@ public sealed class BackupService
         }
 
         return await FileHashing.CopyWithHashAsync(source, target, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>What is left over once the work is done must not turn it into a failure.</summary>
+    private void DeleteQuietly(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogInformation(ex, "A file that is no longer needed could not be deleted");
+        }
     }
 
     /// <summary>Files of an earlier attempt that are no longer in the library. Only inside our own unfinished folder.</summary>
@@ -399,7 +418,7 @@ public sealed class BackupService
         File.Delete(incoming); // left by an attempt that was interrupted
         await FileHashing.CopyWithHashAsync(Path.Combine(backupFolder, LibraryManager.DatabaseFileName), incoming, ct).ConfigureAwait(false);
 
-        _libraries.Close();
+        _libraries.CloseToReplaceCatalog();
         try
         {
             await ReplaceCatalogAsync(incoming, db).ConfigureAwait(false);
@@ -411,7 +430,8 @@ public sealed class BackupService
             throw;
         }
 
-        return await _libraries.OpenAsync(root, ct).ConfigureAwait(false);
+        // It is already restored: cancelling now would only leave the window without a library.
+        return await _libraries.OpenAsync(root, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -441,7 +461,8 @@ public sealed class BackupService
                     throw;
                 }
 
-                foreach (var leftover in new[] { old, old + "-wal", old + "-shm" }) File.Delete(leftover);
+                // Out of the attempts: with the new catalog in place, one of these in use is not a restore that failed.
+                foreach (var leftover in new[] { old, old + "-wal", old + "-shm" }) DeleteQuietly(leftover);
                 return;
             }
             catch (Exception ex) when (attempt < 20 && ex is IOException or UnauthorizedAccessException)

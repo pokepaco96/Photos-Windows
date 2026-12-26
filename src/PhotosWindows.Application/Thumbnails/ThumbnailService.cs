@@ -54,7 +54,7 @@ public sealed class ThumbnailService
     private readonly SemaphoreSlim _backgroundVideos;
     private readonly Lock _gate = new();
     private readonly Dictionary<(string Path, ThumbnailPriority Lane), Generation> _inFlight = [];
-    /// <summary>Thumbnails not made because a decoder was busy with another file, since the start.</summary>
+    /// <summary>Thumbnails not made because a decoder was busy with another file, or made and not kept (a full disk), since the start.</summary>
     private int _leftForLater;
 
     private readonly ConcurrentDictionary<string, byte> _overdue = new(StringComparer.Ordinal);
@@ -568,6 +568,7 @@ public sealed class ThumbnailService
 
     private async Task<CachedPicture?> GenerateInSlotCoreAsync(Asset asset, EditRecipe recipe, ThumbnailSize size, int version, string path, bool background, TaskCompletionSource<RasterImage>? pixels, CancellationToken ct)
     {
+        CachedPicture? made = null;
         try
         {
             var library = _context.RequireCurrent();
@@ -620,14 +621,24 @@ public sealed class ThumbnailService
                 return null;
             }
 
-            var made = size == ThumbnailSize.Small ? new CachedPicture { Jpeg = rendered.Encoded } : new CachedPicture { Path = path };
+            made = new CachedPicture { Jpeg = rendered.Encoded };
             if (size != ThumbnailSize.Small)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 // Unique temporary name: the interactive and background lanes may write the same thumbnail at once.
                 var temp = $"{path}.{Guid.NewGuid():N}.tmp";
-                await File.WriteAllBytesAsync(temp, rendered.Encoded).ConfigureAwait(false);
-                File.Move(temp, path, overwrite: true);
+                try
+                {
+                    await File.WriteAllBytesAsync(temp, rendered.Encoded).ConfigureAwait(false);
+                    File.Move(temp, path, overwrite: true);
+                }
+                catch (IOException)
+                {
+                    File.Delete(temp); // half a picture, on a disk that is probably full
+                    throw;
+                }
+
+                made = new CachedPicture { Path = path };
                 DeleteFiles(library, asset.Uid, size, path);
             }
             else
@@ -646,6 +657,13 @@ public sealed class ThumbnailService
             Interlocked.Increment(ref _leftForLater);
             _logger.LogInformation("The thumbnail of asset {Id} is left for later: {Reason}", asset.Id, ex.Message);
             return null;
+        }
+        catch (Exception ex) when (made is not null && ex is not OperationCanceledException)
+        {
+            // The photo is fine and it is shown. What failed is keeping its picture (the disk is full): another time.
+            Interlocked.Increment(ref _leftForLater);
+            _logger.LogWarning(ex, "The thumbnail of asset {Id} could not be kept", asset.Id);
+            return made;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

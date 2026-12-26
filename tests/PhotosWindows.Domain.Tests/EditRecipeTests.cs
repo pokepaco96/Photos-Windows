@@ -69,6 +69,20 @@ public class EditRecipeTests
         Assert.Equal(0.2, r.Crop.Height, 9);
     }
 
+    /// <summary>The editor keeps the ratio of the box while its corners are moved: 4:3 on a crop that is now 3:4 changed its shape.</summary>
+    [Theory]
+    [InlineData("4:3", "free")]
+    [InlineData("original", "free")]
+    [InlineData("1:1", "1:1")]
+    [InlineData("free", "free")]
+    public void A_turned_crop_does_not_say_it_has_the_ratio_it_had(string before, string after)
+    {
+        var r = new EditRecipe { AspectRatio = before, Crop = new NormalizedRect(0.1, 0.1, 0.8, 0.6) };
+        Assert.Equal(after, r.RotateClockwise().AspectRatio);
+        Assert.Equal(after, r.RotateCounterClockwise().AspectRatio);
+        Assert.Equal(before, r.ToggleFlipHorizontal().AspectRatio);
+    }
+
     [Fact]
     public void Flip_mirrors_crop_and_straighten()
     {

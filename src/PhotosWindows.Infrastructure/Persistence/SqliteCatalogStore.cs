@@ -99,12 +99,30 @@ public sealed class SqliteCatalogStore : ICatalogStore
         }
 
         await using var source = await SqliteDb.OpenAsync(sourcePath, cancellationToken, pooled: false).ConfigureAwait(false);
-        await using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath, Pooling = false }.ToString()))
+        try
         {
+            await using var destination = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath, Pooling = false }.ToString());
             await destination.OpenAsync(cancellationToken).ConfigureAwait(false);
             source.BackupDatabase(destination);
             // Make the copy self-contained (no -wal sidecar needed).
             await destination.ExecuteAsync("PRAGMA journal_mode = DELETE;").ConfigureAwait(false);
+        }
+        catch
+        {
+            // Half a copy is of no use, and with the disk full each attempt left another one and even less space.
+            foreach (var half in new[] { destinationPath, destinationPath + "-journal" })
+            {
+                try
+                {
+                    File.Delete(half);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // It stays; what matters is why the copy failed.
+                }
+            }
+
+            throw;
         }
     }
 

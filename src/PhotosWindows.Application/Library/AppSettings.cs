@@ -58,8 +58,13 @@ public sealed record PlacesPreferences
     public MediaType? MediaType { get; init; }
     public bool FavoritesOnly { get; init; }
     public long? AlbumId { get; init; }
+    /// <summary>The library of that album: albums are numbered in each one, and in another it would be a different album.</summary>
+    public Guid? AlbumLibraryId { get; init; }
     public DateTime? From { get; init; }
     public DateTime? To { get; init; }
+
+    /// <summary>The album chosen, when it is one of this library.</summary>
+    public long? AlbumIn(Guid library) => AlbumLibraryId is null || AlbumLibraryId == library ? AlbumId : null;
 }
 
 public interface ISettingsStore

@@ -58,17 +58,37 @@ public sealed partial class LibraryPage : Page
 
     private ScrollViewer? _scroller;
 
-    private bool _datesQueued;
+    /// <summary>
+    /// Not the timer of the DispatcherQueue: that one keeps whoever listens to it, the page keeps the timer, and .NET does not
+    /// see the circle. Each visit to a library with this bar stayed in memory, with all its days (6 MB with 1,600 of them).
+    /// </summary>
+    private DispatcherTimer? _dates;
 
-    /// <summary>The bar of dates follows the grid once the photos are in their place: while it scrolls, the grid says that none is visible.</summary>
+    /// <summary>
+    /// The bar of dates follows the grid, a moment later: opening the months of another year takes 10 ms of the window, and
+    /// when it came first, the photos of the place gone to were seen one frame later.
+    /// </summary>
     private void QueueDates()
     {
-        if (_datesQueued || !ViewModel.Dates.IsVisible) return;
-        _datesQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        if (!ViewModel.Dates.IsVisible) return;
+        if (_dates is null)
         {
-            _datesQueued = false;
-            if (AssetsGrid.ItemsPanelRoot is ItemsWrapGrid { FirstVisibleIndex: >= 0 and var first } && ViewModel.Dates.MoveTo(first) is { } now) DateList.ScrollIntoView(now);
-        });
+            _dates = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            _dates.Tick += (_, _) =>
+            {
+                _dates.Stop();
+                FollowDates();
+            };
+        }
+
+        if (!_dates.IsEnabled) _dates.Start();
+    }
+
+    private void FollowDates()
+    {
+        if (!AssetsGrid.IsLoaded || AssetsGrid.ItemsPanelRoot is not ItemsWrapGrid panel || AssetsGrid.Items.Count == 0) return;
+        if (panel.FirstVisibleIndex < 0 || ViewModel.Dates.CloseOther(panel.FirstVisibleIndex)) QueueDates(); // while it scrolls, the grid says that none is visible
+        else if (ViewModel.Dates.MoveTo(panel.FirstVisibleIndex) is { } now) DateList.ScrollIntoView(now);
     }
 
     private void OnDateClick(object sender, ItemClickEventArgs e)
@@ -406,13 +426,17 @@ public sealed partial class LibraryPage : Page
     /// <summary>With the arrows the focus goes to the container of the header, that has no name of its own.</summary>
     private void OnGroupHeaderLoaded(object sender, RoutedEventArgs e)
     {
+        // The grid uses each header again for other days: its name follows that of the button, which is bound to the day.
         var button = (Button)sender;
-        for (var parent = VisualTreeHelper.GetParent(button); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-        {
-            if (parent is not GridViewHeaderItem header) continue;
-            header.SetBinding(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, new Microsoft.UI.Xaml.Data.Binding { Source = button.DataContext, Path = new PropertyPath(nameof(AssetGroup.AccessibleName)) });
-            return;
-        }
+        if (button.Tag is null) button.Tag = button.RegisterPropertyChangedCallback(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, (b, _) => NameHeader(b));
+        NameHeader(button);
+    }
+
+    private static void NameHeader(DependencyObject button)
+    {
+        var parent = VisualTreeHelper.GetParent(button);
+        while (parent is not null and not GridViewHeaderItem) parent = VisualTreeHelper.GetParent(parent);
+        if (parent is not null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parent, Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button));
     }
 
     private void SelectGroup(AssetGroup group, MarqueeMode mode)

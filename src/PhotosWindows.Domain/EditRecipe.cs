@@ -168,9 +168,22 @@ public sealed record EditRecipe
         _ => throw new ArgumentException($"Unknown adjustment '{adjustment}'.", nameof(adjustment)),
     };
 
-    public EditRecipe RotateClockwise() => this with { QuarterTurns = (QuarterTurns + 1) % 4, Crop = RotateCropClockwise(Crop) };
+    /// <summary>Turns the picture as it is seen, crop included.</summary>
+    public EditRecipe RotateClockwise() => this with { QuarterTurns = Turned(1), Crop = RotateCropClockwise(Crop), AspectRatio = TurnedRatio };
 
-    public EditRecipe RotateCounterClockwise() => this with { QuarterTurns = (QuarterTurns + 3) % 4, Crop = RotateCropCounterClockwise(Crop) };
+    public EditRecipe RotateCounterClockwise() => this with { QuarterTurns = Turned(3), Crop = RotateCropCounterClockwise(Crop), AspectRatio = TurnedRatio };
+
+    /// <summary>
+    /// The mirror is applied after the turns, and in a mirror a turn to the right is seen as one to the left: with one mirror
+    /// (two are half a turn) the turn has to be the opposite one.
+    /// </summary>
+    private int Turned(int clockwise) => (QuarterTurns + (FlipHorizontal == FlipVertical ? clockwise : 4 - clockwise)) % 4;
+
+    /// <summary>
+    /// A crop of 4:3 is one of 3:4 once turned, and only the square is still what it was. Kept as 4:3, its shape changed as soon
+    /// as one of its corners was touched.
+    /// </summary>
+    private string TurnedRatio => AspectRatio == "1:1" ? AspectRatio : "free";
 
     /// <summary>Mirrors left/right. The crop and straighten angle are mirrored too so the framing is preserved.</summary>
     public EditRecipe ToggleFlipHorizontal() => this with

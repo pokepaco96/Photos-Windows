@@ -10,8 +10,8 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="380" />
-            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="2*" MaxWidth="380" />
+            <ColumnDefinition Width="3*" />
         </Grid.ColumnDefinitions>
         <TextBlock x:Uid="Imports_Title" AutomationProperties.AutomationId="Imports_Title" Text="Imports" Style="{StaticResource PageTitleStyle}" Grid.ColumnSpan="2" />
 

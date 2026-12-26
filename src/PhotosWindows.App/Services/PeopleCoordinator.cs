@@ -19,7 +19,8 @@ public sealed class PeopleCoordinator(PeopleService people, IFaceModelManager mo
     public IFaceModelManager Models => models;
 
     /// <summary>The section is shown only when it really works: a library is open, People is on and the models are installed.</summary>
-    public async Task<bool> IsAvailableAsync() => models.AllInstalled && people.ModelsReady && await people.IsEnabledAsync(CancellationToken.None);
+    /// <remarks>The first time the models are read whole to check that they are the right ones: not on the window's thread.</remarks>
+    public async Task<bool> IsAvailableAsync() => await Task.Run(() => models.AllInstalled && people.ModelsReady) && await people.IsEnabledAsync(CancellationToken.None);
 
     public static string DisplayName(Person person) => person.IsNamed ? person.Name! : Loc.Get("People_Unnamed");
 

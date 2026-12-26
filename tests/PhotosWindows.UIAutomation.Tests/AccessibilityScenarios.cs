@@ -194,11 +194,18 @@ public sealed partial class EndToEndTests
             if (!right) throw new InvalidOperationException(what);
         }
 
+        // In a narrow window, and with the one more button that an edited photo has, "Info" is in the "…" menu.
+        void Info()
+        {
+            if (!App.Exists("Viewer_Info")) App.Click("MoreButton");
+            App.Click("Viewer_Info");
+        }
+
         // The arrows on the stars change the stars, not the photo.
         Nav("Nav_All");
         WaitLibraryIdle();
         OpenInViewer("IMG_0002.jpg");
-        App.Click("Viewer_Info");
+        Info();
         App.Find("Info_Rating").Focus();
         for (var i = 0; i < 3; i++) AppSession.Keys(VirtualKeyShort.RIGHT);
         Thread.Sleep(400);
@@ -206,7 +213,7 @@ public sealed partial class EndToEndTests
         App.Screenshot("100_stars");
         App.Click("Info_Save");
         Thread.Sleep(600);
-        App.Click("Viewer_Info");
+        Info();
         App.Find("Viewer_Edit").Focus();
         AppSession.Keys(VirtualKeyShort.RIGHT);
         App.WaitUntil(() => App.TextOf("Viewer_FileName") != "IMG_0002.jpg", "the arrow to go to the next photo from anywhere else");
@@ -217,6 +224,8 @@ public sealed partial class EndToEndTests
         AppSession.Keys(VirtualKeyShort.KEY_E);
         App.Find("Edit_Exposure", TimeSpan.FromSeconds(30));
         Thread.Sleep(1000);
+        // It went to "Back", where the space bar left the editor.
+        Expect(App.Automation.FocusedElement()?.Name == "IMG_0002.jpg", "On opening the editor the focus is on " + (App.Automation.FocusedElement() is { } now ? Describe(now) : "nothing"));
         App.SelectComboIndex("Edit_Aspect", 2); // 1:1
         App.SetChecked("Editor_Crop", true);
         Thread.Sleep(500);

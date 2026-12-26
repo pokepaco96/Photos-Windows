@@ -15,6 +15,9 @@ namespace PhotosWindows.App;
 
 public sealed partial class MainWindow : Window
 {
+    /// <summary>In a narrower window the pane shrinks to its icons, and opens over the page: it took the room of the photos.</summary>
+    private const double RoomForPane = 1000;
+
     private readonly NavigationService _navigation;
 
     public MainWindow()
@@ -25,6 +28,7 @@ public sealed partial class MainWindow : Window
         StartupClock.Mark("xaml");
         // The view gives the pane its default width (320) until its first layout ends, and then lays out everything again.
         NavView.TemplateSettings.SetValue(NavigationViewTemplateSettings.OpenPaneLengthProperty, NavView.OpenPaneLength);
+        RootGrid.SizeChanged += (_, e) => NavView.PaneDisplayMode = e.NewSize.Width < RoomForPane ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         if (Content is FrameworkElement root)
@@ -37,6 +41,21 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         var memory = App.Services.GetRequiredService<WindowMemory>();
         memory.Restore(AppWindow);
+        if (Content is FrameworkElement content)
+        {
+            content.Loaded += (_, _) =>
+            {
+                WindowMemory.LimitSize(AppWindow);
+                var scale = content.XamlRoot.RasterizationScale;
+                content.XamlRoot.Changed += (root, _) =>
+                {
+                    if (root.RasterizationScale.Equals(scale)) return;
+                    scale = root.RasterizationScale;
+                    WindowMemory.LimitSize(AppWindow);
+                };
+            };
+        }
+
         Closed += (_, _) =>
         {
             Program.Instance?.Closing();
@@ -159,16 +178,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>One for all the times: a menu opens in a small window of its own, and each new one left some handles behind.</summary>
+    private MenuFlyout? _importMenu;
+
     private void ShowImportMenu(FrameworkElement anchor)
     {
-        var menu = new MenuFlyout();
-        var folder = new MenuFlyoutItem { Text = Loc.Get("Import_FromFolder"), Icon = new FontIcon { Glyph = "" }, Command = ViewModel.ImportFolderCommand };
-        var files = new MenuFlyoutItem { Text = Loc.Get("Import_FromFiles"), Icon = new FontIcon { Glyph = "" }, Command = ViewModel.ImportFilesCommand };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(folder, "Import_FromFolder");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(files, "Import_FromFiles");
-        menu.Items.Add(folder);
-        menu.Items.Add(files);
-        menu.ShowAt(anchor);
+        if (_importMenu is null)
+        {
+            _importMenu = new MenuFlyout();
+            Add("Import_FromFolder", "\uE8B7", ViewModel.ImportFolderCommand);
+            Add("Import_FromFiles", "\uE8E5", ViewModel.ImportFilesCommand);
+        }
+
+        _importMenu.ShowAt(anchor);
+
+        void Add(string text, string glyph, System.Windows.Input.ICommand command)
+        {
+            var item = new MenuFlyoutItem { Text = Loc.Get(text), Icon = new FontIcon { Glyph = glyph }, Command = command };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, text);
+            _importMenu.Items.Add(item);
+        }
     }
 
     private void SyncSelection(Type page, object? parameter)
@@ -222,11 +251,13 @@ public sealed partial class MainWindow : Window
         if (args.ChosenSuggestion is SuggestionItem chosen) ViewModel.Open(chosen.Suggestion);
         else ViewModel.Search(args.QueryText);
         sender.ItemsSource = null;
+        if (NavView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact) NavView.IsPaneOpen = false;
     }
 
     private void OnSearchAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
+        NavView.IsPaneOpen = true; // closed, it has no box
         SearchBox.Focus(FocusState.Keyboard);
     }
 

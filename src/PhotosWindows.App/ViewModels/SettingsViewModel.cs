@@ -133,15 +133,17 @@ public sealed partial class SettingsViewModel(
     [RelayCommand]
     private async Task SwitchLibraryAsync()
     {
-        if (activity.IsBusy || import.IsRunning || originals.IsRunning || phone.IsRunning)
-        {
-            // An import or a backup is using this library: it is finished or cancelled first.
-            await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Get("Settings_SwitchBusyMessage"));
-            return;
-        }
-
+        if (await IsInUseAsync()) return;
         libraries.Close();
         navigation.ToWelcome();
+    }
+
+    /// <summary>Says so when an import or a backup is using this library: it is finished or cancelled first.</summary>
+    private async Task<bool> IsInUseAsync()
+    {
+        if (!activity.IsBusy && !import.IsRunning && !originals.IsRunning && !phone.IsRunning) return false;
+        await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Get("Settings_SwitchBusyMessage"));
+        return true;
     }
 
     [RelayCommand]
@@ -303,6 +305,7 @@ public sealed partial class SettingsViewModel(
     [RelayCommand]
     private async Task RestoreAsNewAsync()
     {
+        if (await IsInUseAsync()) return;
         await dialogs.ShowMessageAsync(Loc.Get("Restore_Title"), Loc.Get("Restore_PickBackup"));
         var source = await window.PickFolderAsync();
         if (source is null) return;
@@ -325,6 +328,8 @@ public sealed partial class SettingsViewModel(
     [RelayCommand]
     private async Task RestoreCatalogAsync()
     {
+        // Photos that a phone is adding would be left out of the catalog that comes back.
+        if (await IsInUseAsync()) return;
         if (!await dialogs.ConfirmAsync(Loc.Get("Restore_CatalogTitle"), Loc.Get("Restore_CatalogMessage"), Loc.Get("Restore_Catalog"))) return;
         var source = await window.PickFolderAsync();
         if (source is null) return;
@@ -408,7 +413,7 @@ public sealed partial class SettingsViewModel(
     [RelayCommand]
     private async Task AdoptOrphansAsync()
     {
-        if (_lastReport is null) return;
+        if (_lastReport is null || await IsImportingAsync()) return;
         var report = _lastReport;
         var left = true;
         await activity.RunAsync(Loc.Get("Verify_Adopt"), async (_, ct) =>
@@ -421,17 +426,18 @@ public sealed partial class SettingsViewModel(
         if (!left) HasOrphans = false; // it also went away when nothing had been added, and there was no way to try again
     }
 
+    private async Task<bool> IsImportingAsync()
+    {
+        if (!activity.IsBusy && !import.IsRunning && !phone.IsRunning) return false;
+        await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Get("Import_AlreadyRunning"));
+        return true;
+    }
+
     [RelayCommand]
     private async Task CleanPartialsAsync()
     {
-        if (_lastReport is not { } report) return;
-        if (activity.IsBusy || import.IsRunning || phone.IsRunning)
-        {
-            // An import is writing copies that are not finished yet: one of those in the report could be in use again.
-            await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Get("Import_AlreadyRunning"));
-            return;
-        }
-
+        // An import is writing copies that are not finished yet: one of those in the report could be in use again.
+        if (_lastReport is not { } report || await IsImportingAsync()) return;
         var removed = await Task.Run(() => maintenance.CleanPartialFiles(report));
         HasPartials = false;
         await dialogs.ShowMessageAsync(Loc.Get("Verify_CleanPartials"), Loc.Format("Verify_PartialsRemoved", removed));

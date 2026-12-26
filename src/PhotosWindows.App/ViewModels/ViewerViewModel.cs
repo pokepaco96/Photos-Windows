@@ -974,6 +974,7 @@ public sealed partial class ViewerViewModel(
     {
         undo.Undone -= OnUndone;
         _cts?.Cancel();
+        _cts = null; // the load that ends now is not followed by preparing the next photo: nobody is going to see it
         ClearDetail();
         _prefetch?.Cancel();
         TakePrepared(0);

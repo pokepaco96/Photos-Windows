@@ -4,7 +4,23 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:PhotosWindows.App.ViewModels"
     xmlns:conv="using:PhotosWindows.App.Converters"
-    xmlns:views="using:PhotosWindows.App.Views">
+    xmlns:views="using:PhotosWindows.App.Views"
+    IsTabStop="True"
+    AutomationProperties.Name="{x:Bind ViewModel.FileName, Mode=OneWay}"
+    UseSystemFocusVisuals="False"
+    KeyboardAcceleratorPlacementMode="Hidden">
+
+    <Page.Resources>
+        <!-- Always in sight, next to the name. The label that a slider shows while it moves is a small window that WinUI makes each
+             time, and it never gives all of it back: some handles more for each control moved, until the app was closed. -->
+        <Style x:Key="AdjustmentValueStyle" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
+        </Style>
+    </Page.Resources>
 
     <Page.KeyboardAccelerators>
         <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndo" />
@@ -82,7 +98,8 @@
                         </ComboBox>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Straighten" AutomationProperties.AutomationId="Edit_Straighten" Header="Straighten" Minimum="-45" Maximum="45" StepFrequency="0.1" Value="{x:Bind ViewModel.Straighten, Mode=TwoWay}" AutomationProperties.Name="Straighten" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Straighten" AutomationProperties.AutomationId="Edit_Straighten" Header="Straighten" Minimum="-45" Maximum="45" StepFrequency="0.1" Value="{x:Bind ViewModel.Straighten, Mode=TwoWay}" AutomationProperties.Name="Straighten" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Straighten, '+0.0°;-0.0°;0°'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="StraightenDegrees" x:Uid="Reset_StraightenDegrees" AutomationProperties.AutomationId="Reset_StraightenDegrees" AutomationProperties.Name="Reset straighten">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
@@ -102,35 +119,40 @@
                     <StackPanel Spacing="2">
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Exposure" AutomationProperties.AutomationId="Edit_Exposure" Header="Exposure" Minimum="-3" Maximum="3" StepFrequency="0.05" Value="{x:Bind ViewModel.Exposure, Mode=TwoWay}" AutomationProperties.Name="Exposure" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Exposure" AutomationProperties.AutomationId="Edit_Exposure" Header="Exposure" Minimum="-3" Maximum="3" StepFrequency="0.05" Value="{x:Bind ViewModel.Exposure, Mode=TwoWay}" AutomationProperties.Name="Exposure" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Exposure, '+0.00;-0.00;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Exposure" x:Uid="Reset_Exposure" AutomationProperties.AutomationId="Reset_Exposure" ToolTipService.ToolTip="Reset exposure" AutomationProperties.Name="Reset exposure">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Brightness" AutomationProperties.AutomationId="Edit_Brightness" Header="Brightness" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Brightness, Mode=TwoWay}" AutomationProperties.Name="Brightness" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Brightness" AutomationProperties.AutomationId="Edit_Brightness" Header="Brightness" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Brightness, Mode=TwoWay}" AutomationProperties.Name="Brightness" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Brightness, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Brightness" x:Uid="Reset_Brightness" AutomationProperties.AutomationId="Reset_Brightness" ToolTipService.ToolTip="Reset brightness" AutomationProperties.Name="Reset brightness">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Contrast" AutomationProperties.AutomationId="Edit_Contrast" Header="Contrast" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Contrast, Mode=TwoWay}" AutomationProperties.Name="Contrast" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Contrast" AutomationProperties.AutomationId="Edit_Contrast" Header="Contrast" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Contrast, Mode=TwoWay}" AutomationProperties.Name="Contrast" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Contrast, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Contrast" x:Uid="Reset_Contrast" AutomationProperties.AutomationId="Reset_Contrast" ToolTipService.ToolTip="Reset contrast" AutomationProperties.Name="Reset contrast">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Highlights" AutomationProperties.AutomationId="Edit_Highlights" Header="Highlights" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Highlights, Mode=TwoWay}" AutomationProperties.Name="Highlights" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Highlights" AutomationProperties.AutomationId="Edit_Highlights" Header="Highlights" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Highlights, Mode=TwoWay}" AutomationProperties.Name="Highlights" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Highlights, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Highlights" x:Uid="Reset_Highlights" AutomationProperties.AutomationId="Reset_Highlights" ToolTipService.ToolTip="Reset highlights" AutomationProperties.Name="Reset highlights">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Shadows" AutomationProperties.AutomationId="Edit_Shadows" Header="Shadows" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Shadows, Mode=TwoWay}" AutomationProperties.Name="Shadows" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Shadows" AutomationProperties.AutomationId="Edit_Shadows" Header="Shadows" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Shadows, Mode=TwoWay}" AutomationProperties.Name="Shadows" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Shadows, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Shadows" x:Uid="Reset_Shadows" AutomationProperties.AutomationId="Reset_Shadows" ToolTipService.ToolTip="Reset shadows" AutomationProperties.Name="Reset shadows">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
@@ -142,35 +164,40 @@
                     <StackPanel Spacing="2">
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Saturation" AutomationProperties.AutomationId="Edit_Saturation" Header="Saturation" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Saturation, Mode=TwoWay}" AutomationProperties.Name="Saturation" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Saturation" AutomationProperties.AutomationId="Edit_Saturation" Header="Saturation" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Saturation, Mode=TwoWay}" AutomationProperties.Name="Saturation" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Saturation, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Saturation" x:Uid="Reset_Saturation" AutomationProperties.AutomationId="Reset_Saturation" ToolTipService.ToolTip="Reset saturation" AutomationProperties.Name="Reset saturation">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Vibrance" AutomationProperties.AutomationId="Edit_Vibrance" Header="Vibrance" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Vibrance, Mode=TwoWay}" AutomationProperties.Name="Vibrance" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Vibrance" AutomationProperties.AutomationId="Edit_Vibrance" Header="Vibrance" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Vibrance, Mode=TwoWay}" AutomationProperties.Name="Vibrance" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Vibrance, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Vibrance" x:Uid="Reset_Vibrance" AutomationProperties.AutomationId="Reset_Vibrance" ToolTipService.ToolTip="Reset vibrance" AutomationProperties.Name="Reset vibrance">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Temperature" AutomationProperties.AutomationId="Edit_Temperature" Header="Warmth" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Temperature, Mode=TwoWay}" AutomationProperties.Name="Warmth" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Temperature" AutomationProperties.AutomationId="Edit_Temperature" Header="Warmth" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Temperature, Mode=TwoWay}" AutomationProperties.Name="Warmth" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Temperature, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Temperature" x:Uid="Reset_Temperature" AutomationProperties.AutomationId="Reset_Temperature" ToolTipService.ToolTip="Reset warmth" AutomationProperties.Name="Reset warmth">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Tint" AutomationProperties.AutomationId="Edit_Tint" Header="Tint" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Tint, Mode=TwoWay}" AutomationProperties.Name="Tint" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Tint" AutomationProperties.AutomationId="Edit_Tint" Header="Tint" Minimum="-100" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Tint, Mode=TwoWay}" AutomationProperties.Name="Tint" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Tint, '+0;-0;0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Tint" x:Uid="Reset_Tint" AutomationProperties.AutomationId="Reset_Tint" ToolTipService.ToolTip="Reset tint" AutomationProperties.Name="Reset tint">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_BlackAndWhite" AutomationProperties.AutomationId="Edit_BlackAndWhite" Header="Black &amp; white" Minimum="0" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.BlackAndWhite, Mode=TwoWay}" AutomationProperties.Name="Black &amp; white" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_BlackAndWhite" AutomationProperties.AutomationId="Edit_BlackAndWhite" Header="Black &amp; white" Minimum="0" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.BlackAndWhite, Mode=TwoWay}" AutomationProperties.Name="Black &amp; white" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.BlackAndWhite, '0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="BlackAndWhite" x:Uid="Reset_BlackAndWhite" AutomationProperties.AutomationId="Reset_BlackAndWhite" ToolTipService.ToolTip="Reset black &amp; white" AutomationProperties.Name="Reset black &amp; white">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
@@ -182,14 +209,16 @@
                     <StackPanel Spacing="2">
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Vignette" AutomationProperties.AutomationId="Edit_Vignette" Header="Vignette" Minimum="0" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Vignette, Mode=TwoWay}" AutomationProperties.Name="Vignette" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Vignette" AutomationProperties.AutomationId="Edit_Vignette" Header="Vignette" Minimum="0" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Vignette, Mode=TwoWay}" AutomationProperties.Name="Vignette" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Vignette, '0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Vignette" x:Uid="Reset_Vignette" AutomationProperties.AutomationId="Reset_Vignette" ToolTipService.ToolTip="Reset vignette" AutomationProperties.Name="Reset vignette">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>
                         </Grid>
                         <Grid ColumnSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Slider x:Uid="Edit_Sharpness" AutomationProperties.AutomationId="Edit_Sharpness" Header="Sharpness" Minimum="0" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Sharpness, Mode=TwoWay}" AutomationProperties.Name="Sharpness" />
+                            <Slider IsThumbToolTipEnabled="False" x:Uid="Edit_Sharpness" AutomationProperties.AutomationId="Edit_Sharpness" Header="Sharpness" Minimum="0" Maximum="100" StepFrequency="1" Value="{x:Bind ViewModel.Sharpness, Mode=TwoWay}" AutomationProperties.Name="Sharpness" />
+                            <TextBlock Style="{StaticResource AdjustmentValueStyle}" Text="{x:Bind conv:Bind.Number(ViewModel.Sharpness, '0'), Mode=OneWay}" />
                             <Button Grid.Column="1" VerticalAlignment="Bottom" Padding="6" Background="Transparent" BorderThickness="0" Command="{x:Bind ViewModel.ResetAdjustmentCommand}" CommandParameter="Sharpness" x:Uid="Reset_Sharpness" AutomationProperties.AutomationId="Reset_Sharpness" ToolTipService.ToolTip="Reset sharpness" AutomationProperties.Name="Reset sharpness">
                                 <FontIcon Glyph="&#xE7A7;" FontSize="12" />
                             </Button>

@@ -141,7 +141,7 @@
                     AutomationProperties.AutomationId="ThumbsProgressPanel"
                     Margin="16,4,16,8"
                     Spacing="4"
-                    Visibility="{x:Bind conv:Bind.Visible(ViewModel.Thumbnails.IsVisible), Mode=OneWay}">
+                    Visibility="{x:Bind conv:Bind.VisibleAnd(ViewModel.Thumbnails.IsVisible, NavView.IsPaneOpen), Mode=OneWay}">
                     <TextBlock x:Uid="Thumbs_ProgressTitle" Text="Preparing thumbnails" Style="{StaticResource CaptionTextBlockStyle}" />
                     <ProgressBar
                         x:Uid="Thumbs_ProgressBar"

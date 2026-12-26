@@ -292,7 +292,7 @@ public sealed class SmartAlbumEditor(Album? existing)
 
     public FrameworkElement Build()
     {
-        var panel = new StackPanel { Spacing = 10, MinWidth = 520 };
+        var panel = new StackPanel { Spacing = 10, Width = 496, Padding = new Thickness(0, 0, 12, 0) }; // the most that fits in a dialog, and room for the scroll bar
         panel.Children.Add(_name);
         panel.Children.Add(_match);
         panel.Children.Add(_rows);
@@ -312,10 +312,10 @@ public sealed class SmartAlbumEditor(Album? existing)
 
     private void AddRow(SmartRule? rule)
     {
-        var field = new ComboBox { Width = 150 };
+        var field = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var (f, _) in Fields) field.Items.Add(new ComboBoxItem { Content = Loc.Get("SmartField_" + f), Tag = f });
-        var op = new ComboBox { Width = 150 };
-        var value = new TextBox { Width = 170, PlaceholderText = Loc.Get("Smart_Value") };
+        var op = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var value = new TextBox { PlaceholderText = Loc.Get("Smart_Value") };
         var remove = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, VerticalAlignment = VerticalAlignment.Stretch };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, Loc.Get("Smart_RemoveRule"));
         var index = _nextRow++; // never the one of a row that was removed
@@ -326,7 +326,12 @@ public sealed class SmartAlbumEditor(Album? existing)
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(field, Loc.Get("Smart_Field"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(op, Loc.Get("Smart_Operator"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(value, Loc.Get("Smart_Value"));
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { field, op, value, remove } };
+        var row = new Grid { ColumnSpacing = 6, Children = { field, op, value, remove } };
+        for (var i = 0; i < 4; i++)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = i < 3 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            Grid.SetColumn((FrameworkElement)row.Children[i], i);
+        }
 
         void FillOperators()
         {
@@ -363,7 +368,7 @@ public sealed class SmartAlbumEditor(Album? existing)
     private List<SmartRule> AllRules()
     {
         var rules = new List<SmartRule>();
-        foreach (var child in _rows.Children.OfType<StackPanel>())
+        foreach (var child in _rows.Children.OfType<Grid>())
         {
             var combos = child.Children.OfType<ComboBox>().ToList();
             var text = child.Children.OfType<TextBox>().First().Text.Trim();

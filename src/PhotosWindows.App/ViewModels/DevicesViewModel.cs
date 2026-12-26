@@ -387,7 +387,7 @@ public sealed partial class DevicesViewModel(
             if (result.DeviceLost) await DeviceLostAsync(keepResult: true);
             else if (result.Deleted > 0 && !_left) await OpenDeviceAsync(SelectedDevice); // the device content changed
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.Data.Common.DbException)
         {
             ResultTitle = Loc.Get("Devices_ResultFailed");
             ResultMessage = ErrorText.For(ex);

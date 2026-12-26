@@ -7,9 +7,9 @@ Estados: `NOT STARTED` · `IN PROGRESS` · `BLOCKED` · `DONE` (solo con criteri
 > 2. **CI en Windows:** las mismas pruebas, más compilación, publicación y arranque de la app WinUI 3 x64.
 > 3. **UI Automation en Windows Server 2025** (`windows-latest`): la app publicada se usa a través de su interfaz con datos sintéticos. Cifras por ejecución en [`QA_AUTOMATION.md`](QA_AUTOMATION.md).
 > 4. **Validación manual en Windows 11:** **no realizada** (`QA_CHECKLIST.md`). Incluye archivos reales de cámaras y teléfonos, Narrador, DPI 150/200 % y contraste alto.
-> 5. **Rendimiento:** medido en Linux (`PERFORMANCE.md`); **no medido** en Windows con bibliotecas grandes.
+> 5. **Rendimiento:** medido en Windows 11 con bibliotecas sintéticas de hasta 100.000 fotos (`PERFORMANCE.md`).
 >
-> Mientras falten los niveles 4 y 5, ninguna fase de producto pasa a `DONE`.
+> Mientras falte el nivel 4, ninguna fase de producto pasa a `DONE`.
 
 | Fase | Estado | Evidencia / pendiente |
 |---|---|---|

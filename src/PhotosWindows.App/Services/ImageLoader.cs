@@ -64,6 +64,8 @@ public sealed class ImageLoader(UiThread ui)
     /// The bitmap must not be closed here. When SetBitmapAsync ends XAML has not necessarily finished with it: a source that
     /// is not on screen yet (the next photo, prepared in advance) gives up its surface and reads the bitmap again when it is
     /// shown. Closed, that read failed with RO_E_CLOSED on a XAML thread and the app closed (0xC000027B; dump of 2026-12-25).
+    /// Nor may its native reference be given up by hand: .NET remembers which object is at each address, and the next Windows
+    /// object made at that one, of any kind, came out already disposed. The app closed in the editor (dump of 2026-12-26).
     /// </remarks>
     public static async Task<SoftwareBitmapSource> FromPixelsAsync(RasterImage image)
     {
@@ -83,10 +85,26 @@ public sealed class ImageLoader(UiThread ui)
         });
         var source = new SoftwareBitmapSource();
         await source.SetBitmapAsync(bitmap);
-        // Only our own reference is given up, now and not when the garbage collector runs: the pixels last as long as XAML
-        // holds them, and no longer.
-        ((WinRT.IWinRTObject)bitmap).NativeObject.Dispose();
+        if (image.Pixels.Length > LargePicture) LetGoSoon();
         return source;
+    }
+
+    private const int LargePicture = 4 * 1024 * 1024;
+    private static int _collecting;
+
+    /// <summary>
+    /// The bitmap just shown is ours until the garbage collector runs, and it does not know how big it is: going through photos,
+    /// a dozen were waiting. One short collection of what is new, for all those of the last moment, off the UI thread.
+    /// </summary>
+    private static void LetGoSoon()
+    {
+        if (Interlocked.Exchange(ref _collecting, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(200).ConfigureAwait(false);
+            Volatile.Write(ref _collecting, 0);
+            GC.Collect(1, GCCollectionMode.Forced, blocking: true);
+        });
     }
 
     /// <summary>

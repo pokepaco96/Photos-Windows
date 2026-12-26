@@ -1,4 +1,4 @@
-# Modelo de datos (esquema v3)
+# Modelo de datos (esquema v4)
 
 > Lugares no añade tablas: usa `assets.latitude/longitude` (índice `ix_assets_location`). Las consultas nuevas son `QueryGeoPointsAsync` (id, lat, lon, fecha) y `SetLocationAsync`; el filtro `AssetQuery.Ids` usa `json_each`.
 
@@ -27,6 +27,8 @@ Fuente de verdad: `src/PhotosWindows.Infrastructure/Persistence/Migrations.cs`.
 | `memory_exclusions` *(v3)* | Exclusiones de Recuerdos | O bien un tipo (`kind`, único), o bien un intervalo de días (`from_local`–`to_local`); restricción `CHECK` |
 
 La migración 3 es aditiva y se puede deshacer borrando esas dos tablas (ver comentario en `Migrations.cs` y la prueba `Catalog_from_version_2_gains_the_memory_tables_and_the_migration_can_be_undone`).
+
+La migración 4 no añade tablas: el índice `ix_assets_thumb` pasa a incluir la fecha (así encontrar las siguientes miniaturas pendientes no ordena toda la biblioteca), `ix_assets_unhashed` dice al instante qué fotos no tienen huella visual, y las miniaturas se marcan para rehacerse una vez con el color bien convertido. Mientras se rehacen se siguen viendo las antiguas.
 
 ## Relación lógica ↔ física
 Un `Asset` tiene exactamente un archivo `Original` y opcionalmente `RawPair` (RAW del mismo disparo), `LiveVideo` (clip corto) y `Sidecar` (XMP). Las ediciones no generan archivos: son recetas. Las miniaturas no están en la base de datos: su ruta es determinista.

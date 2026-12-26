@@ -20,6 +20,7 @@
 | Visor | F | Pantalla completa |
 | Visor | Esc | Salir de pantalla completa / volver |
 | Visor | I | Panel de información |
+| Visor | ← / → en las estrellas | Cambiar la valoración |
 | Visor | E | Editar |
 | Visor | R | Girar la vista (no modifica el archivo) |
 | Visor | M | Comparar con el original (si está editada) |
@@ -27,6 +28,8 @@
 | Visor | Supr | Mover a Eliminados recientemente |
 | Visor | Z | Ver al 100 % (un píxel de la foto por píxel de pantalla) / volver a la foto entera |
 | Visor | Doble clic / rueda + Ctrl / pellizco | Zoom |
+| Lugares | Tab, Intro o Espacio | Ir de una zona del mapa a otra y abrirla |
+| Lugares | Flechas, + y − en el mapa | Moverlo y acercarlo o alejarlo |
 | Editor | Tab y flechas al recortar | Mover la zona del recorte o cada una de sus esquinas (con Mayús, en pasos más grandes) |
 | Editor | Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
 | Editor | Ctrl+S | Guardar (Listo) |

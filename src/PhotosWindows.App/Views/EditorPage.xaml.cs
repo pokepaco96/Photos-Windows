@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
@@ -18,7 +19,12 @@ public sealed partial class EditorPage : Page
         ViewModel.CropChanged += (_, _) => UpdateCropLayout();
         // Releasing the mouse ends a slider gesture: the next drag becomes a new undo step.
         Adjustments.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => ViewModel.EndGesture()), handledEventsToo: true);
+        // As in the viewer: the button that was pressed is gone, and the focus went to "Back", where the space bar left the editor.
+        Loaded += (_, _) => Focus(FocusState.Programmatic);
     }
+
+    /// <summary>With the focus in the page, a screen reader says which photo it is: a page has nothing to say by itself.</summary>
+    protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 
     public EditorViewModel ViewModel { get; }
 

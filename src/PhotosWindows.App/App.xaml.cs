@@ -88,7 +88,8 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
-        _logger?.LogCritical(e.Exception, "Unhandled UI exception");
+        // The exception often says only "Unspecified error": what XAML could not do is in the event.
+        _logger?.LogCritical(e.Exception, "Unhandled UI exception: {Detail}", e.Message);
         // Keep the app alive for recoverable errors and tell the user; the catalog is transactional, so no partial writes remain.
         e.Handled = true;
         if (_window is not null)

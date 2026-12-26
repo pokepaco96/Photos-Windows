@@ -116,6 +116,9 @@ public sealed class ImportService
     public async Task<ImportResult> ImportAsync(ImportRequest request, IProgress<ImportProgress>? progress, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Before anything is written down: refused later, it left a job waiting for files that a phone had only lent.
+        using var running = new Running(this);
+        using var pin = _context.Pin(_context.RequireCurrent());
         Diagnostics = new ImportDiagnostics();
         IReadOnlyList<string> files;
         using (Diagnostics.Measure(ImportPhase.Scanning))
@@ -149,19 +152,33 @@ public sealed class ImportService
     }
 
     /// <summary>Continues an interrupted or cancelled job with its pending items.</summary>
-    public Task<ImportResult> ResumeAsync(long jobId, IProgress<ImportProgress>? progress, CancellationToken cancellationToken)
+    public async Task<ImportResult> ResumeAsync(long jobId, IProgress<ImportProgress>? progress, CancellationToken cancellationToken)
     {
+        using var running = new Running(this);
         Diagnostics = new ImportDiagnostics();
-        return RunJobAsync(jobId, progress, cancellationToken);
+        return await RunJobAsync(jobId, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The only import there can be at a time, from its first step until it is disposed.</summary>
+    private sealed class Running : IDisposable
+    {
+        private readonly ImportService _import;
+
+        public Running(ImportService import)
+        {
+            if (!import._single.Wait(0)) throw new InvalidOperationException("Another import is already running.").Because(UserError.ImportRunning);
+            _import = import;
+        }
+
+        public void Dispose()
+        {
+            _import._single.Release();
+            _import.Finished?.Invoke(_import, EventArgs.Empty);
+        }
     }
 
     private async Task<ImportResult> RunJobAsync(long jobId, IProgress<ImportProgress>? progress, CancellationToken cancellationToken)
     {
-        if (!await _single.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
-        {
-            throw new InvalidOperationException("Another import is already running.").Because(UserError.ImportRunning);
-        }
-
         // Set before any work: the whole job reads and writes this library, whatever the user opens meanwhile.
         var library = _context.RequireCurrent();
         using var pin = _context.Pin(library);
@@ -299,11 +316,6 @@ public sealed class ImportService
             if (DiskSpace.IsFull(ex) && ex is not InsufficientSpaceException) throw new InsufficientSpaceException(0, _volumes.FreeBytes(library.RootPath) ?? 0, ex);
             throw;
         }
-        finally
-        {
-            _single.Release();
-            Finished?.Invoke(this, EventArgs.Empty);
-        }
     }
 
     /// <summary>
@@ -403,6 +415,9 @@ public sealed class ImportService
     private sealed record ImportRun(LibraryInfo Library, ImportJob Job, HashClaims Claims, SemaphoreSlim Slots, Action<string> Started)
     {
         public DuplicateOrder Order { get; } = new();
+
+        /// <summary>Copies made by this import. Until they are in the catalog they look like those that a crash left behind.</summary>
+        public ConcurrentDictionary<string, bool> Copies { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>A place among the units reading files. Given back before saving, and before importing another unit.</summary>
@@ -721,7 +736,7 @@ public sealed class ImportService
             {
                 foreach (var earlier in PathSafety.NamesBefore(final, folder, info.Name))
                 {
-                    if (!await IsUnregisteredCopyAsync(library, earlier, info.Length, sha, ct).ConfigureAwait(false)) continue;
+                    if (run.Copies.ContainsKey(earlier) || !await IsUnregisteredCopyAsync(library, earlier, info.Length, sha, ct).ConfigureAwait(false)) continue;
                     RollBack([partial]);
                     created.Remove(partial);
                     return Prepared(Path.GetRelativePath(library.RootPath, earlier), earlier);
@@ -733,6 +748,7 @@ public sealed class ImportService
             {
                 try
                 {
+                    run.Copies[final] = true;
                     File.Move(partial, final, overwrite: false);
                     break;
                 }

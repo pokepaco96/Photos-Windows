@@ -256,7 +256,7 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
 
     public async Task TickAsync()
     {
-        if (_state.Tick()) await ShowAsync();
+        if (_state.Tick(shown: _showing.IsCompleted)) await ShowAsync();
     }
 
     [RelayCommand]
@@ -300,7 +300,11 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
     /// <summary>The page was left.</summary>
     public void Leave() => _load.Cancel();
 
-    private async Task ShowAsync()
+    private Task _showing = Task.CompletedTask;
+
+    private Task ShowAsync() => _showing = ShowCurrentAsync();
+
+    private async Task ShowCurrentAsync()
     {
         Sync();
         if (_ids.Count == 0) return;

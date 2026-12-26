@@ -118,13 +118,18 @@ public sealed partial class EndToEndTests(QaFixture qa) : IClassFixture<QaFixtur
         var scroll = App.TryFindById("AssetsGrid")?.Patterns.Scroll.PatternOrDefault;
         if (scroll is null || !scroll.VerticallyScrollable.ValueOrDefault) return null;
         AutomationElement? found = null;
+
+        // One screen at a time: with steps of a fifth of the grid, in a small window there were photos that never got a tile.
+        var visible = scroll.VerticalViewSize.ValueOrDefault;
+        var step = visible is > 0 and < 100 ? Math.Clamp(100 * visible / (100 - visible), 0.5, 20) : 20;
         try
         {
-            for (var percent = 0d; percent <= 100 && found is null; percent += 20)
+            for (var percent = 0d; found is null; percent = Math.Min(100, percent + step))
             {
                 scroll.SetScrollPercent(-1, percent);
-                Thread.Sleep(200);
+                Thread.Sleep(150);
                 found = App.TryFindById(id);
+                if (percent >= 100) break;
             }
 
             return found;

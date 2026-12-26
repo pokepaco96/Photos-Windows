@@ -13,7 +13,7 @@
     <Company>Photos Windows contributors</Company>
     <Product>Photos Windows</Product>
     <Copyright>Copyright © Photos Windows contributors</Copyright>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <NeutralLanguage>en-US</NeutralLanguage>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>

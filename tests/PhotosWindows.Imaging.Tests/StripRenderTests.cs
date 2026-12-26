@@ -84,5 +84,19 @@ public class StripRenderTests
         var direct = await renderer.RenderAsync(source, Edited, size, EncodeOptions.ThumbnailJpeg, CancellationToken.None);
         var later = await ((IImageRenderer)renderer).EncodeAsync(pixels, EncodeOptions.ThumbnailJpeg, CancellationToken.None);
         if (!transparent) Assert.True(direct.Encoded.AsSpan().SequenceEqual(later.Encoded));
+        else Assert.InRange(Difference(await renderer.DecodeOrientedAsync(direct.Encoded, 10_000, CancellationToken.None), await renderer.DecodeOrientedAsync(later.Encoded, 10_000, CancellationToken.None)), 0, 1); // rounding; colours multiplied twice gave 10.4
+    }
+
+    /// <summary>Mean difference between two pictures, in levels.</summary>
+    private static double Difference(RasterImage a, RasterImage b) => a.Pixels.Zip(b.Pixels).Average(p => Math.Abs(p.First - p.Second));
+
+    /// <summary>Audit of 2026-12-25: they came already multiplied by the transparency, and what is shown multiplies them again.</summary>
+    [Fact]
+    public async Task Transparent_colours_are_given_whole()
+    {
+        var pixels = new byte[4 * 64 * 64];
+        for (var i = 0; i < pixels.Length; i += 4) (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = (40, 120, 200, 128);
+        var given = await new SkiaImageRenderer([]).RenderPixelsAsync(new RasterImage(64, 64, pixels), EditRecipe.Identity, null, CancellationToken.None);
+        for (var c = 0; c < 4; c++) Assert.InRange(given.Pixels[4 * 1000 + c], pixels[c] - 2, pixels[c] + 2);
     }
 }

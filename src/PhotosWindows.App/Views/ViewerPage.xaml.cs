@@ -131,7 +131,9 @@ public sealed partial class ViewerPage : Page
         // Releasing the Media Foundation engine can take a while: not on the UI thread.
         Task.Run(() =>
         {
+            var source = player.Source as MediaSource;
             player.Source = null;
+            source?.Dispose(); // without this, now and then a whole player stayed: some 650 events and 48 blocks of shared memory
             player.Dispose();
         }).Forget();
     }

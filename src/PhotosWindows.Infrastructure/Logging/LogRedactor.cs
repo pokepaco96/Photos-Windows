@@ -43,8 +43,9 @@ internal static partial class LogRedactor
         return $"<{Convert.ToHexStringLower(hash.AsSpan(0, 3))}{(extension.Success ? extension.Value.TrimEnd().ToLowerInvariant() : string.Empty)}>";
     }
 
-    // 'D:\a b\c.jpg', "\\nas\x" and '/home/x/y.jpg': up to the closing quote, spaces included.
-    [GeneratedRegex(@"(?<q>['""])(?<p>(?:[A-Za-z]:[\\/]|\\\\|/)[^'""\r\n]*)\k<q>")]
+    // 'D:\a b\c.jpg', "\\nas\x" and '/home/x/y.jpg': up to the closing quote, spaces included. One before a letter is an
+    // apostrophe of a name ('D:\Ann's photos\c.jpg'), not the end.
+    [GeneratedRegex(@"(?<q>['""])(?<p>(?:[A-Za-z]:[\\/]|\\\\|/)(?:[^'""\r\n]|'(?=\p{L}))*)\k<q>")]
     private static partial Regex QuotedPath();
 
     // Stack frames of a build with symbols: keep the source file and the line, not where it was compiled.
@@ -52,7 +53,7 @@ internal static partial class LogRedactor
     private static partial Regex SourceLine();
 
     // Without quotes there is no way to know where a path with spaces ends: everything up to a character that cannot be in one.
-    [GeneratedRegex(@"(?<![A-Za-z0-9])(?:[A-Za-z]:\\|\\\\)[^\r\n:*?""<>|']+|(?<=[\s(])/(?:[^\s/:'""<>]+/)+[^\s:'""<>]*")]
+    [GeneratedRegex(@"(?<![A-Za-z0-9])(?:[A-Za-z]:\\|\\\\)(?:[^\r\n:*?""<>|']|'(?=\p{L}))+|(?<=[\s(])/(?:[^\s/:'""<>]+/)+[^\s:'""<>]*")]
     private static partial Regex BarePath();
 
     [GeneratedRegex(@"\.[A-Za-z0-9]{2,5}\s*$")]

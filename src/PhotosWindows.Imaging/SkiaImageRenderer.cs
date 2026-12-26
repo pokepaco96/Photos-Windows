@@ -517,16 +517,26 @@ public sealed class SkiaImageRenderer : IImageRenderer
         return true;
     }
 
+    /// <summary>
+    /// The pixels with their colours whole. SKBitmap.CopyTo gave them already multiplied by the transparency, whatever was asked:
+    /// multiplied again when shown or saved, soft edges and shadows came out darker.
+    /// </summary>
     internal static RasterImage ToRaster(SKBitmap bitmap)
     {
-        using var straight = new SKBitmap(new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul));
-        if (!bitmap.CopyTo(straight, SKColorType.Bgra8888))
+        var info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul, bitmap.ColorSpace);
+        var pixels = GC.AllocateUninitializedArray<byte>(info.BytesSize);
+        var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        try
         {
-            using var canvas = new SKCanvas(straight);
-            canvas.DrawBitmap(bitmap, 0, 0, SKSamplingOptions.Default, null);
+            using var view = bitmap.PeekPixels();
+            if (view is null || !view.ReadPixels(info, pinned.AddrOfPinnedObject(), info.RowBytes)) throw new MediaDecodeException("The pixels of the picture could not be read.");
+        }
+        finally
+        {
+            pinned.Free();
         }
 
-        return new RasterImage(bitmap.Width, bitmap.Height, GetPixelSpan(straight).ToArray());
+        return new RasterImage(bitmap.Width, bitmap.Height, pixels);
     }
 
     internal static unsafe Span<byte> GetPixelSpan(SKBitmap bitmap) =>
