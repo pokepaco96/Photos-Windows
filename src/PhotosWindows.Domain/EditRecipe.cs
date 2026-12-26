@@ -9,13 +9,10 @@ public readonly record struct NormalizedRect(double X, double Y, double Width, d
 
     public NormalizedRect Clamp()
     {
-        var x = Math.Clamp(X, 0, 1);
-        var y = Math.Clamp(Y, 0, 1);
-        var w = Math.Clamp(Width, 0.01, 1 - x);
-        var h = Math.Clamp(Height, 0.01, 1 - y);
-        if (w < 0.01) { x = 0.99; w = 0.01; }
-        if (h < 0.01) { y = 0.99; h = 0.01; }
-        return new NormalizedRect(x, y, w, h);
+        // At least one hundredth is left to the right and below: Math.Clamp throws when its maximum is under its minimum.
+        var x = Math.Clamp(X, 0, 0.99);
+        var y = Math.Clamp(Y, 0, 0.99);
+        return new NormalizedRect(x, y, Math.Clamp(Width, 0.01, 1 - x), Math.Clamp(Height, 0.01, 1 - y));
     }
 }
 
@@ -65,6 +62,14 @@ public sealed record EditRecipe
     /// <summary>[0, 1]: darkening strength towards the corners.</summary>
     public double Vignette { get; init; }
 
+    /// <summary>Size of the finished picture for an upright photo of this size, at full resolution.</summary>
+    public (int Width, int Height) OutputSize(int width, int height)
+    {
+        var (w, h) = (QuarterTurns & 1) == 1 ? (height, width) : (width, height);
+        var crop = Crop.Clamp();
+        return (Math.Max(1, (int)Math.Round(crop.Width * w)), Math.Max(1, (int)Math.Round(crop.Height * h)));
+    }
+
     /// <summary>Name of the preset the user applied last (informational).</summary>
     public string? PresetName { get; init; }
 
@@ -78,6 +83,18 @@ public sealed record EditRecipe
         Saturation != 0 || Vibrance != 0 || Temperature != 0 || Tint != 0 || BlackAndWhite != 0;
 
     public bool IsIdentity => !HasGeometry && !HasTone && Sharpness == 0 && Vignette == 0;
+
+    /// <summary>Which pixels are seen and where, with the colours of the photo.</summary>
+    public EditRecipe ShapeOnly() => Identity with
+    {
+        QuarterTurns = QuarterTurns, FlipHorizontal = FlipHorizontal, FlipVertical = FlipVertical, StraightenDegrees = StraightenDegrees, Crop = Crop,
+    };
+
+    /// <summary>The rest: what is done to the pixels of <see cref="ShapeOnly()"/>.</summary>
+    public EditRecipe ColoursOnly() => this with
+    {
+        QuarterTurns = 0, FlipHorizontal = false, FlipVertical = false, StraightenDegrees = 0, Crop = NormalizedRect.Full, AspectRatio = Identity.AspectRatio, PresetName = null,
+    };
 
     /// <summary>Returns a copy with every value inside its valid range. Guards against corrupt or hand-edited catalogs.</summary>
     public EditRecipe Normalize()
@@ -105,6 +122,31 @@ public sealed record EditRecipe
         };
     }
 
+    /// <summary>The adjustments that differ from <paramref name="other"/>, by their property names; "Geometry" stands for turns and flips.</summary>
+    public IReadOnlyList<string> DifferencesFrom(EditRecipe other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var (a, b) = (Normalize(), other.Normalize());
+        return new (string Name, bool Differs)[]
+        {
+            (nameof(Crop), a.Crop != b.Crop),
+            ("Geometry", a.QuarterTurns != b.QuarterTurns || a.FlipHorizontal != b.FlipHorizontal || a.FlipVertical != b.FlipVertical),
+            (nameof(StraightenDegrees), a.StraightenDegrees != b.StraightenDegrees),
+            (nameof(Exposure), a.Exposure != b.Exposure),
+            (nameof(Brightness), a.Brightness != b.Brightness),
+            (nameof(Contrast), a.Contrast != b.Contrast),
+            (nameof(Highlights), a.Highlights != b.Highlights),
+            (nameof(Shadows), a.Shadows != b.Shadows),
+            (nameof(Saturation), a.Saturation != b.Saturation),
+            (nameof(Vibrance), a.Vibrance != b.Vibrance),
+            (nameof(Temperature), a.Temperature != b.Temperature),
+            (nameof(Tint), a.Tint != b.Tint),
+            (nameof(BlackAndWhite), a.BlackAndWhite != b.BlackAndWhite),
+            (nameof(Vignette), a.Vignette != b.Vignette),
+            (nameof(Sharpness), a.Sharpness != b.Sharpness),
+        }.Where(x => x.Differs).Select(x => x.Name).ToList();
+    }
+
     /// <summary>Resets a single adjustment by its property name (as used by the editor UI).</summary>
     public EditRecipe Reset(string adjustment) => adjustment switch
     {
@@ -126,9 +168,22 @@ public sealed record EditRecipe
         _ => throw new ArgumentException($"Unknown adjustment '{adjustment}'.", nameof(adjustment)),
     };
 
-    public EditRecipe RotateClockwise() => this with { QuarterTurns = (QuarterTurns + 1) % 4, Crop = RotateCropClockwise(Crop) };
+    /// <summary>Turns the picture as it is seen, crop included.</summary>
+    public EditRecipe RotateClockwise() => this with { QuarterTurns = Turned(1), Crop = RotateCropClockwise(Crop), AspectRatio = TurnedRatio };
 
-    public EditRecipe RotateCounterClockwise() => this with { QuarterTurns = (QuarterTurns + 3) % 4, Crop = RotateCropCounterClockwise(Crop) };
+    public EditRecipe RotateCounterClockwise() => this with { QuarterTurns = Turned(3), Crop = RotateCropCounterClockwise(Crop), AspectRatio = TurnedRatio };
+
+    /// <summary>
+    /// The mirror is applied after the turns, and in a mirror a turn to the right is seen as one to the left: with one mirror
+    /// (two are half a turn) the turn has to be the opposite one.
+    /// </summary>
+    private int Turned(int clockwise) => (QuarterTurns + (FlipHorizontal == FlipVertical ? clockwise : 4 - clockwise)) % 4;
+
+    /// <summary>
+    /// A crop of 4:3 is one of 3:4 once turned, and only the square is still what it was. Kept as 4:3, its shape changed as soon
+    /// as one of its corners was touched.
+    /// </summary>
+    private string TurnedRatio => AspectRatio == "1:1" ? AspectRatio : "free";
 
     /// <summary>Mirrors left/right. The crop and straighten angle are mirrored too so the framing is preserved.</summary>
     public EditRecipe ToggleFlipHorizontal() => this with

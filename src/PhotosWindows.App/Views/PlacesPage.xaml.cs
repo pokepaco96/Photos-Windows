@@ -27,7 +27,7 @@ public sealed partial class PlacesPage : Page
     private Windows.Foundation.Point? _dragStart;
     private MapView? _dragView;
     private bool _dragged;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _panTimer;
+    private DispatcherTimer? _panTimer; // the one of the DispatcherQueue would keep the page in memory (see LibraryPage)
 
     public PlacesPage()
     {
@@ -45,6 +45,8 @@ public sealed partial class PlacesPage : Page
         Invalidate();
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => ViewModel.Leave();
+
     private int MapWidth => Math.Max(1, (int)MapHost.ActualWidth);
     private int MapHeight => Math.Max(1, (int)MapHost.ActualHeight);
 
@@ -61,11 +63,12 @@ public sealed partial class PlacesPage : Page
         if (!ViewModel.ShowMap || MapHost.ActualWidth < 2 || MapHost.ActualHeight < 2)
         {
             ClusterLayer.Children.Clear();
+            _markers.Clear();
             return;
         }
 
         PlaceClusters(CurrentView());
-        _ = RenderAsync();
+        RenderAsync().Forget();
     }
 
     /// <summary>Renders the basemap; while a frame is being drawn further requests collapse into one.</summary>
@@ -111,36 +114,75 @@ public sealed partial class PlacesPage : Page
         }
     }
 
+    /// <summary>The markers on the map, by place. They stay while the place is shown: see <see cref="PlaceClusters"/>.</summary>
+    private readonly Dictionary<string, Button> _markers = [];
+
+    /// <summary>The opened place whose marker had the focus and left the map; see <see cref="PlaceClusters"/>.</summary>
+    private (string Key, FocusState State)? _left;
+
+    /// <summary>
+    /// Puts each marker where it goes. A place that stays keeps its button: making all of them again, on every move of the map
+    /// and on opening a place, took the keyboard focus away from the one it was on.
+    /// </summary>
     private void PlaceClusters(MapView view)
     {
-        ClusterLayer.Children.Clear();
         var selectedKey = ViewModel.Selected?.Key;
+        var focused = _markers.Values.FirstOrDefault(b => b.FocusState != FocusState.Unfocused);
+        var gone = _markers.Keys.ToHashSet();
         foreach (var (cluster, x, y) in ViewModel.VisibleClusters(view))
         {
             var size = Math.Clamp(26 + 6 * Math.Log10(cluster.Count) * 2, 26, 56);
             var selected = cluster.Key == selectedKey;
-            var button = new Button
+            gone.Remove(cluster.Key);
+            if (!_markers.TryGetValue(cluster.Key, out var button))
             {
-                Width = size,
-                Height = size,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(size / 2),
-                Content = new TextBlock { Text = cluster.Count > 999 ? "999+" : cluster.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), FontSize = 12, Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-                // Accent-filled markers stand out on both map themes; the selected one is inverted.
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"],
-                BorderThickness = new Thickness(selected ? 3 : 2),
-                BorderBrush = (Brush)Microsoft.UI.Xaml.Application.Current.Resources[selected ? "TextFillColorPrimaryBrush" : "TextOnAccentFillColorPrimaryBrush"],
-                Tag = cluster,
-            };
-            var label = new PlaceGroupViewModel(cluster).AutomationName;
-            AutomationProperties.SetAutomationId(button, "Places_Cluster");
-            AutomationProperties.SetName(button, label);
-            ToolTipService.SetToolTip(button, label);
-            button.Click += OnClusterClicked;
+                _markers[cluster.Key] = button = new Button
+                {
+                    Padding = new Thickness(0),
+                    // Accent-filled markers stand out on both map themes; the selected one is inverted.
+                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"],
+                };
+                AutomationProperties.SetAutomationId(button, "Places_Cluster");
+                button.Click += OnClusterClicked;
+                button.Loaded += OnMarkerLoaded;
+                ClusterLayer.Children.Add(button);
+            }
+
+            if (!Equals(button.Tag, cluster))
+            {
+                button.Tag = cluster;
+                (button.Width, button.Height, button.CornerRadius) = (size, size, new CornerRadius(size / 2));
+                button.Content = new TextBlock { Text = cluster.Count > 999 ? "999+" : cluster.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), FontSize = 12, Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+                var label = new PlaceGroupViewModel(cluster).AutomationName;
+                AutomationProperties.SetName(button, label);
+                ToolTipService.SetToolTip(button, label);
+            }
+
+            button.BorderThickness = new Thickness(selected ? 3 : 2);
+            button.BorderBrush = (Brush)Microsoft.UI.Xaml.Application.Current.Resources[selected ? "TextFillColorPrimaryBrush" : "TextOnAccentFillColorPrimaryBrush"];
             Canvas.SetLeft(button, x - size / 2);
             Canvas.SetTop(button, y - size / 2);
-            ClusterLayer.Children.Add(button);
         }
+
+        foreach (var key in gone)
+        {
+            _markers.Remove(key, out var button);
+            if (button == focused)
+            {
+                // Opening a place narrows the map, and its marker may be out of it until the map has moved: then it gets the focus again.
+                _left = key == selectedKey ? (key, button!.FocusState) : null;
+                MapHost.Focus(FocusState.Programmatic); // the map takes it: its keys go on working
+            }
+
+            ClusterLayer.Children.Remove(button);
+        }
+    }
+
+    private void OnMarkerLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_left is not { } left || sender is not Button { Tag: PlaceCluster cluster } button || cluster.Key != left.Key) return;
+        _left = null;
+        if (MapHost.FocusState != FocusState.Unfocused) button.Focus(left.State);
     }
 
     private void OnClusterClicked(object sender, RoutedEventArgs e)
@@ -168,14 +210,21 @@ public sealed partial class PlacesPage : Page
         var (dx, dy) = (from.Width / 2.0 - fx, from.Height / 2.0 - fy);
         const int steps = 10;
         var step = 0;
-        var timer = _panTimer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(20);
+        var shown = from;
+        var timer = _panTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
         timer.Tick += (_, _) =>
         {
+            // Something else has moved the map meanwhile: "Zoom to area" just after opening a place was undone by the next step.
+            if (!ReferenceEquals(ViewModel.View, shown))
+            {
+                timer.Stop();
+                return;
+            }
+
             step++;
             var t = step / (double)steps;
             var eased = 1 - (1 - t) * (1 - t);
-            SetView(step >= steps ? to : from.PanBy(dx * eased, dy * eased));
+            SetView(shown = step >= steps ? to : from.PanBy(dx * eased, dy * eased));
             if (step >= steps) timer.Stop();
         };
         timer.Start();
@@ -271,6 +320,13 @@ public sealed partial class PlacesPage : Page
     private void OnGroupContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.Item is not PlaceGroupViewModel group) return;
+        if (args.InRecycleQueue)
+        {
+            group.Cover.Hide();
+            return;
+        }
+
+        group.Cover.Show();
         AutomationProperties.SetName(args.ItemContainer, group.AutomationName);
         AutomationProperties.SetAutomationId(args.ItemContainer, "Places_Group");
     }
@@ -286,7 +342,7 @@ public sealed partial class PlacesPage : Page
             return;
         }
 
-        _ = ViewModel.LoadTrayThumbnailAsync(item);
+        ViewModel.LoadTrayThumbnailAsync(item).Forget();
     }
 
     private void OnTraySelectionChanged(object sender, SelectionChangedEventArgs e) => OpenPhotoButton.IsEnabled = TrayGrid.SelectedItem is not null;

@@ -2,9 +2,11 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Memories;
 using PhotosWindows.Application.Thumbnails;
@@ -13,7 +15,7 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.App.ViewModels;
 
 /// <summary>One memory card: title, dates, the explanation of why it is shown, and its cover.</summary>
-public sealed partial class MemoryCardViewModel(MemoryCandidate memory, MemoryDescriber describer) : ObservableObject
+public sealed class MemoryCardViewModel(MemoryCandidate memory, MemoryDescriber describer, LazyPicture cover)
 {
     public MemoryCandidate Memory { get; } = memory;
     public string Key => Memory.Key;
@@ -23,7 +25,7 @@ public sealed partial class MemoryCardViewModel(MemoryCandidate memory, MemoryDe
     public string KindName { get; } = describer.KindName(memory.Kind);
     public string AutomationName => $"{Title}, {Subtitle}";
 
-    [ObservableProperty] public partial ImageSource? Cover { get; set; }
+    public LazyPicture Cover { get; } = cover;
 }
 
 /// <summary>A row in Options: a kind or range the user excluded, or a memory they hid. Removing it restores it.</summary>
@@ -45,7 +47,7 @@ public sealed partial class MemoriesViewModel(
 {
     private readonly MemoryDescriber _describer = new(Loc.Get, CultureInfo.CurrentCulture);
     private string? _lastHiddenKey;
-    private int _loadVersion;
+    private readonly LatestLoad _load = new();
     private bool _initializing;
 
     public ObservableCollection<MemoryCardViewModel> Cards { get; } = [];
@@ -73,14 +75,14 @@ public sealed partial class MemoriesViewModel(
     partial void OnPreferFavoritesChanged(bool value)
     {
         if (_initializing) return;
-        settings.Save(settings.Load() with { MemoriesPreferFavorites = value });
-        _ = LoadAsync(false);
+        settings.Update(s => s with { MemoriesPreferFavorites = value });
+        LoadAsync(false).OrTellUser();
     }
 
     /// <summary>Loads the memories. <paramref name="regenerate"/> recomputes them instead of using today's cached result.</summary>
     public async Task LoadAsync(bool regenerate)
     {
-        var version = ++_loadVersion;
+        var ct = _load.Start();
         if (Kinds.Count == 0)
         {
             _initializing = true;
@@ -96,41 +98,47 @@ public sealed partial class MemoriesViewModel(
         try
         {
             var result = await memories.GetAsync(regenerate, CancellationToken.None);
-            if (version != _loadVersion) return;
+            if (ct.IsCancellationRequested) return;
             Cards.Clear();
-            foreach (var m in result.Memories) Cards.Add(new MemoryCardViewModel(m, _describer));
-            foreach (var card in Cards) _ = LoadCoverAsync(card);
+            foreach (var m in result.Memories) Cards.Add(new MemoryCardViewModel(m, _describer, new LazyPicture(token => LoadCoverAsync(m, token))));
             IsEmpty = Cards.Count == 0;
             Summary = IsEmpty ? string.Empty : Loc.Format(result.PeopleUsed ? "Memories_SummaryPeople" : "Memories_Summary", Cards.Count, result.ItemsConsidered);
             if (IsEmpty)
             {
                 // Photos exist but none can be opened: say so instead of the generic "nothing yet".
                 var disconnected = result.ItemsConsidered == 0 && await assets.CountAsync(new AssetQuery(), CancellationToken.None) > 0;
+                if (ct.IsCancellationRequested) return;
                 (EmptyTitle, EmptyMessage) = disconnected
                     ? (Loc.Get("Memories_DisconnectedTitle"), Loc.Get("Memories_DisconnectedMessage"))
                     : (Loc.Get("Memories_EmptyTitle"), Loc.Get("Memories_EmptyMessage"));
             }
 
-            await LoadDecisionsAsync();
+            await LoadDecisionsAsync(ct);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Data.Common.DbException)
         {
-            if (version != _loadVersion) return;
+            if (ct.IsCancellationRequested) return;
             Cards.Clear();
             IsEmpty = false;
             HasError = true;
-            ErrorMessage = ex.Message;
+            ErrorMessage = ErrorText.For(ex);
         }
         finally
         {
-            if (version == _loadVersion) IsLoading = false;
+            if (!ct.IsCancellationRequested) IsLoading = false;
         }
     }
 
-    private async Task LoadDecisionsAsync()
+    /// <summary>The page was left. It is kept, and loads again when the user comes back.</summary>
+    public void Leave() => _load.Cancel();
+
+    private async Task LoadDecisionsAsync(CancellationToken ct)
     {
+        var exclusions = await memories.GetExclusionsAsync(CancellationToken.None);
+        var hidden = await memories.GetHiddenAsync(CancellationToken.None);
+        if (ct.IsCancellationRequested) return; // two loads at once filled the list twice
         Decisions.Clear();
-        foreach (var e in await memories.GetExclusionsAsync(CancellationToken.None))
+        foreach (var e in exclusions)
         {
             var text = e.Kind is { } kind
                 ? Loc.Format("Memories_Decision_Kind", _describer.KindName(kind))
@@ -138,7 +146,7 @@ public sealed partial class MemoriesViewModel(
             Decisions.Add(new MemoryDecisionViewModel(text, e.Id, null));
         }
 
-        foreach (var h in await memories.GetHiddenAsync(CancellationToken.None))
+        foreach (var h in hidden)
         {
             Decisions.Add(new MemoryDecisionViewModel(Loc.Format("Memories_Decision_Hidden", _describer.KindName(h.Kind), _describer.DateRange(h.Start, h.End)), null, h.Key));
         }
@@ -147,11 +155,8 @@ public sealed partial class MemoriesViewModel(
         NoDecisions = !HasDecisions;
     }
 
-    private async Task LoadCoverAsync(MemoryCardViewModel card)
-    {
-        var path = await thumbnails.GetOrCreateAsync(card.Memory.CoverAssetId, ThumbnailSize.Large, CancellationToken.None);
-        if (path is not null) card.Cover = await images.FromFileAsync(path, 720, CancellationToken.None);
-    }
+    private async Task<ImageSource?> LoadCoverAsync(MemoryCandidate memory, CancellationToken ct) =>
+        await thumbnails.GetOrCreateAsync(memory.CoverAssetId, ThumbnailSize.Large, ct) is { } picture ? await images.FromCacheAsync(picture, 720, ct) : null;
 
     [RelayCommand]
     private Task RegenerateAsync() => LoadAsync(true);
@@ -205,6 +210,7 @@ public sealed partial class MemoriesViewModel(
     private async Task ExcludeRangeAsync()
     {
         if (RangeFrom is not { } from || RangeTo is not { } to) return;
+        if (from > to) (from, to) = (to, from); // the wrong way round it left out nothing
         await memories.ExcludeRangeAsync(from.Date, to.Date, CancellationToken.None);
         RangeFrom = null;
         RangeTo = null;
@@ -225,11 +231,11 @@ public sealed partial class MemoriesViewModel(
 }
 
 /// <summary>Slideshow of a list of assets: play/pause, previous/next (wrapping) and exit, by buttons or keyboard.</summary>
-public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, ImageLoader images, ISettingsStore settings, NavigationService navigation) : ObservableObject
+public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, ImageLoader images, ISettingsStore settings, NavigationService navigation, ILogger<SlideshowViewModel> logger) : ObservableObject
 {
     private IReadOnlyList<long> _ids = [];
     private SlideshowState _state = new(0);
-    private int _loadVersion;
+    private readonly LatestLoad _load = new();
 
     [ObservableProperty] public partial ImageSource? Image { get; set; }
     [ObservableProperty] public partial string Title { get; set; } = string.Empty;
@@ -250,7 +256,7 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
 
     public async Task TickAsync()
     {
-        if (_state.Tick()) await ShowAsync();
+        if (_state.Tick(shown: _showing.IsCompleted)) await ShowAsync();
     }
 
     [RelayCommand]
@@ -291,14 +297,31 @@ public sealed partial class SlideshowViewModel(ThumbnailService thumbnails, Imag
         PositionText = Loc.Format("Slideshow_Position", position, total);
     }
 
-    private async Task ShowAsync()
+    /// <summary>The page was left.</summary>
+    public void Leave() => _load.Cancel();
+
+    private Task _showing = Task.CompletedTask;
+
+    private Task ShowAsync() => _showing = ShowCurrentAsync();
+
+    private async Task ShowCurrentAsync()
     {
         Sync();
         if (_ids.Count == 0) return;
-        var version = ++_loadVersion;
-        var path = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, CancellationToken.None);
-        if (version != _loadVersion) return;
-        // A file that can no longer be decoded keeps the previous picture; the position still advances.
-        if (path is not null && await images.FromFileAsync(path, 0, CancellationToken.None) is { } bitmap && version == _loadVersion) Image = bitmap;
+        var ct = _load.Start();
+        try
+        {
+            // A file that can no longer be decoded keeps the previous picture; the position still advances.
+            var picture = await thumbnails.GetOrCreateAsync(_ids[_state.Index], ThumbnailSize.Large, ct);
+            if (picture is not null && await images.FromCacheAsync(picture, 0, CancellationToken.None) is { } bitmap && !ct.IsCancellationRequested) Image = bitmap;
+        }
+        catch (OperationCanceledException)
+        {
+            // Another photo was asked for, or the slideshow was closed.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Data.Common.DbException or System.Runtime.InteropServices.ExternalException)
+        {
+            logger.LogWarning(ex, "A photo of the slideshow could not be shown"); // one bad picture does not stop it with an error
+        }
     }
 }

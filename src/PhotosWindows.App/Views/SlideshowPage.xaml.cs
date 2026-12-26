@@ -12,7 +12,8 @@ namespace PhotosWindows.App.Views;
 /// <summary>Slideshow: Space plays/pauses, Left/Right step, Esc exits. Every control is also a named button.</summary>
 public sealed partial class SlideshowPage : Page
 {
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _timer;
+    private DispatcherTimer? _timer;
+    private bool _left;
 
     public SlideshowPage()
     {
@@ -27,16 +28,18 @@ public sealed partial class SlideshowPage : Page
     {
         if (e.Parameter is not SlideshowNavigation target) return;
         await ViewModel.StartAsync(target);
-        _timer = DispatcherQueue.CreateTimer();
-        _timer.Interval = ViewModel.Interval;
+        if (_left) return; // closed while the first photo loaded: a timer started now would never stop
+        _timer = new DispatcherTimer { Interval = ViewModel.Interval };
         _timer.Tick += async (_, _) => await ViewModel.TickAsync();
         _timer.Start();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        _left = true;
         _timer?.Stop();
         _timer = null;
+        ViewModel.Leave();
     }
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)

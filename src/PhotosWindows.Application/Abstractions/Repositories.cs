@@ -76,6 +76,9 @@ public interface IAssetRepository
     Task<Asset?> GetAsync(long id, CancellationToken cancellationToken);
     Task<IReadOnlyList<Asset>> GetManyAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssetFile>> GetFilesAsync(long assetId, CancellationToken cancellationToken);
+
+    /// <summary>Files of several assets in one query, ordered by asset and role.</summary>
+    Task<IReadOnlyList<AssetFile>> GetFilesOfAsync(IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
     Task<AssetFile?> GetOriginalFileAsync(long assetId, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssetSummary>> QueryAsync(AssetQuery query, CancellationToken cancellationToken);
     Task<int> CountAsync(AssetQuery query, CancellationToken cancellationToken);
@@ -86,30 +89,64 @@ public interface IAssetRepository
     /// <summary>Sets (or clears, when null) the catalog location of several assets. Original files are never touched.</summary>
     Task SetLocationAsync(IReadOnlyCollection<long> ids, GeoLocation? location, CancellationToken cancellationToken);
     Task<AssetFile?> FindFileByStoredPathAsync(string storedPath, CancellationToken cancellationToken);
-    Task<IReadOnlyList<AssetFile>> FindFilesByHashAsync(string sha256, CancellationToken cancellationToken);
+
+    /// <summary>The files with this content, those in Recently deleted last.</summary>
+    Task<IReadOnlyList<(AssetFile File, bool InTrash)>> FindFilesByHashAsync(string sha256, CancellationToken cancellationToken);
     Task AttachFileAsync(AssetFile file, CancellationToken cancellationToken);
 
-    Task SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken cancellationToken);
-    Task SetHiddenAsync(IReadOnlyCollection<long> ids, bool hidden, CancellationToken cancellationToken);
-    Task MoveToTrashAsync(IReadOnlyCollection<long> ids, DateTime deletedUtc, CancellationToken cancellationToken);
-    Task RestoreFromTrashAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
+    // Each of these says which photos it really changed: those, and no others, are what undoing it has to put back.
+    Task<IReadOnlyList<long>> SetFavoriteAsync(IReadOnlyCollection<long> ids, bool favorite, CancellationToken cancellationToken);
+    Task<IReadOnlyList<long>> SetHiddenAsync(IReadOnlyCollection<long> ids, bool hidden, CancellationToken cancellationToken);
+    Task<IReadOnlyList<long>> MoveToTrashAsync(IReadOnlyCollection<long> ids, DateTime deletedUtc, CancellationToken cancellationToken);
+    Task<IReadOnlyList<TrashedAsset>> RestoreFromTrashAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
+
+    /// <summary>Puts photos back in Recently Deleted with the date they had there. Returns how many.</summary>
+    Task<int> ReturnToTrashAsync(IReadOnlyCollection<TrashedAsset> assets, CancellationToken cancellationToken);
 
     /// <summary>Deletes catalog rows (asset, files, memberships, edits). Returns the files that were referenced.</summary>
     Task<IReadOnlyList<AssetFile>> RemoveFromCatalogAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
 
     Task UpdateDetailsAsync(long id, AssetDetailsUpdate update, CancellationToken cancellationToken);
-    Task UpdateCaptureDateAsync(long id, CaptureDate date, CancellationToken cancellationToken);
+
+    /// <summary>Capture dates of some photos: how many, the first and the last. Null when none is in the catalog.</summary>
+    Task<CaptureSpan?> GetCaptureSpanAsync(IReadOnlyCollection<long> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the capture date of some photos by the same time and marks it as corrected by the user. Returns the dates they
+    /// had. Nothing changes if one of them would leave the calendar.
+    /// </summary>
+    Task<IReadOnlyList<DatedAsset>> ShiftCaptureDatesAsync(IReadOnlyCollection<long> ids, TimeSpan by, CancellationToken cancellationToken);
+
+    /// <summary>Gives each photo its date. Returns how many are still in the catalog.</summary>
+    Task<int> SetCaptureDatesAsync(IReadOnlyCollection<DatedAsset> dates, CancellationToken cancellationToken);
     Task SetThumbnailStateAsync(long id, ThumbnailState state, CancellationToken cancellationToken);
+
+    /// <summary>The grid thumbnail is made, with the visual hash when it was computed on the way.</summary>
+    Task SetThumbnailReadyAsync(long id, ulong? hash, CancellationToken cancellationToken);
+
+    /// <summary>Marks every thumbnail as pending (the cache was emptied or moved). Returns how many changed.</summary>
+    Task<int> ResetThumbnailStatesAsync(CancellationToken cancellationToken);
+
+    /// <summary>Thumbnails still to be made; answered from an index, cheap enough to poll.</summary>
+    Task<int> CountPendingThumbnailsAsync(CancellationToken cancellationToken);
     Task SetPerceptualHashAsync(long id, ulong hash, CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> GetIdsWithThumbnailStateAsync(ThumbnailState state, int limit, CancellationToken cancellationToken);
     Task<IReadOnlyList<(long Id, ulong Hash)>> GetPerceptualHashesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> GetPhotosWithoutPerceptualHashAsync(int limit, CancellationToken cancellationToken);
 
     Task UpdateFileAvailabilityAsync(long fileId, bool available, DateTime verifiedUtc, CancellationToken cancellationToken);
+
+    /// <summary>The same for several files in one transaction (a disconnected drive holds thousands).</summary>
+    Task UpdateFileAvailabilityAsync(IReadOnlyCollection<long> fileIds, bool available, DateTime verifiedUtc, CancellationToken cancellationToken);
     Task UpdateFileLocationAsync(long fileId, string storedPath, long size, DateTime modifiedUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores what an original that changed outside the app is now: its file data and what the camera wrote. What the user
+    /// wrote (title, rating, keywords, a corrected date, a location) is kept. The thumbnail and the visual hash are redone.
+    /// </summary>
+    Task RefreshOriginalAsync(AssetFile file, Asset current, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssetFile>> GetAllFilesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<IReadOnlyList<long>>> GetExactDuplicateGroupsAsync(CancellationToken cancellationToken);
-    Task<IReadOnlyList<long>> GetTrashedBeforeAsync(DateTime cutoffUtc, CancellationToken cancellationToken);
     Task<LibraryStatistics> GetStatisticsAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<string>> GetDistinctValuesAsync(SmartField field, CancellationToken cancellationToken);
 
@@ -119,13 +156,31 @@ public interface IAssetRepository
 
 public interface IKeywordRepository
 {
+    /// <summary>Every keyword and how many photos that can be seen have it.</summary>
     Task<IReadOnlyList<Keyword>> GetAllAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<string>> GetForAssetAsync(long assetId, CancellationToken cancellationToken);
     Task AddAsync(IReadOnlyCollection<long> assetIds, IReadOnlyCollection<string> keywords, CancellationToken cancellationToken);
     Task RemoveAsync(IReadOnlyCollection<long> assetIds, string keyword, CancellationToken cancellationToken);
-    Task RenameAsync(long keywordId, string newName, CancellationToken cancellationToken);
-    Task DeleteAsync(long keywordId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gives some keywords the same name: with one it renames it, with several (or a name that exists) it merges them. The
+    /// rules of smart albums that asked for one of them ask for the new name.
+    /// </summary>
+    Task RenameAsync(IReadOnlyCollection<long> keywordIds, string newName, CancellationToken cancellationToken);
+    Task DeleteAsync(IReadOnlyCollection<long> keywordIds, CancellationToken cancellationToken);
 }
+
+/// <summary>A photo and when it was taken.</summary>
+public sealed record DatedAsset(long Id, CaptureDate Date);
+
+/// <summary>How many photos there are and when the first and the last were taken.</summary>
+public sealed record CaptureSpan(int Count, DateTime First, DateTime Last);
+
+/// <summary>A photo of Recently Deleted and since when it is there.</summary>
+public sealed record TrashedAsset(long Id, DateTime DeletedUtc);
+
+/// <summary>A photo of an album: its place in it and when it was added.</summary>
+public sealed record AlbumEntry(long AssetId, long Position, DateTime AddedUtc);
 
 public interface IAlbumRepository
 {
@@ -142,11 +197,28 @@ public interface IAlbumRepository
     /// <summary>Deletes the folder; contained albums and sub-folders move to the parent folder.</summary>
     Task DeleteFolderAsync(long id, CancellationToken cancellationToken);
     Task MoveFolderAsync(long id, long? parentId, CancellationToken cancellationToken);
-    /// <summary>Appends assets not already in the album; returns how many were added.</summary>
-    Task<int> AddAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
-    Task RemoveAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
-    /// <summary>Moves the given asset to <paramref name="newIndex"/> within the manual order.</summary>
-    Task MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken);
+    /// <summary>Appends assets not already in the album; returns the ones added.</summary>
+    Task<IReadOnlyList<long>> AddAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
+    /// <summary>Returns the ones that were in the album, with the place they had.</summary>
+    Task<IReadOnlyList<AlbumEntry>> RemoveAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Puts photos back in an album in the place they had: those that are no longer in it, and those that are but in another
+    /// place. Returns how many; 0 when the album no longer exists.
+    /// </summary>
+    Task<int> PutBackAsync(long albumId, IReadOnlyCollection<AlbumEntry> entries, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the given asset to <paramref name="newIndex"/> within the manual order. Returns the photos whose place changed,
+    /// with the place they had.
+    /// </summary>
+    Task<IReadOnlyList<AlbumEntry>> MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves the order the user sees. <paramref name="assetIds"/> may be only part of the album (a filter is on, or some
+    /// photos are hidden or deleted): the others keep their place. Returns the photos whose place changed, with the one they had.
+    /// </summary>
+    Task<IReadOnlyList<AlbumEntry>> SetOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> GetAlbumAssetIdsAsync(long albumId, CancellationToken cancellationToken);
     Task<IReadOnlyList<Album>> GetAlbumsContainingAsync(long assetId, CancellationToken cancellationToken);
 }

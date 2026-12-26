@@ -132,7 +132,12 @@ public static class Fixtures
         return path;
     }
 
-    public static string Sha256(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+    /// <summary>Also of files the app has open.</summary>
+    public static string Sha256(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexStringLower(SHA256.HashData(file));
+    }
 
     private static byte[] Atom(string type, byte[] body)
     {

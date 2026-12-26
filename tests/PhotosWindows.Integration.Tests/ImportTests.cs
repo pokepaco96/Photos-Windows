@@ -217,7 +217,10 @@ public class ImportTests
         await using var host = new TestHost();
         await host.CreateLibraryAsync();
         var dir = host.SourceDir("many");
-        for (var i = 0; i < 12; i++) Fixtures.Jpeg(Path.Combine(dir, $"p{i:00}.jpg"), new Fixtures.PhotoSpec { Seed = i });
+        // More than can be in flight at once (8 for each worker), as those may all be saved together before the cancellation.
+        const int Photos = 40;
+        host.Get<PhotosWindows.Application.Library.ISettingsStore>().Update(s => s with { MaxBackgroundWorkers = 2 });
+        for (var i = 0; i < Photos; i++) Fixtures.Jpeg(Path.Combine(dir, $"p{i:00}.jpg"), new Fixtures.PhotoSpec { Seed = i });
 
         using var cts = new CancellationTokenSource();
         // Progress reports are throttled, so cancel from the per-asset event instead.
@@ -227,17 +230,34 @@ public class ImportTests
         var first = await host.Import.ImportAsync(new ImportRequest([dir], ImportMode.CopyToLibrary), null, cts.Token);
         host.Import.AssetImported -= OnImported;
         Assert.Equal(ImportJobStatus.Cancelled, first.Status);
-        Assert.InRange(first.Imported, 1, 11);
+        Assert.InRange(first.Imported, 1, Photos - 1);
         var pending = await host.Jobs.GetItemsAsync(first.JobId, ImportItemStatus.Pending, CancellationToken.None);
         Assert.NotEmpty(pending);
         Assert.Empty(Directory.EnumerateFiles(host.Get<PhotosWindows.Application.Abstractions.ILibraryContext>().Current!.OriginalsPath, "*.pwpartial", SearchOption.AllDirectories));
 
         var resumed = await host.Import.ResumeAsync(first.JobId, null, CancellationToken.None);
         Assert.Equal(ImportJobStatus.Completed, resumed.Status);
-        Assert.Equal(12, (await host.AllAsync()).Count);
+        Assert.Equal(Photos, (await host.AllAsync()).Count);
         var job = (await host.Jobs.GetJobAsync(first.JobId, CancellationToken.None))!;
-        Assert.Equal(12, job.Imported);
-        Assert.Equal(12, job.Processed);
+        Assert.Equal(Photos, job.Imported);
+        Assert.Equal(Photos, job.Processed);
+    }
+
+    [Fact]
+    public async Task An_import_cancelled_when_everything_is_done_is_complete()
+    {
+        await using var host = new TestHost();
+        await host.CreateLibraryAsync();
+        var dir = host.SourceDir("few");
+        for (var i = 0; i < 3; i++) Fixtures.Jpeg(Path.Combine(dir, $"p{i}.jpg"), new Fixtures.PhotoSpec { Seed = i });
+        using var cts = new CancellationTokenSource();
+        var committed = 0;
+        host.Import.AssetImported += (_, _) => { if (Interlocked.Increment(ref committed) == 3) cts.Cancel(); };
+
+        var result = await host.Import.ImportAsync(new ImportRequest([dir], ImportMode.AddInPlace), null, cts.Token);
+
+        Assert.Equal((ImportJobStatus.Completed, 3), (result.Status, result.Imported));
+        Assert.Equal(ImportJobStatus.Completed, (await host.Jobs.GetJobAsync(result.JobId, CancellationToken.None))!.Status);
     }
 
     [Fact]
@@ -287,6 +307,29 @@ public class ImportTests
         Assert.All(reports.Where(r => r.Phase is not (ImportPhase.Scanning)), r => Assert.Equal(3, r.Total));
         Assert.Equal(3, reports[^1].Processed);
         Assert.Equal(1, reports[^1].Fraction);
+    }
+
+    [Theory]
+    [InlineData(ImportMode.CopyToLibrary)]
+    [InlineData(ImportMode.AddInPlace)]
+    public async Task Of_identical_files_the_first_one_is_always_kept(ImportMode mode)
+    {
+        // The full UI suite found it (2026-12-25): "IMG_0001 - copia.jpg" was in the library and "IMG_0001.jpg" was its
+        // duplicate, because the copy, read at the same time by another worker, ended first.
+        await using var host = new TestHost();
+        await host.CreateLibraryAsync();
+        var dir = host.SourceDir("in");
+        for (var i = 0; i < 120; i++)
+        {
+            var first = Path.Combine(dir, $"IMG_{i:000}.jpg");
+            Fixtures.Jpeg(first, new Fixtures.PhotoSpec { Seed = i, Width = 40 + i % 5 * 60, Height = 40 });
+            File.Copy(first, Path.Combine(dir, $"IMG_{i:000}b.jpg"));
+        }
+
+        var result = await host.ImportAsync(dir, mode);
+
+        Assert.Equal((120, 120, 0), (result.Imported, result.Duplicates, result.Failed));
+        Assert.DoesNotContain(await host.AllAsync(), a => a.FileName.EndsWith("b.jpg", StringComparison.Ordinal));
     }
 }
 

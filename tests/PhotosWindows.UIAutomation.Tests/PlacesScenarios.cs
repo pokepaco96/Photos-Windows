@@ -113,6 +113,25 @@ public sealed partial class EndToEndTests
             App.Find("PlacesTile_" + n, TimeSpan.FromSeconds(10));
         }
 
+        // The zoom at once, while the map is still moving to centre the place it has opened: that movement undid the zoom.
+        for (var i = 0; i < 6; i++)
+        {
+            App.Click("Places_CloseTray");
+            App.Click("Places_FitAll");
+            Thread.Sleep(700);
+            App.Invoke(Clusters().OrderByDescending(c => ItemsIn(c.Properties.Name.ValueOrDefault ?? "")).First());
+            AutomationElement? zoom = null;
+            var opened = Stopwatch.StartNew();
+            while (zoom is null && opened.Elapsed.TotalSeconds < 10) zoom = App.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("Places_ZoomToSelection"));
+            App.Invoke(zoom ?? throw new InvalidOperationException("The tray did not open."));
+            qa.Evidence.Log($"zoom {opened.ElapsedMilliseconds} ms after opening the place");
+            Thread.Sleep(900);
+            if (!Clusters().Any(c => (c.Properties.Name.ValueOrDefault ?? "").Contains("9.14° W", StringComparison.Ordinal))) throw new InvalidOperationException("The zoom to the area was undone.");
+        }
+
+        App.Invoke(ClusterNamed("9.14° W"));
+        App.WaitUntil(() => ItemsIn(App.TextOf("Places_TrayCount")) == 3, "the tray to list the 3 Lisbon photos again");
+
         // The tray narrows the map: the selected area must stay inside it (recentred if needed).
         Thread.Sleep(600);
         var mapRect = App.Find("Places_Map").BoundingRectangle;

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Windows.ApplicationModel.Resources;
 
@@ -18,7 +19,12 @@ public static class Loc
         }
     });
 
-    public static string Get(string key)
+    /// <summary>Those already asked for: the language is that of the start, and each tile of the grid asks for its own again.</summary>
+    private static readonly ConcurrentDictionary<string, string> Known = new(StringComparer.Ordinal);
+
+    public static string Get(string key) => Known.GetOrAdd(key, static k => Find(k));
+
+    private static string Find(string key)
     {
         try
         {
@@ -33,4 +39,7 @@ public static class Loc
 
     public static string Format(string key, params object?[] args) =>
         string.Format(CultureInfo.CurrentCulture, Get(key), args);
+
+    /// <summary>A text that says how many: <paramref name="key"/>_One for 1, <paramref name="key"/>_Many otherwise.</summary>
+    public static string Count(string key, int count) => Format(count == 1 ? key + "_One" : key + "_Many", count);
 }

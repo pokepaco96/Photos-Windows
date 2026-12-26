@@ -11,7 +11,8 @@ En desarrollo activo; **no es una versión lista para publicar**.
 - **Núcleo** (biblioteca, importación, catálogo, búsqueda, edición, exportación, copias, verificación): implementado y con pruebas automáticas en Linux y Windows.
 - **Personas, Lugares y Recuerdos**: implementados e integrados; todos locales.
 - **Aplicación WinUI 3**: se compila y publica en CI (`windows-latest`), y una suite de UI Automation la usa a través de su interfaz en un escritorio de Windows Server 2025. Cifras de cada ejecución en [`docs/QA_AUTOMATION.md`](docs/QA_AUTOMATION.md).
-- **Pendiente**: prueba manual en Windows 11 con archivos reales, Narrador, DPI 150/200 % y contraste alto ([`docs/QA_CHECKLIST.md`](docs/QA_CHECKLIST.md)); rendimiento medido en Windows con bibliotecas grandes; instalador y firma.
+- **Pendiente**: prueba manual en Windows 11 con archivos reales, Narrador, DPI 150/200 % y contraste alto ([`docs/QA_CHECKLIST.md`](docs/QA_CHECKLIST.md)); instalador y firma.
+- **Rendimiento**: medido en Windows 11 con bibliotecas sintéticas de 4.000, 50.000 y 100.000 fotos ([`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)).
 
 Detalle en [`docs/PROGRESS.md`](docs/PROGRESS.md) y [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -39,8 +40,9 @@ La versión no está firmada: Windows SmartScreen puede pedir confirmación.
 
 ### Guía rápida
 - **Importar**: botón «Importar…» de la barra lateral, `Ctrl+Mayús+I`, o arrastra carpetas/fotos a la ventana. Elige «Añadir sin mover» o «Copiar a la biblioteca». El progreso aparece arriba y se puede cancelar; una importación interrumpida se reanuda desde «Importaciones».
-- **Ver**: la Fototeca agrupa por días, meses o años. Doble clic abre el visor (zoom, pantalla completa, información, comparar con el original).
-- **Organizar**: selecciona y usa la barra de comandos o el clic derecho: favoritos, álbumes, palabras clave, ocultar, eliminar. «Mis álbumes» permite carpetas y álbumes inteligentes por reglas.
+- **Ver**: la Fototeca agrupa por días, meses o años. Doble clic o Intro abre el visor (zoom, `Z` para ver al 100 %, pantalla completa, información, comparar con el original).
+- **Seleccionar**: arrastra un rectángulo con el ratón, pulsa la cabecera de un día para seleccionarlo entero, o usa Ctrl y Mayús.
+- **Organizar**: selecciona y usa la barra de comandos o el clic derecho: favoritos, álbumes, palabras clave, corregir la fecha, ocultar, eliminar. `Ctrl+Z` deshace. «Mis álbumes» permite carpetas y álbumes inteligentes por reglas.
 - **Buscar**: escribe palabras, un año (`2023`), un mes (`2023-07`), un día (`2023-07-14`) o un tipo (`vídeos`, `favoritos`).
 - **Editar**: «Editar» en el visor. Estilos, recorte, enderezar, giro, luz, color y efectos con deshacer. El original nunca se toca.
 - **Exportar**: original exacto o copia editada (JPEG/PNG/WebP), con o sin metadatos; la ubicación GPS solo si lo activas.

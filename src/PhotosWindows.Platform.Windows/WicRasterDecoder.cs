@@ -43,7 +43,7 @@ public sealed class WicRasterDecoder : IRasterDecoder
             var height = decoder.PixelHeight;
             if ((long)width * height > DecodeLimits.MaxPixels || width == 0 || height == 0)
             {
-                throw new MediaDecodeException("The image dimensions exceed the safety limit.");
+                throw new MediaDecodeException("The image dimensions exceed the safety limit.").Because(UserError.PictureTooLarge);
             }
 
             // Small targets (grid tiles, hashes): an embedded HEIF thumbnail avoids decoding the whole HEVC image.
@@ -53,7 +53,7 @@ public sealed class WicRasterDecoder : IRasterDecoder
             if (family == FormatFamily.Heif && minLongSide is { } small && small > 0 && small <= EmbeddedThumbnailMaxTarget
                 && HeifThumbnailProbe.HasThumbnail(Path.GetFullPath(path)) != false)
             {
-                var embedded = await TryEmbeddedThumbnailAsync(decoder, small, cancellationToken).ConfigureAwait(false);
+                var embedded = await TryEmbeddedThumbnailAsync(decoder, HeifThumbnailProbe.ReadColorProfile(Path.GetFullPath(path)), small, cancellationToken).ConfigureAwait(false);
                 if (embedded is not null) return embedded;
             }
 
@@ -89,13 +89,51 @@ public sealed class WicRasterDecoder : IRasterDecoder
             var orientation = await ReadOrientationAsync(decoder).ConfigureAwait(false);
             return new RasterImage(outWidth, outHeight, bytes, orientation);
         }
-        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException or InvalidCastException)
+        catch (Exception ex) when (ex is not (OperationCanceledException or MediaDecodeException))
         {
             _logger.LogDebug(ex, "WIC could not decode {File}", Path.GetFileName(path));
-            // MF_E_TOPO_CODEC_NOT_FOUND: the HEIF container is readable but no HEVC decoder is installed (measured on a
-            // Windows runner with HEIF Image Extension 1.2.65.0 and no HEVC Video Extensions).
-            if (family == FormatFamily.Heif && ex.HResult == unchecked((int)0xC00D5212)) throw new MediaDecodeException(HevcMissingMessage, ex);
-            throw new MediaDecodeException(MissingCodecMessage(family), ex);
+            throw Failure(ex, family);
+        }
+    }
+
+    public async Task<(int Width, int Height, int Orientation)?> ReadLayoutAsync(string path, FormatFamily family, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask(cancellationToken).ConfigureAwait(false);
+            using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read).AsTask(cancellationToken).ConfigureAwait(false);
+            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+            if ((long)decoder.PixelWidth * decoder.PixelHeight is <= 0 or > DecodeLimits.MaxPixels) return null;
+            return ((int)decoder.PixelWidth, (int)decoder.PixelHeight, await ReadOrientationAsync(decoder).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or MediaDecodeException))
+        {
+            throw Failure(ex, family);
+        }
+    }
+
+    public async Task<RasterImage?> TryDecodeAreaAsync(string path, FormatFamily family, PixelArea area, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask(cancellationToken).ConfigureAwait(false);
+            using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read).AsTask(cancellationToken).ConfigureAwait(false);
+            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+            var transform = new BitmapTransform { Bounds = new BitmapBounds { X = (uint)area.X, Y = (uint)area.Y, Width = (uint)area.Width, Height = (uint)area.Height } };
+            // Same rules as a full decode: limited in the whole process, and never abandoned once started.
+            using var slot = family is FormatFamily.Heif or FormatFamily.Avif
+                ? await HeavyDecodeGate.Shared.AcquireAsync(cancellationToken).ConfigureAwait(false)
+                : null;
+            cancellationToken.ThrowIfCancellationRequested();
+            using var activity = slot is not null ? DecodeActivity.Begin(DecodeKind.HeifFull) : null;
+            var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, transform,
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb).AsTask().ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new RasterImage(area.Width, area.Height, pixels.DetachPixelData(), await ReadOrientationAsync(decoder).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or MediaDecodeException))
+        {
+            throw Failure(ex, family);
         }
     }
 
@@ -110,7 +148,8 @@ public sealed class WicRasterDecoder : IRasterDecoder
             var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask().ConfigureAwait(false);
             using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read).AsTask().ConfigureAwait(false);
             var decoder = await BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false);
-            return await TryEmbeddedThumbnailCoreAsync(decoder, minLongSide, cancellationToken).ConfigureAwait(false);
+            var profile = family == FormatFamily.Heif ? HeifThumbnailProbe.ReadColorProfile(Path.GetFullPath(path)) : null;
+            return await TryEmbeddedThumbnailCoreAsync(decoder, profile, minLongSide, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -132,13 +171,13 @@ public sealed class WicRasterDecoder : IRasterDecoder
     /// Returns the image's embedded thumbnail when it is big enough for <paramref name="target"/> and has the same
     /// proportions as the image (so it is not a crop); null otherwise (the caller decodes the full image).
     /// </summary>
-    private async Task<RasterImage?> TryEmbeddedThumbnailAsync(BitmapDecoder decoder, int target, CancellationToken cancellationToken)
+    private async Task<RasterImage?> TryEmbeddedThumbnailAsync(BitmapDecoder decoder, ColorProfile? profile, int target, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await TryEmbeddedThumbnailCoreAsync(decoder, target, cancellationToken).ConfigureAwait(false);
+        return await TryEmbeddedThumbnailCoreAsync(decoder, profile, target, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<RasterImage?> TryEmbeddedThumbnailCoreAsync(BitmapDecoder decoder, int target, CancellationToken cancellationToken)
+    private async Task<RasterImage?> TryEmbeddedThumbnailCoreAsync(BitmapDecoder decoder, ColorProfile? profile, int target, CancellationToken cancellationToken)
     {
         try
         {
@@ -158,7 +197,7 @@ public sealed class WicRasterDecoder : IRasterDecoder
             var pixels = await thumb.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
                 ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
             var orientation = await ReadOrientationAsync(decoder).ConfigureAwait(false);
-            return new RasterImage((int)tw, (int)th, pixels.DetachPixelData(), orientation);
+            return new RasterImage((int)tw, (int)th, pixels.DetachPixelData(), orientation) { Profile = profile };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -179,17 +218,30 @@ public sealed class WicRasterDecoder : IRasterDecoder
                 return o;
             }
         }
-        catch (COMException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Some codecs do not expose metadata queries; treat as upright.
-        }
-        catch (NotSupportedException)
-        {
-            // Same as above.
+            // Some codecs do not expose metadata queries (COMException, NotSupportedException, NotImplementedException):
+            // the photo is shown as it is stored.
         }
 
         return 1;
     }
+
+    /// <summary>
+    /// The codecs of Windows fail with anything (COMException, NotImplementedException for some screenshots, IOException when a
+    /// disk is unplugged): whatever it was is a photo that could not be decoded, with its reason.
+    /// </summary>
+    internal static MediaDecodeException Failure(Exception ex, FormatFamily family) => ex switch
+    {
+        // MF_E_TOPO_CODEC_NOT_FOUND: the HEIF container is readable but no HEVC decoder is installed (measured on a
+        // Windows runner with HEIF Image Extension 1.2.65.0 and no HEVC Video Extensions).
+        _ when family == FormatFamily.Heif && ex.HResult == unchecked((int)0xC00D5212) => new MediaDecodeException(HevcMissingMessage, ex).Because(UserError.PictureNoHevcDecoder),
+        OutOfMemoryException => new MediaDecodeException("There is not enough memory for the picture.", ex).Because(UserError.PictureNoMemory),
+        // The disk, not the picture: a missing decoder was blamed for a USB disk that had been unplugged.
+        IOException or UnauthorizedAccessException => new MediaDecodeException("The file could not be read.", ex),
+        _ when UserErrors.Of(ex) is { } known => new MediaDecodeException("The file could not be read.", ex).Because(known),
+        _ => new MediaDecodeException(MissingCodecMessage(family), ex).Because(family is FormatFamily.Heif or FormatFamily.Avif or FormatFamily.Raw ? UserError.PictureNoDecoder : UserError.PictureDamaged),
+    };
 
     internal const string HevcMissingMessage = "This HEIC photo uses HEVC compression and Windows has no HEVC decoder. Install \"HEVC Video Extensions\" (or \"HEVC Video Extensions from Device Manufacturer\") from Microsoft Store, together with \"HEIF Image Extensions\".";
 

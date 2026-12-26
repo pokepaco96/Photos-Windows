@@ -25,6 +25,17 @@ public sealed class FakeClock : IClock
     public TimeZoneInfo LocalZone { get; } = TimeZoneInfo.CreateCustomTimeZone("test+1", TimeSpan.FromHours(1), "test+1", "test+1");
 }
 
+/// <summary>
+/// Deletes for real. The app's own deleter sends files to the user's Recycle Bin, which filled up with test photos; that
+/// one is exercised by the UI suite (permanent deletion, S23).
+/// </summary>
+public sealed class DirectDeleter : IFileDeleter
+{
+    public bool IsRecoverable => false;
+
+    public void Delete(string path) => File.Delete(path);
+}
+
 /// <summary>A complete, isolated application stack (real SQLite, real files) in a temporary folder.</summary>
 public sealed class TestHost : IAsyncDisposable
 {
@@ -41,6 +52,7 @@ public sealed class TestHost : IAsyncDisposable
         services.AddPhotosWindowsCore(new DefaultAppPaths(Path.Combine(Root, "appdata")));
         services.AddSingleton<IClock>(Clock);
         services.AddPhotosWindowsImaging();
+        services.AddSingleton<IFileDeleter, DirectDeleter>();
         configure?.Invoke(services);
         _provider = services.BuildServiceProvider();
     }

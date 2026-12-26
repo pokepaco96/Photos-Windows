@@ -10,6 +10,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton<IRasterDecoder, WicRasterDecoder>();
         services.AddSingleton<IVideoFrameExtractor, WindowsVideoFrameExtractor>();
+        services.AddSingleton<IPcActivity, WindowsPcActivity>();
         // Replaces the no-op provider of the core unless a (QA) provider was registered before.
         services.Replace(ServiceDescriptor.Singleton<PhotosWindows.Application.Devices.IPortableMediaDeviceProvider, WinRtPortableDeviceProvider>());
         return services;

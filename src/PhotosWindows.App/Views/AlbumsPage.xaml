@@ -25,25 +25,25 @@
             <AppBarButton x:Uid="Albums_NewFolderButton" AutomationProperties.AutomationId="Albums_NewFolderButton" Label="New folder" Icon="NewFolder" Command="{x:Bind ViewModel.NewFolderCommand}" />
         </CommandBar>
 
-        <GridView x:Name="Cards" AutomationProperties.AutomationId="AlbumsGrid" ContainerContentChanging="OnCardContainerChanging" Grid.Row="2" ItemsSource="{x:Bind ViewModel.Items}" IsItemClickEnabled="True" SelectionMode="None" ItemClick="OnItemClick" AutomationProperties.Name="Albums">
+        <GridView x:Name="Cards" AutomationProperties.AutomationId="AlbumsGrid" ContainerContentChanging="OnCardContainerChanging" Grid.Row="2" ItemsSource="{x:Bind ViewModel.Items}" IsItemClickEnabled="True" SelectionMode="None" ItemClick="OnItemClick" x:Uid="Albums_Grid" AutomationProperties.Name="Albums">
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="vm:AlbumCardViewModel">
                     <StackPanel Width="190" Spacing="6" AutomationProperties.Name="{x:Bind Name}">
                         <StackPanel.ContextFlyout>
                             <MenuFlyout>
                                 <MenuFlyoutItem x:Uid="Common_RenameMenu" AutomationProperties.AutomationId="Common_RenameMenu" Text="Rename…" Click="OnRename" Tag="{x:Bind}" />
-                                <MenuFlyoutItem x:Uid="Albums_EditRules" AutomationProperties.AutomationId="Albums_EditRules" Text="Edit rules…" Click="OnEditRules" Tag="{x:Bind}" />
+                                <MenuFlyoutItem x:Uid="Albums_EditRules" AutomationProperties.AutomationId="Albums_EditRules" Text="Edit rules…" Click="OnEditRules" Tag="{x:Bind}" Visibility="{x:Bind conv:Bind.Visible(IsSmart)}" />
                                 <MenuFlyoutItem x:Uid="Albums_MoveMenu" AutomationProperties.AutomationId="Albums_MoveMenu" Text="Move to folder…" Click="OnMove" Tag="{x:Bind}" />
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutItem x:Uid="Common_DeleteMenu" AutomationProperties.AutomationId="Common_DeleteMenu" Text="Delete" Click="OnDelete" Tag="{x:Bind}" />
                             </MenuFlyout>
                         </StackPanel.ContextFlyout>
                         <Grid Height="190" CornerRadius="8" Background="{ThemeResource TilePlaceholderBrush}">
-                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="40" Opacity="0.5" Visibility="{x:Bind conv:Bind.Collapsed(HasCover), Mode=OneWay}" />
-                            <Image Source="{x:Bind Cover, Mode=OneWay}" Stretch="UniformToFill" />
+                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="40" Opacity="0.5" Visibility="{x:Bind conv:Bind.Collapsed(Cover.IsLoaded), Mode=OneWay}" />
+                            <Image Source="{x:Bind Cover.Source, Mode=OneWay}" Stretch="UniformToFill" />
                         </Grid>
                         <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" />
+                        <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" />
                     </StackPanel>
                 </DataTemplate>
             </GridView.ItemTemplate>

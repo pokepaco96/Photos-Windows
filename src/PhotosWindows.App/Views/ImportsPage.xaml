@@ -10,12 +10,12 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="380" />
-            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="2*" MaxWidth="380" />
+            <ColumnDefinition Width="3*" />
         </Grid.ColumnDefinitions>
         <TextBlock x:Uid="Imports_Title" AutomationProperties.AutomationId="Imports_Title" Text="Imports" Style="{StaticResource PageTitleStyle}" Grid.ColumnSpan="2" />
 
-        <ListView Grid.Row="1" AutomationProperties.AutomationId="Imports_Jobs" ItemsSource="{x:Bind ViewModel.Jobs}" SelectedItem="{x:Bind ViewModel.SelectedJobItem, Mode=TwoWay}" SelectionMode="Single" AutomationProperties.Name="Import history">
+        <ListView Grid.Row="1" AutomationProperties.AutomationId="Imports_Jobs" ItemsSource="{x:Bind ViewModel.Jobs}" SelectedItem="{x:Bind ViewModel.SelectedJobItem, Mode=TwoWay}" SelectionMode="Single" x:Uid="Imports_History" AutomationProperties.Name="Import history">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:ImportJobRow">
                     <StackPanel Padding="0,8" Spacing="2">
@@ -35,7 +35,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <ToggleSwitch x:Uid="Imports_ProblemsOnly" AutomationProperties.AutomationId="Imports_ProblemsOnly" Header="Show only problems" IsOn="{x:Bind ViewModel.ProblemsOnly, Mode=TwoWay}" />
-            <ListView Grid.Row="1" AutomationProperties.AutomationId="Imports_Items" ItemsSource="{x:Bind ViewModel.Items}" SelectionMode="None" AutomationProperties.Name="Import report">
+            <ListView Grid.Row="1" AutomationProperties.AutomationId="Imports_Items" ItemsSource="{x:Bind ViewModel.Items}" SelectionMode="None" x:Uid="Imports_Report" AutomationProperties.Name="Import report">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:ImportItemRow">
                         <StackPanel Padding="0,6" Spacing="2">

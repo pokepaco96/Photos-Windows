@@ -6,7 +6,7 @@ Pruebas end-to-end que **usan la aplicación real** (`PhotosWindows.exe`) a trav
 
 | Pieza | Dónde | Qué hace |
 |---|---|---|
-| Proyecto de pruebas | `tests/PhotosWindows.UIAutomation.Tests` | xUnit + [FlaUI](https://github.com/FlaUI/FlaUI) 5.0 (UIA3, licencia MIT). 65 escenarios ordenados: 28 generales (`EndToEndScenarios.cs`, el 28 —SHA-256 y cierre— siempre el último), 9 de Personas (`PeopleScenarios.cs`, S29–S37), 10 de Lugares (`PlacesScenarios.cs`, S40–S49), 7 de Recuerdos (`MemoriesScenarios.cs`, S50–S56), 6 de Copia de seguridad de originales (`BackupScenarios.cs`, S60–S65) y 5 de Dispositivos (`DevicesScenarios.cs`, S70–S74, con un dispositivo simulado sobre una carpeta: no es un iPhone real). |
+| Proyecto de pruebas | `tests/PhotosWindows.UIAutomation.Tests` | xUnit + [FlaUI](https://github.com/FlaUI/FlaUI) 5.0 (UIA3, licencia MIT). 88 escenarios, en `EndToEndTests.cs` y los archivos `*Scenarios.cs`: 28 generales (S01–S28; el 28, SHA-256 y cierre, siempre el último), 9 de Personas (S29–S37), 10 de Lugares (S40–S49), 7 de Recuerdos (S50–S56), 6 de Copia de seguridad de originales (S60–S65), 8 de Dispositivos (S70–S76 y S96, con una carpeta que hace de dispositivo: no es un iPhone real), 1 de progreso de miniaturas (S80), 4 de selección y de volver al mismo sitio (S81–S84), 1 de reglas de álbum inteligente (S85), 5 de uso diario —deshacer, días enteros, ajustes recordados, teclado— (S86–S90) y 5 de organizar —fechas, palabras clave, tarjetas y sugerencias, ediciones anteriores, ir a una fecha— (S91–S95) y 4 de accesibilidad —recorrer todo con el teclado, lo que oye un lector de pantalla, el visor y el editor sin ratón, flechas y formas— (S97–S100). |
 | Sesión de app | `AppSession.cs` | Lanza el ejecutable con un perfil aislado, espera la ventana, busca controles por `AutomationId`/nombre en todas las ventanas del proceso (ventana principal, menús emergentes, diálogos), hace clics/teclado/texto, maneja el selector de carpetas de Windows, detecta cierres inesperados y el diálogo de error de la app, hace capturas y vuelca el árbol de accesibilidad. |
 | Dataset | `QaDataset.cs` | Genera datos sintéticos reproducibles (semillas fijas) y un manifiesto SHA-256. |
 | Evidencias | `Evidence.cs` | `screenshots/`, `trees/`, `logs/` (log de la ejecución + logs de la app), `results.json`, `report.md`. |
@@ -16,6 +16,7 @@ Pruebas end-to-end que **usan la aplicación real** (`PhotosWindows.exe`) a trav
 Todos los controles interactivos tienen `AutomationProperties.AutomationId` (igual a su `x:Uid`), y cada miniatura expone `Tile_<nombre de archivo>` y un nombre accesible («Foto, fecha, archivo, favorita…»). Esto sirve también a lectores de pantalla; no es lógica de pruebas.
 
 ### Aislamiento y seguridad de datos
+- Las capturas son solo de la ventana de la app. Hasta diciembre de 2026 eran de toda la pantalla y recogían lo que hubiera abierto en el escritorio: no compartas evidencias anteriores sin revisarlas.
 - Todo ocurre en una carpeta de trabajo nueva (`PW_QA_WORK`, por defecto `%TEMP%\pwqa-<fecha>`); el fixture se niega a usar una carpeta no vacía.
 - La app se lanza con `PHOTOSWINDOWS_DATA_DIR=<trabajo>\profile`: ajustes, bibliotecas recientes y logs del usuario real no se tocan.
 - Bibliotecas, exportaciones y copias se crean dentro de la carpeta de trabajo; `QaFixture.Inside()` rechaza cualquier ruta fuera de ella.
@@ -36,6 +37,9 @@ HEIC y RAW reales no se generan: no hay codificador libre fiable en el runner y 
 - Cada escenario se registra como **passed**, **failed** o **blocked**. *Blocked* = no se ejecutó porque falló un requisito previo; también hace fallar el test (nunca cuenta como superado).
 - En cada fallo: captura de pantalla, árbol UIA (`AutomationId | Name | ControlType | rect`), log y excepción.
 
+### Selección y posición (`SelectionScenarios.cs`)
+S81 arrastra un rectángulo con movimientos reales del ratón y comprueba cada miniatura visible contra él (también tras el desplazamiento automático), más Ctrl, Mayús y Esc. S82 comprueba que marcar favoritas no mueve la cuadrícula ni pierde la selección. S83, que el visor vuelve a la foto editada. S97 recorre cada página con el tabulador, comprueba que se llega a todos los controles y que todos tienen nombre, y borra fotos y álbumes sin ratón: el foco pasa a lo siguiente. S98 escucha los avisos para lectores de pantalla. S99 gira, recorta, endereza, compara y guarda una foto solo con el teclado, y mide en la pantalla que la imagen cambia. S100 comprueba que las flechas cambian la valoración y no la foto, que el editor se abre con el foco en la foto, que un recorte de forma fija la conserva en los bordes y que una zona del mapa conserva el foco. S89 comprueba también que la ventana no se puede hacer más pequeña de lo que se puede leer, y que así se siguen viendo las fotos y Ctrl+F lleva a la búsqueda, y S95, que las cabeceras dicen su día al lector de pantalla después de desplazarse. `Mouse.MoveTo` de FlaUI no sirve para arrastrar: solo coloca el cursor, y WinUI no recibe movimientos con el botón pulsado.
+
 ## Ejecutar
 
 ### En GitHub Actions
@@ -53,7 +57,10 @@ winget install Gyan.FFmpeg   # opcional, para el vídeo de prueba
 dotnet test tests/PhotosWindows.UIAutomation.Tests -c Release --logger "console;verbosity=normal"
 # Evidencias: artifacts/qa/<fecha>/report.md
 ```
-No uses el ratón ni el teclado durante la ejecución (≈5-10 min): las pruebas mueven el ratón y escriben.
+No uses el ratón ni el teclado durante la ejecución: las pruebas mueven el ratón y escriben.
+
+- `--filter "FullyQualifiedName~S01_|FullyQualifiedName~S81_"` ejecuta solo esos escenarios; los que dependen de otro que no se ha ejecutado quedan bloqueados.
+- `PW_QA_NO_DOWNLOADS=1` no descarga nada: los escenarios de Personas (S29–S37), que necesitan los modelos y los retratos, quedan bloqueados.
 
 ### Runner self-hosted dedicado (recomendado para ejecuciones periódicas)
 1. Windows 11 (VM o equipo dedicado), usuario local sin privilegios de administrador, p. ej. `qa-runner`.

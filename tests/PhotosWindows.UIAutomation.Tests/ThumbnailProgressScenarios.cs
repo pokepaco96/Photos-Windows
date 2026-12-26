@@ -15,6 +15,14 @@ public sealed partial class EndToEndTests
     public void S80_Thumbnail_progress_shows_counts_and_disappears_when_done() => Run(80, "Thumbnails: a 120-video import shows the progress bar with counts and an accessible name, then hides it when done", ["library"], null, () =>
     {
         if (!qa.Dataset.HasBulk) throw new StepBlockedException("the bulk video clips could not be made (ffmpeg not available)");
+        // One at a time, as the user can choose in Settings: with nobody using the PC the 120 thumbnails take about a second,
+        // and the bar was already gone when the test looked for it (2026-12-25).
+        OpenSettings();
+        App.SelectComboIndex("Settings_BackgroundWork", 2);
+        qa.CloseApp();
+        qa.Launch();
+        App.Find("AssetsGrid", TimeSpan.FromSeconds(40));
+        WaitLibraryIdle();
         Assert.False(App.Exists("ThumbsProgressBar"), "the thumbnail progress bar is shown before there is work");
         ImportFolder(qa.Inside(qa.Dataset.BulkFolder), copy: false);
 
@@ -56,5 +64,7 @@ public sealed partial class EndToEndTests
         App.WaitUntil(() => !App.Exists("ThumbsProgressBar"), "the thumbnail progress bar to hide when the pass ends", TimeSpan.FromMinutes(8));
         App.Screenshot("80_thumbs_done");
         DismissActivity();
+        OpenSettings();
+        App.SelectComboIndex("Settings_BackgroundWork", 0);
     });
 }

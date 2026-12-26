@@ -29,7 +29,11 @@ public sealed partial class SearchService
         ["favourites"] = q => q with { Favorite = true },
         ["favorito"] = q => q with { Favorite = true },
         ["favoritos"] = q => q with { Favorite = true },
+        ["favorita"] = q => q with { Favorite = true },
+        ["favoritas"] = q => q with { Favorite = true },
         ["edited"] = q => q with { Edited = true },
+        ["editada"] = q => q with { Edited = true },
+        ["editado"] = q => q with { Edited = true },
         ["editadas"] = q => q with { Edited = true },
         ["editados"] = q => q with { Edited = true },
     };

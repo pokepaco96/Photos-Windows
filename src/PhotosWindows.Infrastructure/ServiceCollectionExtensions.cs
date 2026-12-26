@@ -31,6 +31,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISettingsStore, JsonSettingsStore>();
         services.AddSingleton<IFileDeleter, FileDeleter>();
 
+        services.AddSingleton<CatalogActivity>();
         services.AddSingleton<SqliteDb>();
         services.AddSingleton<ICatalogStore, SqliteCatalogStore>();
         services.AddSingleton<IAssetRepository, AssetRepository>();
@@ -45,9 +46,13 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<LibraryManager>();
         services.AddSingleton<ImportService>();
+        services.AddSingleton<IThumbnailStore, SqliteThumbnailStore>();
         services.AddSingleton<ThumbnailService>();
+        services.AddSingleton<UndoHistory>();
         services.AddSingleton<OrganizationService>();
         services.AddSingleton<SearchService>();
+        services.AddSingleton<SearchSuggestions>();
+        services.AddSingleton<RecentGrids>();
         services.AddSingleton<PhotosWindows.Application.Places.PlacesService>();
         services.AddSingleton<EditingService>();
         services.AddSingleton<ExportService>();

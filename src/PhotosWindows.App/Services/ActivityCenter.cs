@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml.Controls;
+using PhotosWindows.Application.Common;
 
 namespace PhotosWindows.App.Services;
 
@@ -22,7 +23,7 @@ public sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
 /// Shows one long-running operation (import, export, backup, verification) in the shell's status bar with real
 /// progress and a Cancel button. Operations run off the UI thread; progress is marshalled back.
 /// </summary>
-public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> logger) : ObservableObject
+public sealed partial class ActivityCenter(UiThread ui, Announcer announcer, DialogService dialogs, ILogger<ActivityCenter> logger) : ObservableObject
 {
     private CancellationTokenSource? _cts;
     private Action? _action;
@@ -40,65 +41,53 @@ public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> 
 
     public event EventHandler? Completed;
 
-    /// <summary>Runs <paramref name="work"/> unless another activity is running. Returns false if it could not start.</summary>
+    /// <summary>
+    /// Runs <paramref name="work"/> unless another activity is running: then it says which one and returns false. Exporting or
+    /// checking the library during an import did nothing, without a word.
+    /// </summary>
     public async Task<bool> RunAsync(string title, Func<IProgress<ActivityProgress>, CancellationToken, Task<ActivityOutcome>> work)
     {
-        if (IsBusy) return false;
+        if (IsBusy)
+        {
+            await dialogs.ShowMessageAsync(Loc.Get("Settings_SwitchBusyTitle"), Loc.Format("Activity_Busy", Title));
+            return false;
+        }
+
         _cts = new CancellationTokenSource();
         IsBusy = true;
-        IsOpen = true;
         Title = title;
         Message = Loc.Get("Activity_Starting");
         IsIndeterminate = true;
         Percent = 0;
         Severity = InfoBarSeverity.Informational;
         HasAction = false;
+        IsOpen = true; // last: a screen reader reads the bar when it opens, and that was the result of the previous task
         var run = ++_run;
-        // Coalesced: workers only store the latest report; at most one dispatch to the UI thread is pending at a time,
-        // so a burst of reports can never queue thousands of callbacks behind user input.
-        ActivityProgress? latest = null;
-        var gate = new Lock();
-        var pending = false;
-        var progress = new InlineProgress<ActivityProgress>(p =>
+        var progress = new LatestProgress<ActivityProgress>(ui.Post, p =>
         {
-            lock (gate)
-            {
-                latest = p;
-                if (pending) return;
-                pending = true;
-            }
-
-            ui.Post(() =>
-            {
-                ActivityProgress? value;
-                lock (gate)
-                {
-                    value = latest;
-                    pending = false;
-                }
-
-                // A report can be delivered after the run finished; it must not overwrite the outcome (UI run #10).
-                if (value is not { } v || run != _run || !IsBusy) return;
-                Message = v.Message;
-                IsIndeterminate = v.Fraction is null;
-                Percent = (v.Fraction ?? 0) * 100;
-            });
+            // A report can be delivered after the run finished; it must not overwrite the outcome (UI run #10).
+            if (run != _run || !IsBusy) return;
+            Message = p.Message;
+            IsIndeterminate = p.Fraction is null;
+            Percent = (p.Fraction ?? 0) * 100;
         });
 
         ActivityOutcome outcome;
+        var token = _cts.Token;
         try
         {
-            var token = _cts.Token;
             outcome = await Task.Run(() => work(progress, token), token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             outcome = new ActivityOutcome(Loc.Get("Activity_Cancelled"), InfoBarSeverity.Warning);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Data.Common.DbException)
+        catch (Exception ex)
         {
+            // Whatever it is. With one that was not on a list (no network while downloading the models) the bar stayed busy, and
+            // nothing could be imported, exported or checked until the app was started again.
             logger.LogWarning(ex, "Activity {Title} failed", title);
-            outcome = new ActivityOutcome(Loc.Format("Activity_Failed", ex.Message), InfoBarSeverity.Error);
+            outcome = new ActivityOutcome(Loc.Format("Activity_Failed", ErrorText.For(ex)), InfoBarSeverity.Error);
         }
         finally
         {
@@ -116,6 +105,7 @@ public sealed partial class ActivityCenter(UiThread ui, ILogger<ActivityCenter> 
             _action = outcome.Action;
             ActionText = outcome.ActionText;
             HasAction = outcome.Action is not null;
+            announcer.Say($"{title}: {outcome.Message}", "activity", outcome.Severity == InfoBarSeverity.Error); // the bar only speaks when it opens
             Completed?.Invoke(this, EventArgs.Empty);
         });
         return true;

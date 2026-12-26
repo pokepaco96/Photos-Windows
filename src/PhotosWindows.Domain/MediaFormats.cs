@@ -79,7 +79,7 @@ public static class MediaFormats
 
         if (h.Length >= 4 && h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3) return FormatFamily.Video; // Matroska/WebM
         if (h.Length >= 16 && h[0] == 0x30 && h[1] == 0x26 && h[2] == 0xB2 && h[3] == 0x75) return FormatFamily.Video; // ASF/WMV
-        if (h.Length >= 5 && h[4] == 0x47 && (extensionHint is ".mts" or ".m2ts")) return FormatFamily.Video; // MPEG-TS with 4-byte timecode
+        if (h.Length >= 5 && (h[4] == 0x47 || h[0] == 0x47) && IsTransportStream(extensionHint)) return FormatFamily.Video; // MPEG-TS, with or without a 4-byte timecode
 
         if (h.Length >= 12 && h[4] == 'f' && h[5] == 't' && h[6] == 'y' && h[7] == 'p')
         {
@@ -111,6 +111,7 @@ public static class MediaFormats
         if (h.Length >= 16 && h[0] == 'F' && h[1] == 'U' && h[2] == 'J' && h[3] == 'I') return FormatFamily.Raw; // RAF
         if (h.Length >= 4 && h[0] == 'F' && h[1] == 'O' && h[2] == 'V' && h[3] == 'b') return FormatFamily.Raw; // X3F
 
+        if (h is [0xEF, 0xBB, 0xBF, ..]) h = h[3..]; // byte order mark
         var text = h.Length > 0 ? System.Text.Encoding.ASCII.GetString(h).TrimStart('﻿', ' ', '\r', '\n', '\t') : string.Empty;
         if (text.StartsWith("<?xpacket", StringComparison.Ordinal) || text.StartsWith("<x:xmpmeta", StringComparison.Ordinal) || text.StartsWith("<?xml", StringComparison.Ordinal))
         {
@@ -119,6 +120,9 @@ public static class MediaFormats
 
         return FormatFamily.Unknown;
     }
+
+    private static bool IsTransportStream(string? extension) =>
+        ".mts".Equals(extension, StringComparison.OrdinalIgnoreCase) || ".m2ts".Equals(extension, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when the sniffed container is plausible for the extension (guards against renamed files).</summary>
     public static bool SignatureMatchesExtension(FormatFamily sniffed, string path)

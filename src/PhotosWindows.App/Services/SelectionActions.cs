@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Export;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Domain;
@@ -49,9 +50,6 @@ public sealed class SelectionActions(
         }
 
         Refresh(plan);
-        includeReferenced.Checked += async (_, _) => { plan = await organization.PlanPermanentDeletionAsync(ids, true, CancellationToken.None); Refresh(plan); };
-        includeReferenced.Unchecked += async (_, _) => { plan = await organization.PlanPermanentDeletionAsync(ids, false, CancellationToken.None); Refresh(plan); };
-
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(includeReferenced, "Delete_IncludeReferenced");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(summary, "Delete_Summary");
         var panel = new StackPanel { Spacing = 10, MaxWidth = 520 };
@@ -66,11 +64,28 @@ public sealed class SelectionActions(
             CloseButtonText = Loc.Get("Common_Cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
+
+        // What is confirmed is what is on screen: until the new list is ready there is nothing to confirm. Pressing Delete
+        // right after unticking the box still deleted the originals outside the library.
+        var asked = 0;
+        async Task PlanAgainAsync()
+        {
+            var mine = ++asked;
+            dialog.IsPrimaryButtonEnabled = false;
+            var next = await organization.PlanPermanentDeletionAsync(ids, includeReferenced.IsChecked == true, CancellationToken.None);
+            if (mine != asked) return;
+            plan = next;
+            Refresh(plan);
+            dialog.IsPrimaryButtonEnabled = true;
+        }
+
+        includeReferenced.Checked += (_, _) => PlanAgainAsync().OrTellUser();
+        includeReferenced.Unchecked += (_, _) => PlanAgainAsync().OrTellUser();
         if (await dialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return false;
         var result = await organization.DeletePermanentlyAsync(plan, CancellationToken.None);
         if (result.Errors.Count > 0)
         {
-            await dialogs.ShowMessageAsync(Loc.Get("Delete_Title"), Loc.Format("Delete_Errors", result.Errors.Count) + Environment.NewLine + string.Join(Environment.NewLine, result.Errors.Take(5)));
+            await dialogs.ShowMessageAsync(Loc.Get("Delete_Title"), Loc.Format("Delete_Errors", result.Errors.Count) + Environment.NewLine + string.Join(Environment.NewLine, result.Errors.Take(5).Select(e => $"{e.Path}: {ErrorText.For(e.Cause)}")));
         }
 
         return true;
@@ -97,7 +112,13 @@ public sealed class SelectionActions(
             PrimaryButtonText = Loc.Get("Common_Add"),
             CloseButtonText = Loc.Get("Common_Cancel"),
             DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
         };
+
+        // Without an album or a name, Add closed the dialog as if the photos had been added.
+        void Sync() => dialog.IsPrimaryButtonEnabled = combo.SelectedItem is not null || !string.IsNullOrWhiteSpace(newName.Text);
+        combo.SelectionChanged += (_, _) => Sync();
+        newName.TextChanged += (_, _) => Sync();
         if (await dialogs.ShowAsync(dialog) != ContentDialogResult.Primary) return;
         if (!string.IsNullOrWhiteSpace(newName.Text))
         {
@@ -116,6 +137,15 @@ public sealed class SelectionActions(
         if (string.IsNullOrWhiteSpace(text)) return;
         var keywords = text.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         await organization.AddKeywordsAsync(ids, keywords, CancellationToken.None);
+    }
+
+    /// <summary>Corrects when some photos were taken. Returns whether it changed.</summary>
+    public async Task<bool> ChangeDateAsync(IReadOnlyList<long> ids)
+    {
+        if (await organization.GetCaptureSpanAsync(ids, CancellationToken.None) is not { } span) return false;
+        if (await CaptureDateDialog.AskAsync(dialogs, span) is not { } by) return false;
+        await organization.ShiftCaptureDatesAsync(ids, by, CancellationToken.None);
+        return true;
     }
 
     public async Task ExportAsync(IReadOnlyList<long> ids)
@@ -179,16 +209,34 @@ public sealed class SelectionActions(
             IncludeLocation = location.IsChecked == true,
         };
 
-        await activity.RunAsync(Loc.Get("Export_Activity"), async (progress, ct) =>
+        InsufficientSpaceException? space = null;
+        await RunAsync(options);
+        if (space is { RequiredBytes: > 0 } && await dialogs.ConfirmAsync(Loc.Get("Space_Title"), Loc.Format("Space_ExportMessage", FormatBytes(space.RequiredBytes), FormatBytes(space.AvailableBytes)), Loc.Get("Space_Continue"), destructive: true))
+        {
+            await RunAsync(options with { AllowLowSpace = true });
+        }
+
+        Task RunAsync(ExportOptions options) => activity.RunAsync(Loc.Get("Export_Activity"), async (progress, ct) =>
         {
             var exportProgress = new InlineProgress<ExportProgress>(p => progress.Report(new ActivityProgress((double)p.Done / Math.Max(1, p.Total), Loc.Format("Export_Progress", p.Done, p.Total, p.Current))));
-            var results = await export.ExportAsync(ids, folder, options, exportProgress, ct);
-            var failed = results.Count(r => r.Error is not null);
+            IReadOnlyList<ExportItemResult> results;
+            try
+            {
+                results = await export.ExportAsync(ids, folder, options, exportProgress, ct);
+            }
+            catch (InsufficientSpaceException ex) when (ex.RequiredBytes > 0)
+            {
+                space = ex;
+                return new ActivityOutcome(ErrorText.For(ex), InfoBarSeverity.Warning);
+            }
+
+            var causes = results.Select(r => r.Cause).OfType<Exception>().ToList();
+            var failed = causes.Count;
             return new ActivityOutcome(
-                failed == 0 ? Loc.Format("Export_Done", results.Count, folder) : Loc.Format("Export_DoneWithErrors", results.Count - failed, failed, results.First(r => r.Error is not null).Error),
+                failed == 0 ? Loc.Format("Export_Done", results.Count, folder) : Loc.Format("Export_DoneWithErrors", results.Count - failed, failed, ErrorText.For(causes[0])),
                 failed == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
                 Loc.Get("Export_OpenFolder"),
-                () => _ = Windows.System.Launcher.LaunchFolderPathAsync(folder));
+                () => Windows.System.Launcher.LaunchFolderPathAsync(folder).AsTask().OrTellUser());
         });
     }
 

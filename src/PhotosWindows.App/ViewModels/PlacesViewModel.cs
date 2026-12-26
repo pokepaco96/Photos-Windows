@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Application.Places;
@@ -14,7 +15,8 @@ using PhotosWindows.Domain;
 namespace PhotosWindows.App.ViewModels;
 
 /// <summary>A cluster shown in list mode or selected on the map.</summary>
-public sealed partial class PlaceGroupViewModel(PlaceCluster cluster) : ObservableObject
+/// <param name="cover">Loads the picture of a row of the list, while it is on screen.</param>
+public sealed class PlaceGroupViewModel(PlaceCluster cluster, Func<CancellationToken, Task<ImageSource?>>? cover = null)
 {
     public PlaceCluster Cluster { get; } = cluster;
     public string Key => Cluster.Key;
@@ -38,7 +40,7 @@ public sealed partial class PlaceGroupViewModel(PlaceCluster cluster) : Observab
 
     public string AutomationName => $"{Title}, {CountText}, {Dates}";
 
-    [ObservableProperty] public partial ImageSource? Cover { get; set; }
+    public LazyPicture Cover { get; } = new(cover ?? (_ => Task.FromResult<ImageSource?>(null)));
 }
 
 public sealed record PlacesAlbumOption(long? Id, string Name)
@@ -59,20 +61,24 @@ public sealed partial class PlacesViewModel(
     ImageLoader images,
     ISettingsStore settings,
     NavigationService navigation,
-    DialogService dialogs) : ObservableObject
+    DialogService dialogs,
+    ILibraryContext context) : ObservableObject
 {
     private PlacesSnapshot? _snapshot;
     private bool _restoring;
-    private int _loadVersion;
+    private readonly LatestLoad _activation = new();
+    private readonly LatestLoad _load = new();
+    private readonly LatestLoad _tray = new();
     private string? _selectedKey;
     private bool _refit;
     private bool _syncingYear;
     private bool _restored;
+    private Guid _albumLibrary;
 
     public IMapRenderer Renderer => renderer;
 
-    public ObservableCollection<PlaceGroupViewModel> Groups { get; } = [];
-    public ObservableCollection<AssetItemViewModel> Tray { get; } = [];
+    public BulkObservableCollection<PlaceGroupViewModel> Groups { get; } = [];
+    public BulkObservableCollection<AssetItemViewModel> Tray { get; } = [];
     public ObservableCollection<PlacesAlbumOption> Albums { get; } = [];
 
     /// <summary>"All dates" followed by every year that has located photos, newest first (quick date filter).</summary>
@@ -182,30 +188,41 @@ public sealed partial class PlacesViewModel(
     {
         HasSelection = value is not null;
         _selectedKey = value?.Key;
-        _ = LoadTrayAsync(value);
+        LoadTrayAsync(value).OrTellUser();
         MapInvalidated?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Called on every navigation to the page: restores preferences once, then reloads data (cheap).</summary>
     public async Task ActivateAsync()
     {
-        await RefreshChoicesAsync();
-        await LoadAsync();
+        var ct = _activation.Start();
+        await RefreshChoicesAsync(ct);
+        if (!ct.IsCancellationRequested) await LoadAsync();
+    }
+
+    /// <summary>The page was left. It is kept, and loads again when the user comes back.</summary>
+    public void Leave()
+    {
+        _activation.Cancel();
+        _load.Cancel();
+        _tray.Cancel();
     }
 
     /// <summary>
     /// Refreshes the album and year choices (they change with imports and album edits), then applies the saved
     /// preferences the first time, or re-selects the current choices afterwards.
     /// </summary>
-    private async Task RefreshChoicesAsync()
+    private async Task RefreshChoicesAsync(CancellationToken ct)
     {
         var prefs = _restored ? null : settings.Load().Places;
-        var albumId = prefs?.AlbumId ?? SelectedAlbum?.Id;
+        var library = context.RequireCurrent().Id;
+        var albumId = prefs is not null ? prefs.AlbumIn(library) : _albumLibrary == library ? SelectedAlbum?.Id : null;
         var albums = (await organization.GetAlbumsAsync(CancellationToken.None))
             .Where(a => a.Kind == AlbumKind.Manual)
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         var all = await Task.Run(() => places.LoadAsync(new PlacesFilter(), CancellationToken.None));
+        if (ct.IsCancellationRequested) return;
 
         _restoring = true;
         try
@@ -227,6 +244,7 @@ public sealed partial class PlacesViewModel(
                 IsListMode = prefs.ViewMode == PlacesViewMode.List;
             }
 
+            _albumLibrary = library;
             // An album that no longer exists falls back to "all albums".
             SelectedAlbum = Albums.FirstOrDefault(a => a.Id == albumId) ?? Albums[0];
         }
@@ -254,19 +272,21 @@ public sealed partial class PlacesViewModel(
         if (_restoring) return;
         _refit = true; // new filters: frame the photos they select
         SavePreferences();
-        _ = LoadAsync();
+        LoadAsync().OrTellUser();
     }
 
     private void SavePreferences()
     {
         if (_restoring) return;
-        var s = settings.Load();
-        var prefs = CurrentFilter().ApplyTo(s.Places) with
+        settings.Update(s => s with
         {
-            ViewMode = IsListMode ? PlacesViewMode.List : PlacesViewMode.Map,
-            MapEnabled = IsMapEnabled,
-        };
-        settings.Save(s with { Places = prefs });
+            Places = CurrentFilter().ApplyTo(s.Places) with
+            {
+                ViewMode = IsListMode ? PlacesViewMode.List : PlacesViewMode.Map,
+                MapEnabled = IsMapEnabled,
+                AlbumLibraryId = SelectedAlbum?.Id is null ? null : _albumLibrary,
+            },
+        });
     }
 
     private void UpdateMode()
@@ -279,15 +299,15 @@ public sealed partial class PlacesViewModel(
 
     public async Task LoadAsync()
     {
-        var version = ++_loadVersion;
+        var ct = _load.Start();
         IsLoading = true;
         try
         {
             var filter = CurrentFilter();
             var snapshot = await Task.Run(() => places.LoadAsync(filter, CancellationToken.None));
-            if (version != _loadVersion) return; // a newer filter change superseded this load
+            if (ct.IsCancellationRequested) return; // a newer filter change superseded this load
             var groups = await Task.Run(() => snapshot.ListGroups());
-            if (version != _loadVersion) return;
+            if (ct.IsCancellationRequested) return;
             _snapshot = snapshot;
             HasFilters = !filter.IsEmpty;
             HasPoints = snapshot.Points.Count > 0;
@@ -299,16 +319,15 @@ public sealed partial class PlacesViewModel(
             HasWithoutLocation = snapshot.WithoutLocationCount > 0;
             WithoutLocationText = Loc.Format(snapshot.WithoutLocationCount == 1 ? "Places_WithoutLocationOne" : "Places_WithoutLocation", snapshot.WithoutLocationCount);
 
-            Groups.Clear();
-            foreach (var g in groups) Groups.Add(new PlaceGroupViewModel(g));
-            foreach (var g in Groups.Take(60)) _ = LoadCoverAsync(g);
+            // Each row asks for its picture when it is seen: only the first 60 had one, and they were made with the map on screen too.
+            Groups.ReplaceAll(groups.Select(g => new PlaceGroupViewModel(g, token => LoadCoverAsync(g, token))));
 
             UpdateMode();
             RestoreSelection();
         }
         finally
         {
-            if (version == _loadVersion) IsLoading = false;
+            if (!ct.IsCancellationRequested) IsLoading = false;
         }
     }
 
@@ -414,18 +433,16 @@ public sealed partial class PlacesViewModel(
 
     private async Task LoadTrayAsync(PlaceGroupViewModel? group)
     {
+        var ct = _tray.Start();
         Tray.Clear();
         if (group is null) return;
         var summaries = await assets.QueryAsync(new AssetQuery { Ids = group.Cluster.AssetIds, Sort = AssetSort.CaptureDateDescending }, CancellationToken.None);
-        if (!ReferenceEquals(group, Selected)) return;
-        foreach (var s in summaries) Tray.Add(new AssetItemViewModel(s));
+        if (ct.IsCancellationRequested) return;
+        Tray.ReplaceAll(summaries.Select(s => new AssetItemViewModel(s))); // in one go: a home has thousands of photos
     }
 
-    public Task LoadTrayThumbnailAsync(AssetItemViewModel item) => item.LoadThumbnailAsync(thumbnails, images, 240);
+    public Task LoadTrayThumbnailAsync(AssetItemViewModel item) => item.LoadThumbnailAsync(thumbnails, 240);
 
-    private async Task LoadCoverAsync(PlaceGroupViewModel group)
-    {
-        var path = await thumbnails.GetOrCreateAsync(group.Cluster.CoverAssetId, ThumbnailSize.Small, CancellationToken.None);
-        if (path is not null) group.Cover = await images.FromFileAsync(path, 160, CancellationToken.None);
-    }
+    private async Task<ImageSource?> LoadCoverAsync(PlaceCluster cluster, CancellationToken ct) =>
+        await thumbnails.GetOrCreateAsync(cluster.CoverAssetId, ThumbnailSize.Small, ct) is { } picture ? await images.FromCacheAsync(picture, 160, ct) : null;
 }

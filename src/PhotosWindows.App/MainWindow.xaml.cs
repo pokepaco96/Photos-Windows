@@ -1,10 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
 using PhotosWindows.App.Views;
+using PhotosWindows.Application.Library;
 using PhotosWindows.Domain;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -13,6 +15,9 @@ namespace PhotosWindows.App;
 
 public sealed partial class MainWindow : Window
 {
+    /// <summary>In a narrower window the pane shrinks to its icons, and opens over the page: it took the room of the photos.</summary>
+    private const double RoomForPane = 1000;
+
     private readonly NavigationService _navigation;
 
     public MainWindow()
@@ -20,6 +25,10 @@ public sealed partial class MainWindow : Window
         ViewModel = App.Services.GetRequiredService<ShellViewModel>();
         _navigation = App.Services.GetRequiredService<NavigationService>();
         InitializeComponent();
+        StartupClock.Mark("xaml");
+        // The view gives the pane its default width (320) until its first layout ends, and then lays out everything again.
+        NavView.TemplateSettings.SetValue(NavigationViewTemplateSettings.OpenPaneLengthProperty, NavView.OpenPaneLength);
+        RootGrid.SizeChanged += (_, e) => NavView.PaneDisplayMode = e.NewSize.Width < RoomForPane ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         if (Content is FrameworkElement root)
@@ -30,9 +39,87 @@ public sealed partial class MainWindow : Window
         }
 
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
-        FitToDisplay();
+        var memory = App.Services.GetRequiredService<WindowMemory>();
+        memory.Restore(AppWindow);
+        if (Content is FrameworkElement content)
+        {
+            content.Loaded += (_, _) =>
+            {
+                WindowMemory.LimitSize(AppWindow);
+                var scale = content.XamlRoot.RasterizationScale;
+                content.XamlRoot.Changed += (root, _) =>
+                {
+                    if (root.RasterizationScale.Equals(scale)) return;
+                    scale = root.RasterizationScale;
+                    WindowMemory.LimitSize(AppWindow);
+                };
+            };
+        }
+
+        Closed += (_, _) =>
+        {
+            Program.Instance?.Closing();
+            try
+            {
+                memory.Save();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                App.Services.GetRequiredService<ILogger<MainWindow>>().LogWarning(ex, "The place of the window could not be saved");
+            }
+        };
         _navigation.Attach(ContentFrame);
         _navigation.Navigated += (_, e) => SyncSelection(e.Page, e.Parameter);
+        App.Services.GetRequiredService<Announcer>().Attach(NavView);
+        ViewModel.Undo.PropertyChanged += (_, e) =>
+        {
+            // The part of the notice that had the keyboard focus goes away: back to where it was.
+            if (e.PropertyName is nameof(UndoNotice.IsOpen) or nameof(UndoNotice.CanUndo) && _focusBeforeUndoBar is { } before)
+            {
+                _focusBeforeUndoBar = null;
+                before.Focus(FocusState.Programmatic);
+            }
+        };
+    }
+
+    /// <summary>What had the focus before it entered the undo notice; null when it is not there.</summary>
+    private Control? _focusBeforeUndoBar;
+
+    private void OnUndoBarEntered(object sender, PointerRoutedEventArgs e) => ViewModel.Undo.IsHeld = true;
+
+    private void OnUndoBarExited(object sender, PointerRoutedEventArgs e) => ViewModel.Undo.IsHeld = _focusBeforeUndoBar is not null;
+
+    private void OnUndoBarGettingFocus(UIElement sender, GettingFocusEventArgs args)
+    {
+        if (IsInUndoBar(args.OldFocusedElement)) return;
+        _focusBeforeUndoBar = args.OldFocusedElement as Control;
+        ViewModel.Undo.IsHeld = true;
+    }
+
+    private void OnUndoBarLosingFocus(UIElement sender, LosingFocusEventArgs args)
+    {
+        if (IsInUndoBar(args.NewFocusedElement)) return;
+        _focusBeforeUndoBar = null;
+        ViewModel.Undo.IsHeld = false;
+    }
+
+    private bool IsInUndoBar(DependencyObject? element)
+    {
+        for (; element is not null; element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element))
+        {
+            if (element == UndoBar) return true;
+        }
+
+        return false;
+    }
+
+    private void OnUndoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        // Text boxes undo what was typed, and the editor its own changes.
+        if (!ViewModel.HasLibrary || ContentFrame.Content is EditorPage || App.Services.GetRequiredService<DialogService>().IsOpen
+            || FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or RichEditBox or PasswordBox) return;
+        args.Handled = true;
+        ViewModel.Undo.UndoCommand.Execute(null);
     }
 
     public ShellViewModel ViewModel { get; }
@@ -52,13 +139,13 @@ public sealed partial class MainWindow : Window
         bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x10, fg, fg, fg);
     }
 
-    /// <summary>Initial size: 1400×900, or 90 % of the work area on smaller displays, centred.</summary>
-    private void FitToDisplay()
+    /// <summary>The app was started again: show this window instead of a second one.</summary>
+    public void BringToFront()
     {
-        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
-        var width = Math.Min(1400, (int)(area.Width * 0.9));
-        var height = Math.Min(900, (int)(area.Height * 0.9));
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+        AppWindow.Show();
+        Activate();
+        _ = NativeMethods.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
     }
 
     public async Task InitializeAsync()
@@ -78,6 +165,7 @@ public sealed partial class MainWindow : Window
         switch ((args.InvokedItemContainer as NavigationViewItem)?.Tag as string)
         {
             case "Albums": _navigation.ToAlbums(); break;
+            case "Keywords": _navigation.ToKeywords(); break;
             case "People": _navigation.ToPeople(); break;
             case "Places": _navigation.ToPlaces(); break;
             case "Memories": _navigation.ToMemories(); break;
@@ -90,16 +178,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>One for all the times: a menu opens in a small window of its own, and each new one left some handles behind.</summary>
+    private MenuFlyout? _importMenu;
+
     private void ShowImportMenu(FrameworkElement anchor)
     {
-        var menu = new MenuFlyout();
-        var folder = new MenuFlyoutItem { Text = Loc.Get("Import_FromFolder"), Icon = new FontIcon { Glyph = "" }, Command = ViewModel.ImportFolderCommand };
-        var files = new MenuFlyoutItem { Text = Loc.Get("Import_FromFiles"), Icon = new FontIcon { Glyph = "" }, Command = ViewModel.ImportFilesCommand };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(folder, "Import_FromFolder");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(files, "Import_FromFiles");
-        menu.Items.Add(folder);
-        menu.Items.Add(files);
-        menu.ShowAt(anchor);
+        if (_importMenu is null)
+        {
+            _importMenu = new MenuFlyout();
+            Add("Import_FromFolder", "\uE8B7", ViewModel.ImportFolderCommand);
+            Add("Import_FromFiles", "\uE8E5", ViewModel.ImportFilesCommand);
+        }
+
+        _importMenu.ShowAt(anchor);
+
+        void Add(string text, string glyph, System.Windows.Input.ICommand command)
+        {
+            var item = new MenuFlyoutItem { Text = Loc.Get(text), Icon = new FontIcon { Glyph = glyph }, Command = command };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, text);
+            _importMenu.Items.Add(item);
+        }
     }
 
     private void SyncSelection(Type page, object? parameter)
@@ -107,6 +205,7 @@ public sealed partial class MainWindow : Window
         // Keep the sidebar highlight in sync when navigating back or from inside pages.
         string? tag = page == typeof(SettingsPage) ? null
             : page == typeof(AlbumsPage) ? "Albums"
+            : page == typeof(KeywordsPage) ? "Keywords"
             : page == typeof(PeoplePage) ? "People"
             : page == typeof(PlacesPage) ? "Places"
             : page == typeof(MemoriesPage) || page == typeof(SlideshowPage) ? "Memories"
@@ -119,28 +218,46 @@ public sealed partial class MainWindow : Window
             {
                 { SearchText: not null } => null, // search results: no sidebar section
                 { Ids: not null } => "Memories", // a memory opened as a grid
+                { Keyword: not null } => "Keywords",
+                { Camera: not null } => null,
                 { PersonId: not null } => "People",
                 { AlbumId: not null } => "Albums",
                 var t => t.Scope.ToString(),
             }
             : null;
+        if (tag is null && page != typeof(LibraryPage) && page != typeof(SettingsPage)) return; // the viewer and the editor belong to the section they were opened from
+        // The box says what is being looked for: it kept the last search in every other section.
+        var search = page == typeof(LibraryPage) ? (parameter as LibraryNavigation)?.SearchText : null;
+        if (SearchBox.Text != (search ?? string.Empty)) SearchBox.Text = search ?? string.Empty;
         if (page == typeof(SettingsPage))
         {
             NavView.SelectedItem = NavView.SettingsItem;
             return;
         }
 
-        if (tag is null) return;
         NavView.SelectedItem = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == tag);
     }
 
     private void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args) => _navigation.GoBack();
 
-    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) => ViewModel.Search(args.QueryText);
+    private async void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        // Not when the arrows write one of the suggestions in the box: that would change the list being gone through.
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput && await ViewModel.SuggestAsync(sender.Text) is { } found) sender.ItemsSource = found;
+    }
+
+    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        if (args.ChosenSuggestion is SuggestionItem chosen) ViewModel.Open(chosen.Suggestion);
+        else ViewModel.Search(args.QueryText);
+        sender.ItemsSource = null;
+        if (NavView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact) NavView.IsPaneOpen = false;
+    }
 
     private void OnSearchAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
+        NavView.IsPaneOpen = true; // closed, it has no box
         SearchBox.Focus(FocusState.Keyboard);
     }
 

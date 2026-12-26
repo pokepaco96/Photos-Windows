@@ -9,6 +9,7 @@ using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Application.Editing;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Application.Thumbnails;
+using PhotosWindows.Application.Viewing;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.ViewModels;
@@ -31,6 +32,7 @@ public sealed partial class ViewerViewModel(
     NavigationService navigation,
     WindowContext window,
     PeopleCoordinator people,
+    UndoHistory undo,
     UiThread ui,
     ILogger<ViewerViewModel> logger) : ObservableObject
 {
@@ -38,14 +40,17 @@ public sealed partial class ViewerViewModel(
     private static readonly TimeSpan SlowLoadNotice = TimeSpan.FromSeconds(6);
     private long _loadId;
 
-    /// <summary>Upper bound for the viewer's own renders (zoomed in on a 4K screen); never more than the original.</summary>
-    private const int MaxViewerRenderSize = 3840;
-
     /// <summary>
     /// One full-quality viewer render at a time across the app. The slot is released when the render has really
     /// finished, not when the user navigates away, so fast navigation cannot pile up native decodes.
     /// </summary>
     private static readonly SemaphoreSlim RenderSlot = new(1, 1);
+
+    /// <summary>The finished picture at full resolution (with its edits, unless the original is being shown).</summary>
+    private (int Width, int Height) _finished;
+    private EditRecipe _recipe = EditRecipe.Identity;
+    private CancellationTokenSource? _detail;
+    private int _detailLongSide;
 
     private string _stateWhenOpened = string.Empty;
     private int _shownLongSide;
@@ -57,16 +62,27 @@ public sealed partial class ViewerViewModel(
 
     /// <summary>True while an image change only raises quality (zoom); the page keeps the current zoom and scroll.</summary>
     public bool PreserveView { get; private set; }
-    private IReadOnlyList<long> _ids = [];
+    private ViewerSequence _photos = ViewerSequence.Empty;
+
+    /// <summary>Pixels needed for the photo on screen, with its edits unless the original is being shown.</summary>
+    private ViewerResolution Resolution => new(_finished.Width, _finished.Height, StageLongSidePx);
     private CancellationTokenSource? _cts;
 
     public ObservableCollection<InfoRow> Details { get; } = [];
     public ObservableCollection<string> Keywords { get; } = [];
 
-    [ObservableProperty] public partial int Index { get; set; }
     [ObservableProperty] public partial string Position { get; set; } = string.Empty;
     [ObservableProperty] public partial Asset? Asset { get; set; }
     [ObservableProperty] public partial ImageSource? Image { get; set; }
+
+    /// <summary>The visible part of a big photo at full detail, drawn over <see cref="Image"/>; null when that one is enough.</summary>
+    [ObservableProperty] public partial ImageSource? Detail { get; set; }
+
+    /// <summary>Where <see cref="Detail"/> goes, as fractions of the picture.</summary>
+    public NormalizedRect DetailBounds { get; private set; }
+
+    /// <summary>For screen readers and tests: how much of the photo's own detail is on screen, once zoomed in.</summary>
+    [ObservableProperty] public partial string DetailText { get; set; } = string.Empty;
     [ObservableProperty] public partial Uri? VideoSource { get; set; }
     [ObservableProperty] public partial bool IsVideo { get; set; }
     [ObservableProperty] public partial bool IsPhoto { get; set; }
@@ -104,51 +120,89 @@ public sealed partial class ViewerViewModel(
 
     partial void OnViewRotationChanged(int value) => OnPropertyChanged(nameof(RotationAngle));
 
+    /// <summary>What is being viewed now, to come back to it.</summary>
+    public ViewerNavigation Navigation => new(_photos.Ids, _photos.Index);
+
     public Task LoadAsync(ViewerNavigation target)
     {
-        _ids = target.Ids;
-        return ShowAsync(Math.Clamp(target.Index, 0, Math.Max(0, _ids.Count - 1)));
+        undo.Undone -= OnUndone;
+        undo.Undone += OnUndone;
+        _photos = new ViewerSequence(target.Ids, target.Index);
+        return ShowAsync();
     }
 
-    private async Task ShowAsync(int index)
+    private void ShowPosition()
     {
-        if (_ids.Count == 0) return;
+        Position = Loc.Format("Viewer_Position", _photos.Index + 1, _photos.Ids.Count);
+        CanGoPrevious = _photos.HasPrevious;
+        CanGoNext = _photos.HasNext;
+    }
+
+    /// <summary>Loads the photo of the sequence that has to be on screen now.</summary>
+    private async Task ShowAsync()
+    {
+        if (_photos.Current is not { } id) return;
         _cts?.Cancel();
         var cts = _cts = new CancellationTokenSource();
+        // The photo being prepared in advance is the one to show: let it go on. Any other is no longer wanted.
+        if (_prefetching != id) _prefetch?.Cancel();
+        var prepared = TakePrepared(id);
         var loadId = ++_loadId;
         var timing = new LoadTiming(loadId);
-        Index = index;
-        Position = Loc.Format("Viewer_Position", index + 1, _ids.Count);
-        CanGoPrevious = index > 0;
-        CanGoNext = index < _ids.Count - 1;
+        ShowPosition();
         IsLoading = true;
         HasError = false;
         LoadState = "Loading";
         LoadingMessage = Loc.Get("Viewer_LoadingPhoto");
         ShowingOriginal = false;
         ViewRotation = 0;
+        IsMotionClip = false;
         VideoSource = null;
         _shownLongSide = 0;
+        ClearDetail();
         SetImage(null, string.Empty); // never leave the previous photo on screen as if it were this one
         HoldForeground();
-        _ = WatchForSlowLoadAsync(loadId, cts.Token);
+        WatchForSlowLoadAsync(loadId, cts.Token).Forget();
         try
         {
-            var asset = await assets.GetAsync(_ids[index], cts.Token);
+            var asset = await assets.GetAsync(id, cts.Token);
             timing.Mark("asset");
-            if (asset is null || cts.IsCancellationRequested) return;
+            if (cts.IsCancellationRequested) return;
             Asset = asset;
+            if (asset is null)
+            {
+                // Deleted for good, or undone, since the list was made. The stage stayed black, and the buttons went on working
+                // on the photo that was there before.
+                IsPhoto = IsVideo = HasEdits = HasLiveVideo = false;
+                ShowError(Loc.Get("UserError_PhotoGone"), "Unavailable");
+                return;
+            }
+
             IsVideo = asset.MediaType == MediaType.Video;
             IsPhoto = !IsVideo;
             IsFavorite = asset.IsFavorite;
             HasEdits = asset.HasEdits;
             HasLiveVideo = asset.HasLiveVideo;
+            // At once, not with the rest of the details after the picture: until then the boxes showed the previous
+            // photo's title and rating, and saving wrote them on this one.
+            EditTitle = asset.Title ?? string.Empty;
+            EditDescription = asset.Description ?? string.Empty;
+            Rating = asset.Rating == 0 ? -1 : asset.Rating;
             timing.Format = asset.Format;
+            _recipe = asset.HasEdits ? await editing.GetRecipeAsync(asset.Id, cts.Token) : EditRecipe.Identity;
+            _finished = _recipe.OutputSize(asset.DisplaySize.Width, asset.DisplaySize.Height);
 
             // 1. Whatever is already cached, best first: no decoding at all.
             if (IsPhoto)
             {
-                if (await TryShowCachedAsync(asset, ThumbnailSize.Large, cts.Token)) timing.Mark("large-cached");
+                if (prepared is not null)
+                {
+                    _shownLongSide = (int)ThumbnailSize.Large;
+                    SetImage(prepared.Source, "Preview", prepared.Size);
+                    prepared = null; // on screen: no longer ours to release
+                    timing.Mark("prepared");
+                }
+                else if (await TryShowCachedAsync(asset, ThumbnailSize.Large, cts.Token)) timing.Mark("large-cached");
                 else if (await TryShowCachedAsync(asset, ThumbnailSize.Small, cts.Token)) timing.Mark("small-cached");
             }
 
@@ -172,11 +226,11 @@ public sealed partial class ViewerViewModel(
 
             // 2. Without a large preview, make one on the viewer's own lane. It is decoded once and, when the window
             //    does not need more than 2048 px, it is also the final image: no second full decode of the original.
-            var target = TargetLongSide(asset, 1.0);
+            var target = Resolution.Whole(1);
             if (_shownLongSide < (int)ThumbnailSize.Large)
             {
                 LoadingMessage = Loc.Get(IsHeif(asset) ? "Viewer_DecodingHeic" : "Viewer_LoadingPreview");
-                var largeTask = thumbnails.GetOrCreateAsync(asset.Id, ThumbnailSize.Large, ThumbnailPriority.Viewer, cts.Token);
+                var largeTask = thumbnails.OpenLargeAsync(asset.Id, cts.Token);
                 if (Image is null)
                 {
                     // Nothing cached at all: ask for the grid-size thumbnail on the viewer's second slot at the same time.
@@ -186,10 +240,17 @@ public sealed partial class ViewerViewModel(
                     if (Image is not null) timing.Mark("small");
                 }
 
-                var path = await largeTask;
+                var large = await largeTask;
                 timing.Mark("large");
-                if (path is not null) await ShowFileAsync(path, (int)ThumbnailSize.Large, target <= (int)ThumbnailSize.Large ? "Ready" : "Preview", cts.Token);
-                else if (Image is null) throw new MediaDecodeException(Loc.Get(IsHeif(asset) ? "Viewer_HeicFailed" : "Viewer_LoadFailed"));
+                var state = target <= (int)ThumbnailSize.Large ? "Ready" : "Preview";
+                if (large?.Pixels is { } pixels) await ShowPixelsAsync(pixels, (int)ThumbnailSize.Large, state, cts.Token);
+                else if (large is not null) await ShowCachedAsync(large, (int)ThumbnailSize.Large, state, cts.Token);
+                else if (Image is null)
+                {
+                    ShowError(Loc.Get(IsHeif(asset) ? "Viewer_HeicFailed" : "Viewer_LoadFailed"));
+                    timing.Outcome = "decode-error";
+                    return;
+                }
             }
             else if (target <= _shownLongSide)
             {
@@ -216,7 +277,8 @@ public sealed partial class ViewerViewModel(
         }
         catch (MediaDecodeException ex)
         {
-            ShowError(ex.Message, Image is null ? "Error" : "Preview");
+            logger.LogWarning(ex, "Viewer load {LoadId}: the photo could not be decoded", loadId);
+            ShowError(ErrorText.For(ex), Image is null ? "Error" : "Preview");
             timing.Outcome = "decode-error";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException
@@ -228,35 +290,178 @@ public sealed partial class ViewerViewModel(
         }
         finally
         {
+            prepared?.Release();
             if (_cts == cts)
             {
                 IsLoading = false;
                 LoadingMessage = string.Empty;
                 if (LoadState == "Loading" && Image is null) LoadState = "Error";
                 ReleaseForegroundWhenIdle();
+                PrepareNext();
             }
 
             timing.Log(logger, Asset, thumbnails.Stats);
         }
     }
 
+    private CancellationTokenSource? _prefetch;
+    private long? _prefetching;
+    private PreparedPicture? _prepared;
+
+    /// <summary>The next photo, decoded and ready to be put on screen.</summary>
+    private sealed record PreparedPicture(long AssetId, ImageSource Source, (int Width, int Height) Size)
+    {
+        public void Release() => (Source as IDisposable)?.Dispose();
+    }
+
+    /// <summary>The prepared picture if it is of this photo. One of another photo is released.</summary>
+    private PreparedPicture? TakePrepared(long assetId)
+    {
+        var prepared = _prepared;
+        _prepared = null;
+        if (prepared?.AssetId == assetId) return prepared;
+        prepared?.Release();
+        return null;
+    }
+
+    /// <summary>
+    /// Prepares the photo the user will probably see next (the following one in the direction they are going) once they
+    /// stop on this one, so it appears at once. One photo, on the viewer's second slot, and not when memory is short.
+    /// </summary>
+    private void PrepareNext()
+    {
+        _prefetch?.Cancel();
+        _prefetching = null;
+        if (_photos.Expected is not { } next) return;
+        var cts = _prefetch = new CancellationTokenSource();
+        PrepareAsync(next, cts.Token).Forget();
+    }
+
+    private async Task PrepareAsync(long assetId, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(300, ct);
+            var memory = GC.GetGCMemoryInfo();
+            if (memory.MemoryLoadBytes > memory.HighMemoryLoadThresholdBytes) return;
+            var asset = await assets.GetAsync(assetId, ct);
+            if (asset is not { MediaType: MediaType.Photo, IsInTrash: false }) return;
+            _prefetching = assetId;
+            var large = await thumbnails.OpenLargeAsync(assetId, ct);
+            PreparedPicture? prepared = null;
+            if (large?.Pixels is { } pixels) prepared = new PreparedPicture(assetId, await ImageLoader.FromPixelsAsync(pixels), (pixels.Width, pixels.Height));
+            else if (large is not null && await images.FromCacheAsync(large, 0, ct) is { } bitmap) prepared = new PreparedPicture(assetId, bitmap, (bitmap.PixelWidth, bitmap.PixelHeight));
+            if (ct.IsCancellationRequested || _photos.Current == assetId)
+            {
+                prepared?.Release(); // the user went on, or is looking at it already
+                return;
+            }
+
+            TakePrepared(assetId)?.Release();
+            _prepared = prepared;
+        }
+        catch (OperationCanceledException)
+        {
+            // The user went somewhere else.
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "The next photo could not be prepared; it will load when it is opened");
+        }
+        finally
+        {
+            if (_prefetching == assetId) _prefetching = null;
+        }
+    }
+
     private static bool IsHeif(Asset asset) => asset.Format.Contains("HEI", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Pixels the stage needs at this zoom, never more than the original nor the viewer's cap.</summary>
-    private int TargetLongSide(Asset asset, double zoom)
+    /// <summary>Long side of the picture in its own pixels; 0 when its size is not known.</summary>
+    public int FinishedLongSide => Resolution.LongSide;
+
+    /// <summary>
+    /// Called by the page when the zoom or the position settles: shows <paramref name="visible"/> (fractions of the picture)
+    /// with all the detail the screen can show, up to one photo pixel per screen pixel. A margin around it is rendered too,
+    /// so small moves need nothing.
+    /// </summary>
+    public async Task UpdateDetailAsync(NormalizedRect visible, double zoom)
     {
-        var (w, h) = asset.DisplaySize;
-        var original = Math.Max(w, h);
-        var needed = (int)Math.Ceiling(Math.Max(320, StageLongSidePx) * Math.Max(1, zoom));
-        needed = Math.Min(needed, MaxViewerRenderSize);
-        return original > 0 ? Math.Min(needed, original) : needed;
+        if (Asset is not { MediaType: MediaType.Photo } asset || Image is null) return;
+        if (!Resolution.NeedsPart(zoom, _shownLongSide))
+        {
+            ClearDetail();
+            return;
+        }
+
+        var needed = Resolution.Needed(zoom);
+        if (Detail is not null && ViewerResolution.Covers(DetailBounds, _detailLongSide, visible, needed)) return;
+
+        _detail?.Cancel();
+        var cts = _detail = new CancellationTokenSource();
+        var ct = cts.Token;
+        var recipe = ShowingOriginal ? EditRecipe.Identity : _recipe;
+        var region = Resolution.Part(visible, needed);
+        try
+        {
+            await RenderSlot.WaitAsync(ct);
+            Task<RasterImage?> running;
+            try
+            {
+                running = Task.Run(() =>
+                {
+                    using (HeavyDecodeGate.Use(DecodePriority.Viewer)) return editing.RenderRegionAsync(asset.Id, recipe, region, needed, ct);
+                }, CancellationToken.None);
+            }
+            catch
+            {
+                RenderSlot.Release();
+                throw;
+            }
+
+            _ = running.ContinueWith(_ => RenderSlot.Release(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            if (await running.WaitAsync(ct) is not { } pixels) return;
+            var bitmap = await ImageLoader.FromPixelsAsync(pixels);
+            if (ct.IsCancellationRequested)
+            {
+                bitmap.Dispose();
+                return;
+            }
+
+            var old = Detail as IDisposable;
+            DetailBounds = region;
+            _detailLongSide = needed;
+            Detail = bitmap;
+            DetailText = Loc.Format("Viewer_DetailShown", Math.Round(100.0 * needed / Math.Max(1, FinishedLongSide)));
+            old?.Dispose();
+        }
+        catch (OperationCanceledException)
+        {
+            // Moved on, or another photo.
+        }
+        catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException)
+        {
+            logger.LogInformation(ex, "Full detail is not available; the photo stays as it is");
+        }
+    }
+
+    /// <summary>Back to the whole picture; the pixels of the part are released.</summary>
+    public void ClearDetail()
+    {
+        _detail?.Cancel();
+        _detail = null;
+        if (Detail is null) return;
+        var old = Detail as IDisposable;
+        Detail = null;
+        DetailText = string.Empty;
+        _detailLongSide = 0;
+        old?.Dispose();
     }
 
     /// <summary>Called by the page when the user zooms: loads more pixels if the shown image is too small.</summary>
     public async Task EnsureResolutionAsync(double zoom)
     {
         if (Asset is not { MediaType: MediaType.Photo } asset || IsLoading || _cts is not { } cts) return;
-        var target = TargetLongSide(asset, zoom);
+        var target = Resolution.Whole(zoom);
         if (target <= _shownLongSide * 1.1) return;
         IsLoading = true;
         LoadingMessage = Loc.Get("Viewer_ImprovingQuality");
@@ -286,7 +491,7 @@ public sealed partial class ViewerViewModel(
     /// Generates the small thumbnail and shows it, unless the large preview is ready first. Failures are ignored: the
     /// large preview (or its error) decides what the viewer ends with.
     /// </summary>
-    private async Task ShowQuickPreviewAsync(Asset asset, Task<string?> largeTask, CancellationToken ct)
+    private async Task ShowQuickPreviewAsync(Asset asset, Task largeTask, CancellationToken ct)
     {
         if (IsHeif(asset))
         {
@@ -317,7 +522,7 @@ public sealed partial class ViewerViewModel(
         {
             if (await Task.WhenAny(smallTask, largeTask) != smallTask) return;
             var small = await smallTask;
-            if (small is not null && !largeTask.IsCompleted) await ShowFileAsync(small, (int)ThumbnailSize.Small, "Preview", ct);
+            if (small is not null && !largeTask.IsCompleted) await ShowCachedAsync(small, (int)ThumbnailSize.Small, "Preview", ct);
         }
         catch (Exception ex) when (ex is MediaDecodeException or IOException or System.Runtime.InteropServices.ExternalException)
         {
@@ -333,24 +538,24 @@ public sealed partial class ViewerViewModel(
     /// <summary>Shows a cached thumbnail if it exists, without generating anything. True when an image was shown.</summary>
     private async Task<bool> TryShowCachedAsync(Asset asset, ThumbnailSize size, CancellationToken ct)
     {
-        var path = await thumbnails.TryGetCachedAsync(asset.Id, size, ct);
-        if (path is null) return false;
+        var picture = await thumbnails.TryGetCachedAsync(asset.Id, size, ct);
+        if (picture is null) return false;
         try
         {
-            return await ShowFileAsync(path, (int)size, "Preview", ct);
+            return await ShowCachedAsync(picture, (int)size, "Preview", ct);
         }
         catch (Exception ex) when (ex is IOException or System.Runtime.InteropServices.ExternalException)
         {
-            // A damaged cache file: removed so the next step regenerates it once.
+            // Damaged in the cache: removed so the next step regenerates it once.
             logger.LogDebug(ex, "Cached thumbnail could not be shown");
-            TryDelete(path);
+            await thumbnails.DiscardAsync(asset.Uid, size);
             return false;
         }
     }
 
-    private async Task<bool> ShowFileAsync(string path, int longSide, string state, CancellationToken ct)
+    private async Task<bool> ShowCachedAsync(CachedPicture picture, int longSide, string state, CancellationToken ct)
     {
-        var bitmap = await images.FromFileAsync(path, 0, ct);
+        var bitmap = await images.FromCacheAsync(picture, 0, ct);
         ct.ThrowIfCancellationRequested();
         if (bitmap is null) return false;
         _shownLongSide = longSide;
@@ -358,29 +563,45 @@ public sealed partial class ViewerViewModel(
         return true;
     }
 
-    private static void TryDelete(string path)
+    private async Task ShowPixelsAsync(RasterImage pixels, int longSide, string state, CancellationToken ct, bool preserveView = false)
     {
+        var bitmap = await ImageLoader.FromPixelsAsync(pixels);
+        if (ct.IsCancellationRequested)
+        {
+            bitmap.Dispose();
+            ct.ThrowIfCancellationRequested();
+        }
+
+        _shownLongSide = longSide;
+        PreserveView = preserveView;
         try
         {
-            File.Delete(path);
+            SetImage(bitmap, state, (pixels.Width, pixels.Height));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        finally
         {
-            // regenerated later
+            PreserveView = false;
         }
     }
 
     /// <summary>
     /// The state applies only once WinUI has decoded the image: a bitmap that already has pixels (SetSourceAsync has
-    /// finished) counts at once — WinUI does not raise ImageOpened for those (UI run #56) — otherwise ImageOpened does.
-    /// A source that is set but not decoded never counts as shown.
+    /// finished, or it was made from pixels, and then <paramref name="size"/> says how many) counts at once — WinUI does not
+    /// raise ImageOpened for those (UI run #56) — otherwise ImageOpened does. A source that is set but not decoded never
+    /// counts as shown.
     /// </summary>
-    private void SetImage(ImageSource? image, string stateWhenOpened)
+    private void SetImage(ImageSource? image, string stateWhenOpened, (int Width, int Height)? size = null)
     {
         _stateWhenOpened = stateWhenOpened;
+        ImageSize = size ?? (image is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: > 0, PixelHeight: > 0 } bitmap ? (bitmap.PixelWidth, bitmap.PixelHeight) : null);
+        var old = Image;
         Image = image;
-        if (image is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }) ApplyOpenedState();
+        if (old != image) (old as IDisposable)?.Dispose(); // its pixels are not freed until much later otherwise
+        if (ImageSize is not null) ApplyOpenedState();
     }
+
+    /// <summary>Pixels of <see cref="Image"/>; null when there is none or it is not decoded yet.</summary>
+    public (int Width, int Height)? ImageSize { get; private set; }
 
     private void ApplyOpenedState()
     {
@@ -393,14 +614,14 @@ public sealed partial class ViewerViewModel(
 
         // Wait for the app-wide render slot; the slot is given back only when the render has really finished.
         await RenderSlot.WaitAsync(ct);
-        Task<RenderedImage?> running;
+        Task<RasterImage?> running;
         try
         {
             // Off the UI thread: the catalog lookups and the WIC StorageFile call must not run (and pump) on it.
             // Viewer priority at the process-wide limit on heavy (HEIF/AVIF) decodes.
             running = Task.Run(() =>
             {
-                using (HeavyDecodeGate.Use(DecodePriority.Viewer)) return editing.RenderFromOriginalAsync(asset.Id, recipe, longSide, EncodeOptions.PreviewJpeg, ct);
+                using (HeavyDecodeGate.Use(DecodePriority.Viewer)) return editing.RenderFromOriginalAsync(asset.Id, recipe, longSide, ct);
             }, CancellationToken.None);
         }
         catch
@@ -419,18 +640,7 @@ public sealed partial class ViewerViewModel(
             return;
         }
 
-        var bitmap = await ImageLoader.FromBytesAsync(rendered.Encoded, 0);
-        ct.ThrowIfCancellationRequested();
-        _shownLongSide = longSide;
-        PreserveView = preserveView;
-        try
-        {
-            SetImage(bitmap, "Ready");
-        }
-        finally
-        {
-            PreserveView = false;
-        }
+        await ShowPixelsAsync(rendered, longSide, "Ready", ct, preserveView);
     }
 
     /// <summary>Background thumbnail work yields while the viewer loads and for a few seconds after (the user may go on).</summary>
@@ -444,7 +654,7 @@ public sealed partial class ViewerViewModel(
     {
         _idle?.Cancel();
         var idle = _idle = new CancellationTokenSource();
-        _ = ReleaseLaterAsync(idle.Token);
+        ReleaseLaterAsync(idle.Token).Forget();
     }
 
     private async Task ReleaseLaterAsync(CancellationToken ct)
@@ -500,7 +710,7 @@ public sealed partial class ViewerViewModel(
     }
 
     [RelayCommand]
-    private Task RetryAsync() => ShowAsync(Index);
+    private Task RetryAsync() => ShowAsync();
 
     /// <summary>Monotonic per-stage timings for one load, written to the local log. No paths or names.</summary>
     private sealed class LoadTiming(long id)
@@ -528,17 +738,18 @@ public sealed partial class ViewerViewModel(
 
     private async Task LoadInspectorAsync(Asset asset, CancellationToken ct)
     {
-        EditTitle = asset.Title ?? string.Empty;
-        EditDescription = asset.Description ?? string.Empty;
-        Rating = asset.Rating == 0 ? -1 : asset.Rating;
+        // Read first, then shown in one go: two loads in a row used to add the keywords of both.
+        var keywords = await organization.GetKeywordsForAsync(asset.Id, ct);
+        ct.ThrowIfCancellationRequested();
         Keywords.Clear();
-        foreach (var k in await organization.GetKeywordsForAsync(asset.Id, ct)) Keywords.Add(k);
+        foreach (var k in keywords) Keywords.Add(k);
         var albums = await organization.GetAlbumsContainingAsync(asset.Id, ct);
         AlbumsText = albums.Count == 0 ? Loc.Get("Info_NoAlbums") : string.Join(", ", albums.Select(a => a.Name));
         await LoadPeopleAsync(asset, ct);
 
         var culture = CultureInfo.CurrentCulture;
         var file = await assets.GetOriginalFileAsync(asset.Id, ct);
+        ct.ThrowIfCancellationRequested();
         Details.Clear();
         void Add(string key, string? value)
         {
@@ -558,7 +769,7 @@ public sealed partial class ViewerViewModel(
         Add("Info_Lens", asset.Camera.Lens);
         var exposure = new List<string>();
         if (asset.Camera.FNumber is { } f) exposure.Add($"ƒ/{f:0.#}");
-        if (asset.Camera.ExposureTimeSeconds is { } t) exposure.Add(t < 1 ? $"1/{Math.Round(1 / t)} s" : $"{t:0.#} s");
+        if (asset.Camera.ExposureTimeSeconds is { } t && CameraInfo.DescribeExposure(t, culture) is { } time) exposure.Add(time);
         if (asset.Camera.Iso is { } iso) exposure.Add($"ISO {iso}");
         if (asset.Camera.FocalLengthMm is { } fl) exposure.Add($"{fl:0} mm");
         Add("Info_Exposure", string.Join("  ", exposure));
@@ -575,11 +786,12 @@ public sealed partial class ViewerViewModel(
         }
     }
 
-    [RelayCommand]
-    private Task NextAsync() => CanGoNext ? ShowAsync(Index + 1) : Task.CompletedTask;
+    // Concurrent: a command that is running disables its button, so "next" could not be clicked while a photo loaded.
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task NextAsync() => _photos.Move(1) ? ShowAsync() : Task.CompletedTask;
 
-    [RelayCommand]
-    private Task PreviousAsync() => CanGoPrevious ? ShowAsync(Index - 1) : Task.CompletedTask;
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task PreviousAsync() => _photos.Move(-1) ? ShowAsync() : Task.CompletedTask;
 
     [RelayCommand]
     private void RotateView() => ViewRotation = (ViewRotation + 1) % 4;
@@ -599,30 +811,58 @@ public sealed partial class ViewerViewModel(
     private async Task ToggleFavoriteAsync()
     {
         if (Asset is null) return;
-        IsFavorite = !IsFavorite;
-        await actions.SetFavoriteAsync([Asset.Id], IsFavorite);
+        var (photo, favorite) = (Asset, !IsFavorite);
+        IsFavorite = favorite;
+        try
+        {
+            await actions.SetFavoriteAsync([photo.Id], favorite);
+        }
+        catch
+        {
+            if (Asset == photo) IsFavorite = !favorite; // it was not saved: the heart does not say it was
+            throw;
+        }
     }
 
     /// <summary>Shows the unedited original (or back to the edit) without changing anything.</summary>
     [RelayCommand]
     private async Task CompareAsync()
     {
-        if (Asset is null || !HasEdits) return;
+        if (Asset is not { } asset || !HasEdits) return;
         ShowingOriginal = !ShowingOriginal;
+        ClearDetail();
         _cts?.Cancel();
-        _cts = new CancellationTokenSource();
+        var cts = _cts = new CancellationTokenSource();
         IsLoading = true;
         try
         {
-            await RenderAsync(Asset, TargetLongSide(Asset, 1.0), preserveView: true, _cts.Token);
+            _finished = (ShowingOriginal ? EditRecipe.Identity : _recipe).OutputSize(asset.DisplaySize.Width, asset.DisplaySize.Height);
+            await RenderAsync(asset, Resolution.Whole(1), preserveView: true, cts.Token);
         }
         catch (OperationCanceledException)
         {
             // superseded
         }
+        catch (Exception ex) when (ex is MediaDecodeException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException)
+        {
+            logger.LogWarning(ex, "The comparison could not be shown");
+            if (_cts == cts)
+            {
+                ShowingOriginal = !ShowingOriginal; // what is on screen has not changed
+                _finished = (ShowingOriginal ? EditRecipe.Identity : _recipe).OutputSize(asset.DisplaySize.Width, asset.DisplaySize.Height);
+                ShowError(Loc.Get("Viewer_LoadFailed"), "Preview");
+            }
+        }
         finally
         {
-            IsLoading = false;
+            // This may have replaced a load that was still running: end the "user is waiting" state it held, or the
+            // background thumbnails stayed stopped for as long as this photo was open.
+            if (_cts == cts)
+            {
+                IsLoading = false;
+                LoadingMessage = string.Empty;
+                ReleaseForegroundWhenIdle();
+            }
         }
     }
 
@@ -634,11 +874,23 @@ public sealed partial class ViewerViewModel(
         var live = files.FirstOrDefault(f => f.Role == FileRole.LiveVideo);
         if (live is null) return;
         var path = library.Resolve(live);
-        if (File.Exists(path))
-        {
-            IsVideo = true;
-            VideoSource = new Uri(path);
-        }
+        var photo = Asset;
+        if (!await Task.Run(() => File.Exists(path)) || Asset != photo) return; // or another photo is on screen by now
+        IsMotionClip = true;
+        IsVideo = true;
+        VideoSource = null; // playing it again: the same address would not count as a change
+        VideoSource = new Uri(path);
+    }
+
+    /// <summary>The video on screen is the clip of a Live Photo; the photo comes back when it ends.</summary>
+    public bool IsMotionClip { get; private set; }
+
+    public void EndMotionClip()
+    {
+        if (!IsMotionClip) return;
+        IsMotionClip = false;
+        VideoSource = null;
+        IsVideo = false;
     }
 
     [RelayCommand]
@@ -650,19 +902,32 @@ public sealed partial class ViewerViewModel(
     [RelayCommand]
     private async Task DeleteAsync()
     {
-        if (Asset is null) return;
-        if (Asset.IsInTrash) return;
-        if (!await actions.MoveToTrashAsync([Asset.Id])) return;
-        var remaining = _ids.Where(id => id != Asset.Id).ToList();
-        if (remaining.Count == 0)
-        {
-            navigation.GoBack();
-            return;
-        }
-
-        _ids = remaining;
-        await ShowAsync(Math.Min(Index, remaining.Count - 1));
+        if (Asset is not { IsInTrash: false, Id: var id }) return;
+        if (!await actions.MoveToTrashAsync([id])) return;
+        var shown = _photos.Current;
+        _photos.Remove(id);
+        if (_photos.Current is null) navigation.GoBack();
+        else if (_photos.Current == shown) ShowPosition(); // the user had gone on to another photo while it was being deleted
+        else await ShowAsync();
     }
+
+    /// <summary>Something was undone while the viewer is open: what it shows of it changes too.</summary>
+    private void OnUndone(object? sender, UndoResult result) => ui.Post(() =>
+    {
+        if (result.Count == 0) return;
+        switch (result.Change.Kind)
+        {
+            case UndoableKind.Favorite or UndoableKind.Unfavorite when Asset is { } shown && result.Change.Ids.Contains(shown.Id):
+                IsFavorite = result.Change.Kind == UndoableKind.Unfavorite;
+                break;
+            case UndoableKind.CaptureDate when Asset is { } shown && result.Change.Ids.Contains(shown.Id):
+                ShowAsync().Forget();
+                break;
+            case UndoableKind.Trash when _photos.Restore(result.Change.Ids):
+                ShowAsync().Forget();
+                break;
+        }
+    });
 
     [RelayCommand] private Task ExportAsync() => Asset is null ? Task.CompletedTask : actions.ExportAsync([Asset.Id]);
 
@@ -676,19 +941,25 @@ public sealed partial class ViewerViewModel(
     }
 
     [RelayCommand]
+    private async Task ChangeDateAsync()
+    {
+        if (Asset is { } asset && await actions.ChangeDateAsync([asset.Id])) await ShowAsync();
+    }
+
+    [RelayCommand]
     private async Task AddKeywordAsync(string? keyword)
     {
-        if (Asset is null || string.IsNullOrWhiteSpace(keyword)) return;
-        await organization.AddKeywordsAsync([Asset.Id], [keyword.Trim()], CancellationToken.None);
-        if (!Keywords.Contains(keyword.Trim(), StringComparer.OrdinalIgnoreCase)) Keywords.Add(keyword.Trim());
+        if (Asset is not { Id: var id } || string.IsNullOrWhiteSpace(keyword)) return;
+        await organization.AddKeywordsAsync([id], [keyword.Trim()], CancellationToken.None);
+        if (Asset?.Id == id && !Keywords.Contains(keyword.Trim(), StringComparer.OrdinalIgnoreCase)) Keywords.Add(keyword.Trim());
     }
 
     [RelayCommand]
     private async Task RemoveKeywordAsync(string? keyword)
     {
-        if (Asset is null || keyword is null) return;
-        await organization.RemoveKeywordAsync([Asset.Id], keyword, CancellationToken.None);
-        Keywords.Remove(keyword);
+        if (Asset is not { Id: var id } || keyword is null) return;
+        await organization.RemoveKeywordAsync([id], keyword, CancellationToken.None);
+        if (Asset?.Id == id) Keywords.Remove(keyword);
     }
 
     [RelayCommand]
@@ -696,12 +967,17 @@ public sealed partial class ViewerViewModel(
     {
         if (Asset is null) return;
         await organization.UpdateDetailsAsync(Asset.Id, new AssetDetailsUpdate(EditTitle, EditDescription, Rating < 0 ? 0 : (int)Rating, null, ClearLocation: true), CancellationToken.None);
-        await ShowAsync(Index);
+        await ShowAsync();
     }
 
     public void Cancel()
     {
+        undo.Undone -= OnUndone;
         _cts?.Cancel();
+        _cts = null; // the load that ends now is not followed by preparing the next photo: nobody is going to see it
+        ClearDetail();
+        _prefetch?.Cancel();
+        TakePrepared(0);
         _idle?.Cancel();
         _foreground?.Dispose();
         _foreground = null;

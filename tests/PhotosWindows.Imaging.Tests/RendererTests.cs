@@ -43,6 +43,33 @@ public class RendererTests
         Assert.True(TestImages.Near(outBmp.GetPixel(55, 75), SKColors.Lime));
     }
 
+    /// <summary>Of a mirrored photo, the button that turns to the right turned to the left, and the crop went to another part.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Turning_turns_what_is_seen_also_when_it_is_mirrored(bool horizontal, bool vertical)
+    {
+        using var dir = new TempDir();
+        using var src = TestImages.Quadrants(80, 60);
+        var path = TestImages.SavePng(src, dir.File("q.png"));
+        var recipe = new EditRecipe { QuarterTurns = 1, Crop = new NormalizedRect(0.25, 0.3, 0.5, 0.6), FlipHorizontal = horizontal, FlipVertical = vertical };
+        using var before = await RenderToBitmapAsync(path, recipe);
+        using var right = await RenderToBitmapAsync(path, recipe.RotateClockwise());
+        using var left = await RenderToBitmapAsync(path, recipe.RotateCounterClockwise());
+        Assert.Equal((before.Height, before.Width), (right.Width, right.Height));
+        Assert.Equal((before.Height, before.Width), (left.Width, left.Height));
+        for (var y = 0; y < before.Height; y++)
+        {
+            for (var x = 0; x < before.Width; x++)
+            {
+                Assert.True(TestImages.Near(before.GetPixel(x, y), right.GetPixel(before.Height - 1 - y, x), 2), $"right, {x},{y}");
+                Assert.True(TestImages.Near(before.GetPixel(x, y), left.GetPixel(y, before.Width - 1 - x), 2), $"left, {x},{y}");
+            }
+        }
+    }
+
     [Fact]
     public async Task Horizontal_flip_mirrors()
     {

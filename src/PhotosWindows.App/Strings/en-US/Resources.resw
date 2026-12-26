@@ -155,9 +155,8 @@
   <data name="Empty_SmartTitle" xml:space="preserve"><value>No matches</value></data>
   <data name="Empty_TrashMessage" xml:space="preserve"><value>Deleted items stay here until you delete them permanently.</value></data>
   <data name="Empty_TrashTitle" xml:space="preserve"><value>Recently deleted is empty</value></data>
-  <data name="Error_AccessDenied" xml:space="preserve"><value>Windows denied access to the file or folder.</value></data>
-  <data name="Error_Io" xml:space="preserve"><value>A file operation failed: {0}</value></data>
-  <data name="Error_NotFound" xml:space="preserve"><value>The file or folder was not found. It may have been moved or the drive disconnected.</value></data>
+  <data name="UserError_AccessDenied" xml:space="preserve"><value>Windows denied access to the file or folder.</value></data>
+  <data name="UserError_NotFound" xml:space="preserve"><value>The file or folder was not found. It may have been moved or the drive disconnected.</value></data>
   <data name="Error_Unexpected" xml:space="preserve"><value>Something went wrong</value></data>
   <data name="Export_Activity" xml:space="preserve"><value>Export</value></data>
   <data name="Export_ChooseFolder" xml:space="preserve"><value>Choose folder…</value></data>
@@ -831,4 +830,258 @@
   <data name="Thumbs_ProgressBar.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Thumbnail progress</value></data>
   <data name="Thumbs_Progress" xml:space="preserve"><value>{0} of {1}</value></data>
   <data name="Thumbs_PausedForImport" xml:space="preserve"><value>waiting for the import to finish</value></data>
+  <data name="Settings_SwitchBusyTitle" xml:space="preserve"><value>A task is still running</value></data>
+  <data name="Settings_SwitchBusyMessage" xml:space="preserve"><value>This library has an import or another task in progress. Wait for it to finish, or cancel it, before switching libraries.</value></data>
+  <data name="Devices_Kept_diskfull" xml:space="preserve"><value>kept on the device (the disk is full)</value></data>
+  <data name="Error_NoSpace" xml:space="preserve"><value>There is not enough space on the destination disk: {0} are needed and {1} are free.</value></data>
+  <data name="UserError_DiskFull" xml:space="preserve"><value>The destination disk is full. Free some space and continue: what was already stored is complete.</value></data>
+  <data name="UserError_Catalog" xml:space="preserve"><value>The library catalogue could not be read or saved. Check that the disk is still connected.</value></data>
+  <data name="LibraryError_NotFound" xml:space="preserve"><value>The library folder was not found. If it is on an external drive, connect it and try again.</value></data>
+  <data name="LibraryError_NotALibrary" xml:space="preserve"><value>This folder is not a Photos Windows library (library.json not found).</value></data>
+  <data name="LibraryError_CatalogMissing" xml:space="preserve"><value>The library catalogue (catalog.db) is missing. Restore it from a backup in Settings › Backup.</value></data>
+  <data name="LibraryError_NewerVersion" xml:space="preserve"><value>This library was last used with a newer version of Photos Windows. Update the app to open it.</value></data>
+  <data name="LibraryError_Damaged" xml:space="preserve"><value>The library catalogue could not be read. It may be damaged; restore it from a backup.</value></data>
+  <data name="LibraryError_AccessDenied" xml:space="preserve"><value>Windows denied access to the library folder.</value></data>
+  <data name="LibraryError_InUse" xml:space="preserve"><value>This library is already open in another window of Photos Windows. Close it there and try again.</value></data>
+  <data name="Space_Title" xml:space="preserve"><value>It may not fit</value></data>
+  <data name="Space_ImportMessage" xml:space="preserve"><value>The files take up to {0} and {1} are free. Those already in the library take no space. If the disk fills up, the import stops and you can continue it later; nothing is lost.</value></data>
+  <data name="Space_ExportMessage" xml:space="preserve"><value>The files will take about {0} and {1} are free. If the disk fills up, the export stops.</value></data>
+  <data name="Space_Continue" xml:space="preserve"><value>Continue anyway</value></data>
+  <data name="BackupStage_restore" xml:space="preserve"><value>Restoring…</value></data>
+  <data name="Backup_ValidShort" xml:space="preserve"><value>The backup is valid.</value></data>
+  <data name="Restore_CatalogDone" xml:space="preserve"><value>Catalogue restored.</value></data>
+  <data name="Verify_RelinkProgress" xml:space="preserve"><value>{0} files examined · {1} of {2} found</value></data>
+  <data name="Verify_RefreshChanged" xml:space="preserve"><value>Updating the changed files</value></data>
+  <data name="Verify_Refreshed" xml:space="preserve"><value>{0} of {1} changed files were updated.</value></data>
+  <data name="Settings_RefreshChanged.Content" xml:space="preserve"><value>Update changed files</value></data>
+  <data name="Devices_ResultDiskFull" xml:space="preserve"><value>Import stopped: the disk is full</value></data>
+  <data name="Albums_MoveInsideItself" xml:space="preserve"><value>A folder cannot be moved inside itself.</value></data>
+  <data name="SmartError_Name" xml:space="preserve"><value>Type a name for the album.</value></data>
+  <data name="SmartError_NoRules" xml:space="preserve"><value>Add at least one rule.</value></data>
+  <data name="SmartError_TooMany" xml:space="preserve"><value>A smart album can have at most 30 rules.</value></data>
+  <data name="SmartError_Rule" xml:space="preserve"><value>Rule {0} ({1}): {2}</value></data>
+  <data name="SmartError_MissingValue" xml:space="preserve"><value>a value is missing.</value></data>
+  <data name="SmartError_NotTrueOrFalse" xml:space="preserve"><value>type true or false.</value></data>
+  <data name="SmartError_NotAMediaType" xml:space="preserve"><value>type Photo or Video.</value></data>
+  <data name="SmartError_NotARating" xml:space="preserve"><value>type a number from 0 to 5.</value></data>
+  <data name="SmartError_NotAnAlbum" xml:space="preserve"><value>the album is not valid.</value></data>
+  <data name="SmartError_NotADayCount" xml:space="preserve"><value>type a number of days.</value></data>
+  <data name="SmartError_NotADate" xml:space="preserve"><value>dates must be YYYY-MM-DD, for example 2024-12-31.</value></data>
+  <data name="SmartError_TooLong" xml:space="preserve"><value>the value is too long.</value></data>
+  <data name="Viewer_ActualSize.Label" xml:space="preserve"><value>Actual size (100%)</value></data>
+  <data name="Viewer_DetailShown" xml:space="preserve"><value>Detail at {0}%</value></data>
+  <data name="Undo_Button.Content" xml:space="preserve"><value>Undo</value></data>
+  <data name="Undo_Button.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Undo (Ctrl+Z)</value></data>
+  <data name="Undo_Close.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Close</value></data>
+  <data name="Undo_Close.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Close</value></data>
+  <data name="Undo_Done" xml:space="preserve"><value>Undone: {0}</value></data>
+  <data name="Undo_Empty" xml:space="preserve"><value>There is nothing to undo</value></data>
+  <data name="Undo_NoLongerPossible" xml:space="preserve"><value>That change can no longer be undone</value></data>
+  <data name="Undo_Failed" xml:space="preserve"><value>It could not be undone</value></data>
+  <data name="Undo_ReorderAlbum" xml:space="preserve"><value>Album order changed</value></data>
+  <data name="Undo_Favorite_One" xml:space="preserve"><value>1 item added to Favorites</value></data>
+  <data name="Undo_Favorite_Many" xml:space="preserve"><value>{0} items added to Favorites</value></data>
+  <data name="Undo_Unfavorite_One" xml:space="preserve"><value>1 item removed from Favorites</value></data>
+  <data name="Undo_Unfavorite_Many" xml:space="preserve"><value>{0} items removed from Favorites</value></data>
+  <data name="Undo_Hide_One" xml:space="preserve"><value>1 item hidden</value></data>
+  <data name="Undo_Hide_Many" xml:space="preserve"><value>{0} items hidden</value></data>
+  <data name="Undo_Unhide_One" xml:space="preserve"><value>1 item visible again</value></data>
+  <data name="Undo_Unhide_Many" xml:space="preserve"><value>{0} items visible again</value></data>
+  <data name="Undo_Trash_One" xml:space="preserve"><value>1 item moved to Recently deleted</value></data>
+  <data name="Undo_Trash_Many" xml:space="preserve"><value>{0} items moved to Recently deleted</value></data>
+  <data name="Undo_Restore_One" xml:space="preserve"><value>1 item recovered</value></data>
+  <data name="Undo_Restore_Many" xml:space="preserve"><value>{0} items recovered</value></data>
+  <data name="Undo_AddToAlbum_One" xml:space="preserve"><value>1 item added to the album</value></data>
+  <data name="Undo_AddToAlbum_Many" xml:space="preserve"><value>{0} items added to the album</value></data>
+  <data name="Undo_RemoveFromAlbum_One" xml:space="preserve"><value>1 item removed from the album</value></data>
+  <data name="Undo_RemoveFromAlbum_Many" xml:space="preserve"><value>{0} items removed from the album</value></data>
+  <data name="Settings_ThemeSystem.Content" xml:space="preserve"><value>System</value></data>
+  <data name="Settings_ThemeLight.Content" xml:space="preserve"><value>Light</value></data>
+  <data name="Settings_ThemeDark.Content" xml:space="preserve"><value>Dark</value></data>
+  <data name="Settings_Order.Header" xml:space="preserve"><value>Order of the library</value></data>
+  <data name="Settings_OrderNewest.Content" xml:space="preserve"><value>Newest first</value></data>
+  <data name="Settings_OrderOldest.Content" xml:space="preserve"><value>Oldest first</value></data>
+  <data name="Settings_OrderAdded.Content" xml:space="preserve"><value>Last added first</value></data>
+  <data name="Settings_OrderName.Content" xml:space="preserve"><value>By file name</value></data>
+  <data name="Settings_SlideshowSeconds.Header" xml:space="preserve"><value>Seconds per photo in slideshows</value></data>
+  <data name="Settings_BackgroundWork.Header" xml:space="preserve"><value>Work in the background (thumbnails and imports)</value></data>
+  <data name="Settings_BackgroundWorkAuto.Content" xml:space="preserve"><value>Automatic: faster while you are not using the PC</value></data>
+  <data name="Settings_BackgroundWorkHalf.Content" xml:space="preserve"><value>Reduced</value></data>
+  <data name="Settings_BackgroundWorkLeast.Content" xml:space="preserve"><value>Least: one photo at a time</value></data>
+  <data name="Settings_BackgroundWorkHelp.Text" xml:space="preserve"><value>Thumbnails follow this setting from the next time Photos Windows is opened.</value></data>
+  <data name="Library_GroupHeader.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Select all these photos (with Ctrl, add them or take them out)</value></data>
+  <data name="Edit_Straighten.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Straighten</value></data>
+  <data name="Edit_Exposure.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Exposure</value></data>
+  <data name="Edit_Brightness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness</value></data>
+  <data name="Edit_Contrast.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contrast</value></data>
+  <data name="Edit_Highlights.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Highlights</value></data>
+  <data name="Edit_Shadows.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows</value></data>
+  <data name="Edit_Saturation.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation</value></data>
+  <data name="Edit_Vibrance.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vibrance</value></data>
+  <data name="Edit_Temperature.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Warmth</value></data>
+  <data name="Edit_Tint.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tint</value></data>
+  <data name="Edit_BlackAndWhite.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Black &amp; white</value></data>
+  <data name="Edit_Vignette.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette</value></data>
+  <data name="Edit_Sharpness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sharpness</value></data>
+  <data name="Reset_StraightenDegrees.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset straighten</value></data>
+  <data name="Reset_StraightenDegrees.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset straighten</value></data>
+  <data name="Reset_Exposure.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset exposure</value></data>
+  <data name="Reset_Exposure.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset exposure</value></data>
+  <data name="Reset_Brightness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset brightness</value></data>
+  <data name="Reset_Brightness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset brightness</value></data>
+  <data name="Reset_Contrast.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset contrast</value></data>
+  <data name="Reset_Contrast.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset contrast</value></data>
+  <data name="Reset_Highlights.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset highlights</value></data>
+  <data name="Reset_Highlights.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset highlights</value></data>
+  <data name="Reset_Shadows.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset shadows</value></data>
+  <data name="Reset_Shadows.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset shadows</value></data>
+  <data name="Reset_Saturation.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset saturation</value></data>
+  <data name="Reset_Saturation.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset saturation</value></data>
+  <data name="Reset_Vibrance.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset vibrance</value></data>
+  <data name="Reset_Vibrance.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset vibrance</value></data>
+  <data name="Reset_Temperature.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset warmth</value></data>
+  <data name="Reset_Temperature.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset warmth</value></data>
+  <data name="Reset_Tint.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset tint</value></data>
+  <data name="Reset_Tint.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset tint</value></data>
+  <data name="Reset_BlackAndWhite.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset black &amp; white</value></data>
+  <data name="Reset_BlackAndWhite.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset black &amp; white</value></data>
+  <data name="Reset_Vignette.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset vignette</value></data>
+  <data name="Reset_Vignette.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset vignette</value></data>
+  <data name="Reset_Sharpness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset sharpness</value></data>
+  <data name="Reset_Sharpness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset sharpness</value></data>
+  <data name="Editor_Preview.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Preview</value></data>
+  <data name="Edit_RotateLeft.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rotate left</value></data>
+  <data name="Edit_RotateRight.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rotate right</value></data>
+  <data name="Edit_FlipH.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Flip horizontally</value></data>
+  <data name="Edit_FlipV.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Flip vertically</value></data>
+  <data name="SearchBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Search</value></data>
+  <data name="Albums_Up.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Up</value></data>
+  <data name="Albums_Grid.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Albums</value></data>
+  <data name="Imports_History.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Import history</value></data>
+  <data name="Imports_Report.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Import report</value></data>
+  <data name="Library_Grouping.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Grouping</value></data>
+  <data name="Library_MediaFilter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Media type</value></data>
+  <data name="Filter_Favorites.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Favorites only</value></data>
+  <data name="Library_Zoom.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Thumbnail size</value></data>
+  <data name="Library_Grid.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Photos</value></data>
+  <data name="Info_Rating.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rating</value></data>
+  <data name="Info_RemoveKeyword.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Remove keyword</value></data>
+  <data name="Crop_Corner0" xml:space="preserve"><value>Top left corner of the crop</value></data>
+  <data name="Crop_Corner1" xml:space="preserve"><value>Top right corner of the crop</value></data>
+  <data name="Crop_Corner2" xml:space="preserve"><value>Bottom right corner of the crop</value></data>
+  <data name="Crop_Corner3" xml:space="preserve"><value>Bottom left corner of the crop</value></data>
+  <data name="Crop_Area" xml:space="preserve"><value>Crop area: move it with the arrow keys</value></data>
+  <data name="Crop_Help" xml:space="preserve"><value>Move it with the arrow keys; with Shift, in larger steps</value></data>
+  <data name="Date_Title_One" xml:space="preserve"><value>Change the date of 1 item</value></data>
+  <data name="Date_Title_Many" xml:space="preserve"><value>Change the date of {0} items</value></data>
+  <data name="Date_CurrentOne" xml:space="preserve"><value>Current date: {0}</value></data>
+  <data name="Date_CurrentMany" xml:space="preserve"><value>Current dates: from {0} to {1}</value></data>
+  <data name="Date_ResultOne" xml:space="preserve"><value>New date: {0}</value></data>
+  <data name="Date_ResultMany" xml:space="preserve"><value>New dates: from {0} to {1}</value></data>
+  <data name="Date_None" xml:space="preserve"><value>no date</value></data>
+  <data name="Date_Set" xml:space="preserve"><value>Set the right date and time</value></data>
+  <data name="Date_SetFirst" xml:space="preserve"><value>Set the right date and time of the first one; the others move the same</value></data>
+  <data name="Date_Shift" xml:space="preserve"><value>Move forward, or back with a negative number</value></data>
+  <data name="Date_Day" xml:space="preserve"><value>Date</value></data>
+  <data name="Date_Time" xml:space="preserve"><value>Time</value></data>
+  <data name="Date_Days" xml:space="preserve"><value>Days</value></data>
+  <data name="Date_Hours" xml:space="preserve"><value>Hours</value></data>
+  <data name="Date_Minutes" xml:space="preserve"><value>Minutes</value></data>
+  <data name="Date_Apply" xml:space="preserve"><value>Change</value></data>
+  <data name="Date_Impossible" xml:space="preserve"><value>That date is outside the years a photo can have (1826 to 2200).</value></data>
+  <data name="Date_OnlyCatalog" xml:space="preserve"><value>Only the catalog of the library changes. The original files stay as they are.</value></data>
+  <data name="Undo_CaptureDate_One" xml:space="preserve"><value>Date of 1 item changed</value></data>
+  <data name="Undo_CaptureDate_Many" xml:space="preserve"><value>Date of {0} items changed</value></data>
+  <data name="Cmd_Date.Label" xml:space="preserve"><value>Change date…</value></data>
+  <data name="Cmd_DateMenu.Text" xml:space="preserve"><value>Change date…</value></data>
+  <data name="Info_ChangeDate.Content" xml:space="preserve"><value>Change date…</value></data>
+  <data name="Nav_Keywords.Content" xml:space="preserve"><value>Keywords</value></data>
+  <data name="Keywords_PageTitle.Text" xml:space="preserve"><value>Keywords</value></data>
+  <data name="Keywords_List.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keywords</value></data>
+  <data name="Keywords_Open.Label" xml:space="preserve"><value>See photos</value></data>
+  <data name="Keywords_Rename.Label" xml:space="preserve"><value>Rename…</value></data>
+  <data name="Keywords_MergeButton.Label" xml:space="preserve"><value>Merge…</value></data>
+  <data name="Keywords_Delete.Label" xml:space="preserve"><value>Delete…</value></data>
+  <data name="Keywords_Empty.Text" xml:space="preserve"><value>There are no keywords yet. Select some photos and choose “Add keywords…”.</value></data>
+  <data name="Keywords_Photos_One" xml:space="preserve"><value>1 item</value></data>
+  <data name="Keywords_Photos_Many" xml:space="preserve"><value>{0} items</value></data>
+  <data name="Keywords_RenameTitle" xml:space="preserve"><value>Rename keyword</value></data>
+  <data name="Keywords_NewName" xml:space="preserve"><value>New name</value></data>
+  <data name="Keywords_MergeTitle" xml:space="preserve"><value>Merge keywords</value></data>
+  <data name="Keywords_Merge" xml:space="preserve"><value>Merge</value></data>
+  <data name="Keywords_MergeInto" xml:space="preserve"><value>Merge into one: {0}</value></data>
+  <data name="Keywords_Exists" xml:space="preserve"><value>“{0}” already exists. The photos with “{1}” will have “{0}” instead.</value></data>
+  <data name="Keywords_DeleteMessage" xml:space="preserve"><value>These keywords will be taken off every photo: {0}. The photos stay in the library.</value></data>
+  <data name="Albums_Smart_One" xml:space="preserve"><value>Smart album · 1 item</value></data>
+  <data name="Albums_Smart_Many" xml:space="preserve"><value>Smart album · {0} items</value></data>
+  <data name="Library_Dates.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Go to a date</value></data>
+  <data name="Suggestion_Album" xml:space="preserve"><value>Album</value></data>
+  <data name="Suggestion_Keyword" xml:space="preserve"><value>Keyword</value></data>
+  <data name="Suggestion_Person" xml:space="preserve"><value>Person</value></data>
+  <data name="Suggestion_Year" xml:space="preserve"><value>Year</value></data>
+  <data name="Suggestion_Camera" xml:space="preserve"><value>Camera</value></data>
+  <data name="Editor_Versions.Label" xml:space="preserve"><value>Earlier edits</value></data>
+  <data name="Editor_VersionNone" xml:space="preserve"><value>Original, no edits</value></data>
+  <data name="Edit_Turned" xml:space="preserve"><value>Rotation</value></data>
+  <data name="Tile_Live" xml:space="preserve"><value>Motion photo</value></data>
+  <data name="Selection_None" xml:space="preserve"><value>Nothing selected</value></data>
+  <data name="Devices_Kept_intrash" xml:space="preserve"><value>kept on the device (its copy in the library is in Recently deleted)</value></data>
+  <data name="ImportMessage_SidecarAlone" xml:space="preserve"><value>Its photo or video is not next to it.</value></data>
+  <data name="ImportMessage_PhotoNotImported" xml:space="preserve"><value>Its photo was not imported.</value></data>
+  <data name="ImportMessage_NotAvailable" xml:space="preserve"><value>The file is no longer available: it was moved or deleted, or the drive was disconnected.</value></data>
+  <data name="ImportMessage_Empty" xml:space="preserve"><value>The file is empty.</value></data>
+  <data name="ImportMessage_Unsupported" xml:space="preserve"><value>The content of the file is not what its name says, or the format is not supported.</value></data>
+  <data name="ImportMessage_AlreadyHere" xml:space="preserve"><value>This file is already in the library.</value></data>
+  <data name="ImportMessage_Identical" xml:space="preserve"><value>An identical file is already in the library.</value></data>
+  <data name="ImportMessage_IdenticalInTrash" xml:space="preserve"><value>An identical file is in Recently deleted. Restore it from there.</value></data>
+  <data name="ImportMessage_AccessDenied" xml:space="preserve"><value>Windows does not allow reading this file.</value></data>
+  <data name="ImportMessage_InUse" xml:space="preserve"><value>Another program is using this file.</value></data>
+  <data name="Error_Other" xml:space="preserve"><value>Something unexpected happened ({0}). The details are in the log: Settings › Open logs folder.</value></data>
+  <data name="Error_CannotStart" xml:space="preserve"><value>Photos Windows could not start.
+
+{0}
+
+The details are in:
+{1}</value></data>
+  <data name="Activity_Busy" xml:space="preserve"><value>“{0}” is still running. Wait for it to finish, or cancel it, and try again.</value></data>
+  <data name="Activity_CancelledShort" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Backup_VerifyFailedTitle" xml:space="preserve"><value>The backup could not be checked</value></data>
+  <data name="Settings_CacheFailed" xml:space="preserve"><value>The thumbnail cache was not changed</value></data>
+  <data name="Verify_Unreadable" xml:space="preserve"><value>{0} files could not be read to compare them: another program may have them open.</value></data>
+  <data name="Smart_Field" xml:space="preserve"><value>Field</value></data>
+  <data name="Smart_Operator" xml:space="preserve"><value>Condition</value></data>
+  <data name="UserError_BackupInsideLibrary" xml:space="preserve"><value>A backup cannot be stored inside the originals of the library itself. Choose another folder.</value></data>
+  <data name="UserError_BackupInvalid" xml:space="preserve"><value>This folder is not a complete backup, or some of its files are missing or damaged. Verify it to see which.</value></data>
+  <data name="UserError_BackupNotVerified" xml:space="preserve"><value>The files were copied, but on reading them again some were not the same, so the backup was not accepted. Try again, on another disk if it happens again.</value></data>
+  <data name="UserError_BackupOfAnotherLibrary" xml:space="preserve"><value>This backup belongs to another library.</value></data>
+  <data name="UserError_BackupUnfinished" xml:space="preserve"><value>This backup was not finished: resume it instead.</value></data>
+  <data name="UserError_BackupNameTaken" xml:space="preserve"><value>The destination already has a backup with the same name. Wait a second and try again.</value></data>
+  <data name="UserError_ExportInsideLibrary" xml:space="preserve"><value>Choose a folder outside the library to export to.</value></data>
+  <data name="UserError_PhotoGone" xml:space="preserve"><value>This item is no longer in the library.</value></data>
+  <data name="UserError_OriginalMissing" xml:space="preserve"><value>The original file is not available: it was moved or deleted, or its drive is disconnected.</value></data>
+  <data name="UserError_OutsideLibrary" xml:space="preserve"><value>it was not deleted because it is outside the library.</value></data>
+  <data name="UserError_ImportRunning" xml:space="preserve"><value>There is already an import running. Wait for it to finish or cancel it.</value></data>
+  <data name="UserError_CacheInsideOriginals" xml:space="preserve"><value>The cache cannot be inside the folder of the originals. Choose another folder.</value></data>
+  <data name="UserError_ModelDamaged" xml:space="preserve"><value>The file is not the expected model (its checksum is different) and it was discarded. Try again.</value></data>
+  <data name="UserError_ModelMissing" xml:space="preserve"><value>The face models are not installed. Install them in Settings › People.</value></data>
+  <data name="UserError_PictureNoDecoder" xml:space="preserve"><value>This photo cannot be opened: Windows has no decoder for its format, or the file is damaged. HEIC needs “HEIF Image Extensions”; AVIF, “AV1 Video Extension”, and RAW, “Raw Image Extension”, all from Microsoft Store.</value></data>
+  <data name="UserError_PictureNoHevcDecoder" xml:space="preserve"><value>This HEIC photo uses HEVC compression and Windows has no decoder for it. Install “HEVC Video Extensions” from Microsoft Store, together with “HEIF Image Extensions”.</value></data>
+  <data name="UserError_PictureTooLarge" xml:space="preserve"><value>This picture is too large to be opened safely.</value></data>
+  <data name="UserError_PictureDamaged" xml:space="preserve"><value>This photo could not be read. The file may be damaged.</value></data>
+  <data name="UserError_PictureNoMemory" xml:space="preserve"><value>There is not enough memory for this photo now. Close other programs and try again.</value></data>
+  <data name="UserError_Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
+  <data name="UserError_Disconnected" xml:space="preserve"><value>The disk, or the PC that shares the folder, no longer answers. Connect it and try again.</value></data>
+  <data name="UserError_InUse" xml:space="preserve"><value>Another program is using the file. Close it and try again.</value></data>
+  <data name="UserError_NoNetwork" xml:space="preserve"><value>The server could not be reached. Check the Internet connection and try again.</value></data>
+  <data name="BackupProblem_Missing" xml:space="preserve"><value>Missing: {0}</value></data>
+  <data name="BackupProblem_SizeDiffers" xml:space="preserve"><value>Size differs: {0}</value></data>
+  <data name="BackupProblem_ContentDiffers" xml:space="preserve"><value>Content differs: {0}</value></data>
+  <data name="BackupProblem_Unreadable" xml:space="preserve"><value>Could not be read: {0}</value></data>
+  <data name="BackupProblem_NotInManifest" xml:space="preserve"><value>Not part of the backup: {0}</value></data>
+  <data name="BackupProblem_UnsafePath" xml:space="preserve"><value>Path outside the backup: {0}</value></data>
+  <data name="BackupProblem_ManifestMissing" xml:space="preserve"><value>Not a complete backup: {0} is missing</value></data>
+  <data name="BackupProblem_ManifestDamaged" xml:space="preserve"><value>The list of files of the backup is damaged: {0}</value></data>
+  <data name="BackupProblem_NotComplete" xml:space="preserve"><value>The backup was not finished.</value></data>
+  <data name="BackupProblem_NoCatalog" xml:space="preserve"><value>The backup does not include the catalogue.</value></data>
+  <data name="BackupProblem_NewerVersion" xml:space="preserve"><value>It was made with a newer version of Photos Windows.</value></data>
 </root>

@@ -1,6 +1,7 @@
 using System.Globalization;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.WindowsAPI;
+using PhotosWindows.Application.Common;
 using SkiaSharp;
 
 namespace PhotosWindows.UIAutomation.Tests;
@@ -26,7 +27,20 @@ public sealed partial class EndToEndTests
 
         App.Screenshot("01_welcome");
         App.DumpTree("01_welcome");
+        CheckStartupLibraries();
     });
+
+    /// <summary>The app opens its libraries ahead from a list: one that is missing in it makes the first start wait, without anything failing.</summary>
+    private void CheckStartupLibraries()
+    {
+        using var process = System.Diagnostics.Process.GetProcessById(App.App.ProcessId);
+        var folder = Path.GetDirectoryName(process.MainModule!.FileName)!;
+        string[] names = StartupLibraries.Names.Split(' ');
+        var gone = names.Where(n => !File.Exists(Path.Combine(folder, n + ".dll"))).ToList();
+        var loaded = process.Modules.Cast<System.Diagnostics.ProcessModule>().Select(m => m.FileName).Where(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileNameWithoutExtension);
+        var missing = loaded.Except(names.Concat(StartupLibraries.Earlier.Split(' ')), StringComparer.OrdinalIgnoreCase).ToList();
+        if (gone.Count + missing.Count > 0) throw new InvalidOperationException($"StartupLibraries is old. Not in it: {string.Join(' ', missing)}. No longer in the app: {string.Join(' ', gone)}.");
+    }
 
     [Fact, Step(2)]
     public void S02_Create_library() => Run(2, "Create a library (name dialog + real folder picker)", ["app"], "library", () =>
@@ -219,6 +233,18 @@ public sealed partial class EndToEndTests
         App.Screenshot("10_viewer_zoomed");
         zoomer.DoubleClick();
         App.WaitUntil(() => !scroll.HorizontallyScrollable.Value && !scroll.VerticallyScrollable.Value, "the photo to zoom back out", TimeSpan.FromSeconds(5));
+
+        // Again: about 1 zoom out in 16 ended at 1.0000001 and the viewer went on saying that it could be scrolled.
+        for (var i = 2; i <= 6; i++)
+        {
+            Thread.Sleep(600);
+            zoomer.DoubleClick();
+            App.WaitUntil(() => scroll.HorizontallyScrollable.Value, $"the photo to zoom in (time {i})", TimeSpan.FromSeconds(5));
+            Thread.Sleep(600);
+            zoomer.DoubleClick();
+            App.WaitUntil(() => !scroll.HorizontallyScrollable.Value && !scroll.VerticallyScrollable.Value, $"the photo to zoom back out (time {i})", TimeSpan.FromSeconds(5));
+        }
+
         BackToLibrary();
     });
 
@@ -238,18 +264,27 @@ public sealed partial class EndToEndTests
         OpenInViewer("clip.mp4");
         // MediaPlayerElement has no UIA peer of its own; its transport controls are exposed.
         App.Find("ProgressSlider", TimeSpan.FromSeconds(20));
-        Thread.Sleep(4000);
+        // The controls refresh their position only while they are on screen, and they hide a few seconds after the video
+        // starts: read once, four seconds in, it was still 0 with the video playing (run wip034c; the screenshot shows second
+        // 5). A video that does not play stays at 0 for the whole time.
+        double Position() => App.TryFind(cf => cf.ByAutomationId("ProgressSlider"))?.Patterns.RangeValue.PatternOrDefault?.Value.ValueOrDefault ?? 0;
+        var position = 0.0;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (position <= 0 && watch.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            Thread.Sleep(200);
+            position = Position();
+        }
+
         if (App.TryFind(cf => cf.ByName("Cannot play video")) is not null)
         {
             App.Screenshot("11_video_error");
             throw new InvalidOperationException("The app reported the video cannot be played (codec/Media Foundation missing?).");
         }
 
-        var slider = App.TryFind(cf => cf.ByAutomationId("ProgressSlider"));
-        var position = slider?.Patterns.RangeValue.PatternOrDefault?.Value.ValueOrDefault ?? 0;
         App.Screenshot("11_video_playing");
-        qa.Evidence.Log($"video position after 4 s: {position}");
-        if (slider is not null && position <= 0) throw new InvalidOperationException("The video position did not advance (not playing).");
+        qa.Evidence.Log($"video position after {watch.Elapsed.TotalSeconds:0.0} s: {position}");
+        if (position <= 0) throw new InvalidOperationException("The video position did not advance (not playing).");
         BackToLibrary();
     });
 
@@ -685,7 +720,7 @@ public sealed partial class EndToEndTests
         if (unnamed.Count > 0) throw new InvalidOperationException("Buttons without an accessible name: " + string.Join(", ", unnamed.Distinct()));
     });
 
-    [Fact, Step(99)] // always last: closes the app and checks every dataset file
+    [Fact, Step(999)] // always last: closes the app and checks every dataset file
     public void S28_Originals_untouched_and_clean_exit() => Run(28, "Originals unchanged (SHA-256) and clean exit", ["app"], null, () =>
     {
         qa.CloseApp();

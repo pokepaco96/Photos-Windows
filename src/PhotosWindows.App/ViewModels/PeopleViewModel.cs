@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotosWindows.App.Services;
+using PhotosWindows.Application.Common;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.ViewModels;
@@ -38,6 +39,7 @@ public sealed partial class FaceTileViewModel(Face face) : ObservableObject
 public sealed partial class PeopleViewModel(PeopleCoordinator coordinator, NavigationService navigation, UiThread ui) : ObservableObject, IDisposable
 {
     private bool _subscribed;
+    private readonly LatestLoad _load = new();
 
     public ObservableCollection<PersonCardViewModel> People { get; } = [];
     public ObservableCollection<FaceTileViewModel> Ungrouped { get; } = [];
@@ -64,7 +66,10 @@ public sealed partial class PeopleViewModel(PeopleCoordinator coordinator, Navig
             _subscribed = true;
         }
 
-        IsAvailable = await coordinator.IsAvailableAsync();
+        var ct = _load.Start(); // every change in People loads the page again: only the last one may fill it
+        var available = await coordinator.IsAvailableAsync();
+        if (ct.IsCancellationRequested) return;
+        IsAvailable = available;
         if (!IsAvailable)
         {
             People.Clear();
@@ -76,26 +81,27 @@ public sealed partial class PeopleViewModel(PeopleCoordinator coordinator, Navig
         }
 
         var stats = await coordinator.People.GetStatsAsync(CancellationToken.None);
+        var people = await coordinator.People.GetPeopleAsync(CancellationToken.None);
+        var ungrouped = await coordinator.People.GetUngroupedFacesAsync(200, CancellationToken.None);
+        if (ct.IsCancellationRequested) return;
         Stats = PeopleText.Stats(stats);
         HasPending = stats.Pending > 0;
         AnalyzeText = Loc.Format("People_AnalyzePending", stats.Pending);
 
-        var people = await coordinator.People.GetPeopleAsync(CancellationToken.None);
         People.Clear();
         foreach (var person in people)
         {
             var card = new PersonCardViewModel(person);
             People.Add(card);
-            _ = LoadFaceAsync(card);
+            LoadFaceAsync(card, ct).Forget();
         }
 
-        var ungrouped = await coordinator.People.GetUngroupedFacesAsync(200, CancellationToken.None);
         Ungrouped.Clear();
         foreach (var face in ungrouped)
         {
             var tile = new FaceTileViewModel(face);
             Ungrouped.Add(tile);
-            _ = LoadFaceAsync(tile);
+            LoadFaceAsync(tile, ct).Forget();
         }
 
         HasUngrouped = Ungrouped.Count > 0;
@@ -162,15 +168,25 @@ public sealed partial class PeopleViewModel(PeopleCoordinator coordinator, Navig
     {
         if (_subscribed) coordinator.People.Changed -= OnChanged;
         _subscribed = false;
+        _load.Cancel();
     }
 
-    private void OnChanged(object? sender, EventArgs e) => ui.Post(() => _ = LoadAsync());
-
-    private async Task LoadFaceAsync(PersonCardViewModel card)
+    private void OnChanged(object? sender, EventArgs e) => ui.Post(() =>
     {
+        if (_subscribed) LoadAsync().OrTellUser(); // the page may have been left since the change was announced
+    });
+
+    private async Task LoadFaceAsync(PersonCardViewModel card, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         var faceId = card.Person.CoverFaceId ?? (await coordinator.People.GetFacesOfPersonAsync(card.Person.Id, CancellationToken.None)).FirstOrDefault()?.Id;
+        ct.ThrowIfCancellationRequested();
         if (faceId is { } id) card.Face = await coordinator.LoadFaceImageAsync(id);
     }
 
-    private async Task LoadFaceAsync(FaceTileViewModel tile) => tile.Image = await coordinator.LoadFaceImageAsync(tile.Face.Id, 96);
+    private async Task LoadFaceAsync(FaceTileViewModel tile, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        tile.Image = await coordinator.LoadFaceImageAsync(tile.Face.Id, 96);
+    }
 }

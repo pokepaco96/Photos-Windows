@@ -31,6 +31,8 @@ public sealed record PhoneItemOutcome(DeviceMediaItem Item, PhoneItemStatus Stat
 {
     /// <summary>A managed file with the same SHA-256 exists, was re-read from disk and matched.</summary>
     public bool Verified { get; init; }
+    /// <summary>The only copy in the library is in Recently deleted, so it is never deleted from the device.</summary>
+    public bool InTrash { get; init; }
     /// <summary>The bytes received do not look like what the name says (e.g. a JPEG under an .HEIC name): the device converted it.</summary>
     public bool FormatMismatch { get; init; }
     public bool DeletedFromDevice { get; init; }
@@ -43,6 +45,8 @@ public sealed record PhoneImportProgress(string Stage, int Done, int Total, stri
 
 public sealed record PhoneImportResult(IReadOnlyList<PhoneItemOutcome> Items, bool DeviceLost, bool Cancelled)
 {
+    /// <summary>It stopped because the library's disk is full. What was stored is complete; the rest is still on the device.</summary>
+    public bool DiskFull { get; init; }
     public int Imported => Items.Count(i => i.Status == PhoneItemStatus.Imported);
     public int AlreadyInLibrary => Items.Count(i => i.Status == PhoneItemStatus.AlreadyInLibrary);
     public int Unavailable => Items.Count(i => i.Status == PhoneItemStatus.Unavailable);
@@ -77,9 +81,11 @@ public sealed class PhoneImportCoordinator
     private readonly ILibraryContext _context;
     private readonly IAppPaths _paths;
     private readonly ILogger<PhoneImportCoordinator> _logger;
+    private readonly Backup.IVolumeInspector _volumes;
 
-    public PhoneImportCoordinator(ImportService import, IAssetRepository assets, ILibraryContext context, IAppPaths paths, ILogger<PhoneImportCoordinator> logger)
+    public PhoneImportCoordinator(ImportService import, IAssetRepository assets, ILibraryContext context, IAppPaths paths, Backup.IVolumeInspector volumes, ILogger<PhoneImportCoordinator> logger)
     {
+        _volumes = volumes;
         _import = import;
         _assets = assets;
         _context = context;
@@ -98,6 +104,11 @@ public sealed class PhoneImportCoordinator
         return all.Where(i => keys.Contains(i.CaptureKey)).OrderBy(i => i.FolderId, StringComparer.Ordinal).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    private readonly WorkUnderWay _work = new();
+
+    /// <summary>Photos are being copied from a device.</summary>
+    public bool IsRunning => _work.Any;
+
     public async Task<PhoneImportResult> ImportAsync(
         IPortableDeviceSession session,
         IReadOnlyCollection<DeviceMediaItem> selection,
@@ -105,10 +116,15 @@ public sealed class PhoneImportCoordinator
         PhoneImportMode mode,
         DeviceDeleteConsent? consent,
         IProgress<PhoneImportProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool allowLowSpace = false)
     {
         ArgumentNullException.ThrowIfNull(session);
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
+        // Nothing is asked of the phone while another import runs: what it sent could not be stored when it arrived.
+        if (_import.IsRunning) throw new InvalidOperationException("Another import is already running.").Because(UserError.ImportRunning);
+        using var work = _work.Begin();
         var items = WithCompanions(selection, allDeviceItems);
         var delete = mode == PhoneImportMode.DeleteAfterVerifiedCopy;
         if (delete)
@@ -117,86 +133,113 @@ public sealed class PhoneImportCoordinator
             if (consent is null || consent.ItemCount != items.Count) throw new InvalidOperationException("Deleting from the device was not confirmed for this selection.");
         }
 
-        var staging = Path.Combine(StagingRoot, Guid.NewGuid().ToString("N"));
+        var batches = Batches(items);
+        var stagingRoot = StagingFor(library);
+        if (!allowLowSpace)
+        {
+            // Everything ends up in the library, and one batch at a time is also in the staging folder.
+            var total = items.Sum(i => i.Size ?? 0);
+            var largest = batches.Count == 0 ? 0 : batches.Max(b => b.Sum(i => i.Size ?? 0));
+            DiskSpace.Ensure(_volumes, library.OriginalsPath, total + largest);
+            DiskSpace.Ensure(_volumes, stagingRoot, largest);
+        }
+
+        var staging = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
-        var received = new Dictionary<string, Received>(StringComparer.Ordinal);
         var outcomes = new Dictionary<string, PhoneItemOutcome>(StringComparer.Ordinal);
         var deviceLost = false;
         var cancelled = false;
+        var diskFull = false;
 
         try
         {
-            // 1. Read from the device into staging. Nothing touches the library or the device yet.
+            // In batches of whole captures: what is received is in the library before the next one starts. Receiving
+            // everything first needed twice the space of the phone, and nothing was safe until the last file.
             var done = 0;
-            foreach (var item in items)
-            {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    cancelled = true;
-                    break;
-                }
-
-                progress?.Report(new PhoneImportProgress("download", done++, items.Count, item.Name));
-                if (deviceLost)
-                {
-                    outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Unavailable);
-                    continue;
-                }
-
-                try
-                {
-                    var file = await DownloadAsync(session, item, staging, cancellationToken).ConfigureAwait(false);
-                    if (file is null) outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Failed);
-                    else received[item.ObjectId] = file;
-                }
-                catch (OperationCanceledException)
-                {
-                    cancelled = true;
-                    break;
-                }
-                catch (DeviceUnavailableException)
-                {
-                    deviceLost = true;
-                    outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Unavailable);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    _logger.LogWarning("Device import: an item could not be read ({Error})", ex.GetType().Name);
-                    outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Failed);
-                }
-            }
-
-            foreach (var item in items.Where(i => !received.ContainsKey(i.ObjectId) && !outcomes.ContainsKey(i.ObjectId)))
-            {
-                outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Unavailable); // not reached before cancelling
-            }
-
-            // 2. Normal import of what arrived (copy mode). A cancelled run still stores what was fully received:
-            //    those bytes are complete files, and nothing is deleted from the device after a cancellation.
-            IReadOnlySet<long> newAssets = new HashSet<long>();
-            if (received.Count > 0)
-            {
-                progress?.Report(new PhoneImportProgress("import", 0, received.Count, string.Empty));
-                var result = await _import.ImportAsync(new ImportRequest([staging], ImportMode.CopyToLibrary), null, CancellationToken.None).ConfigureAwait(false);
-                newAssets = result.NewAssetIds.ToHashSet();
-            }
-
-            // 3. Verify every received item against a managed file re-read from disk.
             var verifiedCount = 0;
-            foreach (var (objectId, file) in received)
+            for (var b = 0; b < batches.Count && !deviceLost && !cancelled && !diskFull; b++)
             {
-                progress?.Report(new PhoneImportProgress("verify", verifiedCount++, received.Count, file.Item.Name));
-                var (verified, isNew) = await VerifyAsync(library, file.Sha256, newAssets).ConfigureAwait(false);
-                outcomes[objectId] = new PhoneItemOutcome(file.Item, !verified ? PhoneItemStatus.Failed : isNew ? PhoneItemStatus.Imported : PhoneItemStatus.AlreadyInLibrary)
+                var folder = Path.Combine(staging, b.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Directory.CreateDirectory(folder);
+                var received = new Dictionary<string, Received>(StringComparer.Ordinal);
+
+                // 1. Read from the device into staging. Nothing touches the library or the device yet.
+                foreach (var item in batches[b])
                 {
-                    Verified = verified,
-                    FormatMismatch = file.FormatMismatch,
-                    Sha256 = file.Sha256,
-                };
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        cancelled = true;
+                        break;
+                    }
+
+                    progress?.Report(new PhoneImportProgress("download", done++, items.Count, item.Name));
+                    try
+                    {
+                        var file = await DownloadAsync(session, item, folder, cancellationToken).ConfigureAwait(false);
+                        if (file is null) outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Failed);
+                        else received[item.ObjectId] = file;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        cancelled = true;
+                        break;
+                    }
+                    catch (DeviceUnavailableException)
+                    {
+                        deviceLost = true;
+                        break;
+                    }
+                    catch (Exception ex) when (DiskSpace.IsFull(ex))
+                    {
+                        diskFull = true;
+                        break;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning("Device import: an item could not be read ({Error})", ex.GetType().Name);
+                        outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Failed);
+                    }
+                }
+
+                // 2. Normal import of what arrived (copy mode). A cancelled run still stores what was fully received:
+                //    those bytes are complete files, and nothing is deleted from the device after a cancellation.
+                IReadOnlySet<long> newAssets = new HashSet<long>();
+                if (received.Count > 0)
+                {
+                    progress?.Report(new PhoneImportProgress("import", verifiedCount, items.Count, string.Empty));
+                    try
+                    {
+                        var result = await _import.ImportAsync(new ImportRequest([folder], ImportMode.CopyToLibrary) { AllowLowSpace = true }, null, CancellationToken.None).ConfigureAwait(false);
+                        newAssets = result.NewAssetIds.ToHashSet();
+                    }
+                    catch (InsufficientSpaceException)
+                    {
+                        diskFull = true; // what did fit is verified below like the rest
+                    }
+                }
+
+                // 3. Verify every received item against a managed file re-read from disk.
+                foreach (var (objectId, file) in received)
+                {
+                    progress?.Report(new PhoneImportProgress("verify", verifiedCount++, items.Count, file.Item.Name));
+                    var (verified, isNew, inTrash) = await VerifyAsync(library, file.Sha256, newAssets).ConfigureAwait(false);
+                    outcomes[objectId] = new PhoneItemOutcome(file.Item, !verified ? PhoneItemStatus.Failed : isNew ? PhoneItemStatus.Imported : PhoneItemStatus.AlreadyInLibrary)
+                    {
+                        Verified = verified,
+                        InTrash = inTrash,
+                        FormatMismatch = file.FormatMismatch,
+                        Sha256 = file.Sha256,
+                    };
+                }
+
+                TryDeleteStaging(folder);
             }
+
+            // Not reached: the device went away, the disk filled up or the user cancelled.
+            foreach (var item in items.Where(i => !outcomes.ContainsKey(i.ObjectId))) outcomes[item.ObjectId] = new PhoneItemOutcome(item, PhoneItemStatus.Unavailable);
 
             // 4. Delete from the device: only whole, verified, unconverted captures, re-identified one by one.
-            if (delete && !cancelled && !deviceLost)
+            if (delete && !cancelled && !deviceLost && !diskFull)
             {
                 deviceLost = await DeleteVerifiedAsync(session, items, outcomes, progress, cancellationToken).ConfigureAwait(false);
             }
@@ -204,23 +247,90 @@ public sealed class PhoneImportCoordinator
             {
                 foreach (var key in outcomes.Keys.ToList())
                 {
-                    if (outcomes[key].Verified) outcomes[key] = outcomes[key] with { KeptReason = cancelled ? "cancelled" : "device-lost" };
+                    if (outcomes[key].Verified) outcomes[key] = outcomes[key] with { KeptReason = cancelled ? "cancelled" : diskFull ? "disk-full" : "device-lost" };
                 }
             }
         }
         finally
         {
             TryDeleteStaging(staging);
+            RemoveIfEmpty(stagingRoot);
         }
 
-        return new PhoneImportResult(items.Select(i => outcomes[i.ObjectId]).ToList(), deviceLost, cancelled || cancellationToken.IsCancellationRequested);
+        return new PhoneImportResult(items.Select(i => outcomes[i.ObjectId]).ToList(), deviceLost, cancelled || cancellationToken.IsCancellationRequested) { DiskFull = diskFull };
     }
+
+    /// <summary>Most bytes and files received before they are stored in the library.</summary>
+    internal long BatchBytes { get; set; } = 1L << 30;
+    internal int BatchFiles { get; set; } = 300;
+
+    /// <summary>Consecutive captures up to the limits; the parts of a capture (photo and its clip) are never separated.</summary>
+    private List<List<DeviceMediaItem>> Batches(IReadOnlyList<DeviceMediaItem> items)
+    {
+        var result = new List<List<DeviceMediaItem>>();
+        long bytes = 0;
+        foreach (var capture in items.GroupBy(i => i.CaptureKey))
+        {
+            var parts = capture.ToList();
+            var size = parts.Sum(p => p.Size ?? 0);
+            if (result.Count == 0 || result[^1].Count > 0 && (bytes + size > BatchBytes || result[^1].Count + parts.Count > BatchFiles))
+            {
+                result.Add([]);
+                bytes = 0;
+            }
+
+            result[^1].AddRange(parts);
+            bytes += size;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Where the files wait before entering the library: the app's folder when it is on the same disk; otherwise a folder
+    /// next to the library, so that the system disk does not need room for the phone's contents.
+    /// </summary>
+    private string StagingFor(LibraryInfo library)
+    {
+        var sameDisk = string.Equals(Path.GetPathRoot(Path.GetFullPath(StagingRoot)), Path.GetPathRoot(library.RootPath), StringComparison.OrdinalIgnoreCase);
+        if (sameDisk || SiblingStaging(library) is not { } sibling) return StagingRoot;
+        try
+        {
+            Directory.CreateDirectory(sibling).Attributes |= FileAttributes.Hidden;
+            return sibling;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return StagingRoot; // the library's parent cannot be written
+        }
+    }
+
+    /// <summary>Named after the library: its lock guarantees that no other copy of the app is using it.</summary>
+    private static string? SiblingStaging(LibraryInfo library) =>
+        Path.GetDirectoryName(library.RootPath) is { Length: > 0 } parent ? Path.Combine(parent, $".photoswindows-incoming-{library.Id:N}") : null;
 
     /// <summary>Removes staging folders left by a crash. Staging never holds the only copy of anything.</summary>
     public void CleanStaging()
     {
-        if (!Directory.Exists(StagingRoot)) return;
-        foreach (var dir in Directory.EnumerateDirectories(StagingRoot)) TryDeleteStaging(dir);
+        if (_import.IsRunning || IsRunning) return;
+        foreach (var root in new[] { StagingRoot, _context.Current is { } library ? SiblingStaging(library) : null })
+        {
+            if (root is null || !Directory.Exists(root)) continue;
+            foreach (var dir in Directory.EnumerateDirectories(root)) TryDeleteStaging(dir);
+            RemoveIfEmpty(root);
+        }
+    }
+
+    private static void RemoveIfEmpty(string root)
+    {
+        try
+        {
+            if (Directory.Exists(root) && !Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Empty folder left behind: used again next time.
+        }
     }
 
     private static async Task<Received?> DownloadAsync(IPortableDeviceSession session, DeviceMediaItem item, string staging, CancellationToken ct)
@@ -257,8 +367,8 @@ public sealed class PhoneImportCoordinator
                     total += read;
                 }
 
-                await output.FlushAsync(ct).ConfigureAwait(false);
-                output.Flush(flushToDisk: true);
+                // Not forced to the disk: this copy is only a step. The original is still on the device, and nothing is deleted
+                // from it until the library's own file, which is forced to the disk, has been read again and matches.
             }
 
             // A stream that ended early is not the file: never stored, never a reason to delete anything.
@@ -288,18 +398,18 @@ public sealed class PhoneImportCoordinator
         }
     }
 
-    private async Task<(bool Verified, bool IsNew)> VerifyAsync(LibraryInfo library, string sha256, IReadOnlySet<long> newAssets)
+    private async Task<(bool Verified, bool IsNew, bool InTrash)> VerifyAsync(LibraryInfo library, string sha256, IReadOnlySet<long> newAssets)
     {
         var files = await _assets.FindFilesByHashAsync(sha256, CancellationToken.None).ConfigureAwait(false);
-        foreach (var file in files.Where(f => f.StorageMode == StorageMode.Managed))
+        foreach (var (file, inTrash) in files.Where(f => f.File.StorageMode == StorageMode.Managed))
         {
             var path = library.Resolve(file);
             if (!File.Exists(path)) continue;
             // Re-read the stored file: the catalog row alone is not proof that the bytes are safely on disk.
-            if (await FileHashing.Sha256Async(path, CancellationToken.None).ConfigureAwait(false) == sha256) return (true, newAssets.Contains(file.AssetId));
+            if (await FileHashing.Sha256Async(path, CancellationToken.None).ConfigureAwait(false) == sha256) return (true, newAssets.Contains(file.AssetId), inTrash);
         }
 
-        return (false, false);
+        return (false, false, false);
     }
 
     /// <summary>Returns true when the device was lost while deleting.</summary>
@@ -326,6 +436,12 @@ public sealed class PhoneImportCoordinator
             if (parts.Any(p => !outcomes[p.ObjectId].Verified))
             {
                 Keep("incomplete-capture"); // e.g. the photo is safe but its Live Photo clip is not: keep both
+                continue;
+            }
+
+            if (parts.Any(p => outcomes[p.ObjectId].InTrash))
+            {
+                Keep("in-trash"); // the library is going to delete its copy: the one on the device would have been the last
                 continue;
             }
 

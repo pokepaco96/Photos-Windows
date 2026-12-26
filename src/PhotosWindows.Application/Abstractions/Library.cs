@@ -16,6 +16,9 @@ public sealed record LibraryInfo(
 {
     public string ThumbnailsPath => Path.Combine(CachePath, "thumbs");
 
+    /// <summary>The pictures of faces, in a folder for each photo.</summary>
+    public string FacesPath => Path.Combine(CachePath, "faces");
+
     /// <summary>Resolves a stored path (relative for managed files) to an absolute path.</summary>
     public string Resolve(Domain.AssetFile file) =>
         file.StorageMode == Domain.StorageMode.Managed ? Path.GetFullPath(Path.Combine(RootPath, file.StoredPath)) : file.StoredPath;
@@ -24,6 +27,13 @@ public sealed record LibraryInfo(
 public interface ILibraryContext
 {
     LibraryInfo? Current { get; }
+
+    /// <summary>
+    /// Until disposed, this asynchronous flow (and what it starts) keeps seeing <paramref name="library"/> as the current
+    /// one, even if the user opens another. Long work (imports, thumbnails, backups) reads and writes the catalog of
+    /// "the current library" many times: without this it continued in whichever library was open by then.
+    /// </summary>
+    IDisposable Pin(LibraryInfo library);
 
     /// <summary>Throws <see cref="InvalidOperationException"/> when no library is open.</summary>
     LibraryInfo RequireCurrent();

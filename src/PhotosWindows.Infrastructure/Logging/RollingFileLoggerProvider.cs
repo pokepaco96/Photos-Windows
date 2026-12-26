@@ -7,8 +7,8 @@ namespace PhotosWindows.Infrastructure.Logging;
 
 /// <summary>
 /// Local-only log files (logs/photoswindows-yyyyMMdd.log), at most <see cref="MaxFiles"/> days and
-/// <see cref="MaxBytesPerFile"/> per day. Nothing is ever sent over the network. Messages should not contain
-/// personal paths; use file names only.
+/// <see cref="MaxBytesPerFile"/> per day. Nothing is ever sent over the network. Paths and file names are replaced by a
+/// short code (<see cref="LogRedactor"/>), also those inside exception messages.
 /// </summary>
 public sealed class RollingFileLoggerProvider : ILoggerProvider
 {
@@ -18,6 +18,7 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
     private readonly LogLevel _minimum;
     private readonly BlockingCollection<string> _queue = new(4096);
     private readonly Thread _writer;
+    private int _closed;
 
     public RollingFileLoggerProvider(string folder, LogLevel minimum = LogLevel.Information)
     {
@@ -33,6 +34,7 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _closed, 1) != 0) return;
         _queue.CompleteAdding();
         _writer.Join(TimeSpan.FromSeconds(2));
         _queue.Dispose();
@@ -40,7 +42,14 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
 
     private void Enqueue(string line)
     {
-        if (!_queue.IsAddingCompleted) _queue.TryAdd(line);
+        try
+        {
+            if (!_queue.IsAddingCompleted) _queue.TryAdd(line);
+        }
+        catch (InvalidOperationException)
+        {
+            // Something finished after the log was closed: the app is ending.
+        }
     }
 
     private void WriteLoop()
@@ -92,11 +101,11 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
             sb.Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)).Append(' ')
               .Append(logLevel.ToString().ToUpperInvariant()[..4]).Append(' ')
               .Append(category[(category.LastIndexOf('.') + 1)..]).Append(": ")
-              .Append(formatter(state, exception));
+              .Append(LogRedactor.Message(formatter(state, exception), state));
             if (exception is not null)
             {
                 // Full detail (type, HRESULT, stack, inner exceptions): logs are local and used for diagnosis.
-                sb.AppendLine().Append("    ").Append(exception.ToString().Replace(Environment.NewLine, Environment.NewLine + "    ", StringComparison.Ordinal))
+                sb.AppendLine().Append("    ").Append(LogRedactor.Paths(exception.ToString()).Replace(Environment.NewLine, Environment.NewLine + "    ", StringComparison.Ordinal))
                   .Append(CultureInfo.InvariantCulture, $" (HRESULT 0x{exception.HResult:X8})");
             }
             sb.AppendLine();

@@ -116,10 +116,12 @@ public static class JpegMetadataWriter
         var exif = new List<Entry>();
         if (m.Camera.ExposureTimeSeconds is { } t && t > 0)
         {
-            exif.Add(t < 1 ? new Entry(0x829A, Rational, 1, Rat(1, (uint)Math.Round(1 / t))) : new Entry(0x829A, Rational, 1, Rat((uint)Math.Round(t * 10), 10)));
+            // "1/125" is what every camera writes, and what 0.4 or 0.8 seconds are not (they became 1/2 and 1/1).
+            var fraction = 1 / t;
+            exif.Add(new Entry(0x829A, Rational, 1, t < 1 && Math.Abs(fraction - Math.Round(fraction)) < fraction * 0.005 ? Rat(1, (uint)Math.Round(fraction)) : Rat(t)));
         }
 
-        if (m.Camera.FNumber is { } f && f > 0) exif.Add(new Entry(0x829D, Rational, 1, Rat((uint)Math.Round(f * 10), 10)));
+        if (m.Camera.FNumber is { } f && f > 0) exif.Add(new Entry(0x829D, Rational, 1, Rat(f)));
         if (m.Camera.Iso is { } iso && iso > 0) exif.Add(new Entry(0x8827, Short, 1, U16((ushort)Math.Min(iso, ushort.MaxValue))));
         if (m.CaptureDate is { } date)
         {
@@ -131,7 +133,7 @@ public static class JpegMetadataWriter
             }
         }
 
-        if (m.Camera.FocalLengthMm is { } fl && fl > 0) exif.Add(new Entry(0x920A, Rational, 1, Rat((uint)Math.Round(fl * 10), 10)));
+        if (m.Camera.FocalLengthMm is { } fl && fl > 0) exif.Add(new Entry(0x920A, Rational, 1, Rat(fl)));
         if (m.PixelWidth > 0) exif.Add(new Entry(0xA002, Long, 1, U32((uint)m.PixelWidth)));
         if (m.PixelHeight > 0) exif.Add(new Entry(0xA003, Long, 1, U32((uint)m.PixelHeight)));
         AddAscii(exif, 0xA434, m.Camera.Lens);
@@ -243,6 +245,15 @@ public static class JpegMetadataWriter
         return b;
     }
 
+    /// <summary>To the thousandth, as small numbers as possible: 1.78 is 89/50.</summary>
+    private static byte[] Rat(double value)
+    {
+        uint num = (uint)Math.Clamp(Math.Round(value * 1000), 0, uint.MaxValue), den = 1000;
+        var (a, b) = (num, den);
+        while (b != 0) (a, b) = (b, a % b);
+        return Rat(num / a, den / a);
+    }
+
     private static byte[] Dms(double decimalDegrees)
     {
         var deg = Math.Floor(decimalDegrees);
@@ -260,7 +271,8 @@ public static class JpegMetadataWriter
             return null;
         }
 
-        var keywords = m.Keywords.ToList();
+        var keywords = m.Keywords.Select(Text).Where(k => k.Length > 0).ToList();
+        var description = Text(m.Description);
         while (true)
         {
             var sb = new StringBuilder();
@@ -269,8 +281,8 @@ public static class JpegMetadataWriter
             sb.Append("<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"");
             if (m.Rating > 0) sb.Append(CultureInfo.InvariantCulture, $" xmp:Rating=\"{Math.Clamp(m.Rating, 0, 5)}\"");
             sb.Append('>');
-            if (!string.IsNullOrWhiteSpace(m.Title)) sb.Append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(SecurityElement.Escape(m.Title)).Append("</rdf:li></rdf:Alt></dc:title>");
-            if (!string.IsNullOrWhiteSpace(m.Description)) sb.Append("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(SecurityElement.Escape(m.Description)).Append("</rdf:li></rdf:Alt></dc:description>");
+            if (!string.IsNullOrWhiteSpace(m.Title)) sb.Append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(SecurityElement.Escape(Text(m.Title))).Append("</rdf:li></rdf:Alt></dc:title>");
+            if (description.Length > 0) sb.Append("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(SecurityElement.Escape(description)).Append("</rdf:li></rdf:Alt></dc:description>");
             if (keywords.Count > 0)
             {
                 sb.Append("<dc:subject><rdf:Bag>");
@@ -280,8 +292,22 @@ public static class JpegMetadataWriter
 
             sb.Append("</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
             var bytes = Encoding.UTF8.GetBytes(sb.ToString());
-            if (bytes.Length + XmpHeader.Length <= MaxSegmentPayload || keywords.Count == 0) return bytes;
-            keywords.RemoveAt(keywords.Count - 1); // keep the packet inside a single APP1 segment
+            var over = bytes.Length + XmpHeader.Length - MaxSegmentPayload;
+            if (over <= 0) return bytes;
+
+            // Everything has to be inside a single APP1 segment. First the end of a very long description, which is most of it.
+            if (description.Length > ShortDescription) description = Start(description, Math.Max(ShortDescription, description.Length - Math.Max(1, over / 6)));
+            else if (keywords.Count > 0) keywords.RemoveAt(keywords.Count - 1);
+            else return null; // a title of 64 KB: there is nothing sensible to write
         }
     }
+
+    private const int ShortDescription = 2000;
+
+    /// <summary>The first characters, without cutting one that takes two in half.</summary>
+    private static string Start(string text, int length) => text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
+
+    /// <summary>What XML can carry: a control character pasted into a description made the whole packet unreadable.</summary>
+    private static string Text(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : string.Concat(value.EnumerateRunes().Where(r => r.Value is '\t' or '\n' or '\r' or >= 0x20 and not (0xFFFE or 0xFFFF)).Select(r => r.ToString())).Trim();
 }

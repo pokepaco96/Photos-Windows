@@ -9,6 +9,9 @@ public sealed class DialogService(WindowContext window, ILogger<DialogService> l
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    /// <summary>A dialog is open (window-wide shortcuts do not apply).</summary>
+    public bool IsOpen => _gate.CurrentCount == 0;
+
     public async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
         await _gate.WaitAsync();
@@ -64,13 +67,7 @@ public sealed class DialogService(WindowContext window, ILogger<DialogService> l
     public Task ShowErrorAsync(string title, Exception exception)
     {
         logger.LogWarning(exception, "Error shown to the user: {Title}", title);
-        return ShowMessageAsync(title, exception switch
-        {
-            UnauthorizedAccessException => Loc.Get("Error_AccessDenied"),
-            DirectoryNotFoundException or FileNotFoundException => Loc.Get("Error_NotFound"),
-            IOException io => Loc.Format("Error_Io", io.Message),
-            _ => exception.Message,
-        });
+        return ShowMessageAsync(title, ErrorText.For(exception));
     }
 
     private static TextBlock Wrap(string text)

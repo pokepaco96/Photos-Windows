@@ -116,10 +116,13 @@ public sealed class SlideshowState
         if (Count > 0) Index = (Index - 1 + Count) % Count;
     }
 
-    /// <summary>Timer tick: advances while playing. Returns whether the index changed.</summary>
-    public bool Tick()
+    /// <summary>
+    /// Timer tick: advances while playing. Returns whether the index changed. While the photo is not on screen it waits: with
+    /// one second for each and photos that take longer to open, none was ever seen.
+    /// </summary>
+    public bool Tick(bool shown = true)
     {
-        if (!IsPlaying || Count < 2) return false;
+        if (!shown || !IsPlaying || Count < 2) return false;
         Next();
         return true;
     }

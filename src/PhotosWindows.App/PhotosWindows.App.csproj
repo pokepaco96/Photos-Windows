@@ -19,15 +19,30 @@
     <DefaultLanguage>en-US</DefaultLanguage>
     <!-- Unpackaged apps look up resources.pri (then <exe>.pri); without this the file is named after the project and x:Uid lookups fail at runtime. -->
     <ProjectPriFileName>resources.pri</ProjectPriFileName>
-    <!-- UI code is only compiled on Windows CI; analyzer noise from generated XAML code is not promoted to errors. -->
-    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Program.cs has the entry point. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == ''">
     <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(Platform)' != 'ARM64'">win-x64</RuntimeIdentifier>
   </PropertyGroup>
+  <!--
+    The published app comes compiled for the processor: the first photo is seen in two thirds of the time, for 50 MB more
+    on disk. That of the whole Windows API too, although little of it is used: the antivirus looks at it the first time
+    in 0.15 s, and in 0.54 s when it is not.
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <!--
+      The garbage collector gives memory back instead of keeping it. Decoded photos are 12 MB each: going through 120 photos
+      of 12 MP left 900 MB in use, and 270 MB with this. No operation is slower (docs/PERFORMANCE.md).
+    -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\PhotosWindows.Infrastructure\PhotosWindows.Infrastructure.csproj" />
     <ProjectReference Include="..\PhotosWindows.Imaging\PhotosWindows.Imaging.csproj" />

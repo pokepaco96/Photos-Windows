@@ -20,10 +20,22 @@ public sealed class AlbumRepository : IAlbumRepository
         _clock = clock;
     }
 
+    /// <summary>
+    /// Photos of an album that can be seen = all of them (counted from an index) minus the hidden and deleted ones, which are
+    /// few. Looking every photo up to see whether it is hidden took 0.7 s with 200 albums of 1,000. The cover reads the album in
+    /// its order until the first photo that can be seen.
+    /// </summary>
     private const string AlbumSelect = """
+        WITH total AS MATERIALIZED (SELECT album_id, count(*) AS n FROM album_assets GROUP BY album_id),
+        unseen AS MATERIALIZED (
+            SELECT x.album_id, count(*) AS n
+            FROM (SELECT id FROM assets WHERE is_hidden = 1 UNION SELECT id FROM assets WHERE deleted_utc IS NOT NULL) a
+            CROSS JOIN album_assets x ON x.asset_id = a.id
+            GROUP BY x.album_id)
         SELECT al.id, al.uid, al.name, al.kind, al.folder_id, al.smart_json, al.sort_order, al.created_utc,
-            (SELECT count(*) FROM album_assets x JOIN assets a ON a.id = x.asset_id WHERE x.album_id = al.id AND a.deleted_utc IS NULL AND a.is_hidden = 0) AS item_count,
-            (SELECT x.asset_id FROM album_assets x JOIN assets a ON a.id = x.asset_id WHERE x.album_id = al.id AND a.deleted_utc IS NULL AND a.is_hidden = 0 ORDER BY x.position LIMIT 1) AS cover_asset_id
+            coalesce((SELECT n FROM total WHERE album_id = al.id), 0) - coalesce((SELECT n FROM unseen WHERE album_id = al.id), 0) AS item_count,
+            (SELECT x.asset_id FROM album_assets x INDEXED BY ix_album_assets_order CROSS JOIN assets a ON a.id = x.asset_id
+                WHERE x.album_id = al.id AND a.deleted_utc IS NULL AND a.is_hidden = 0 ORDER BY x.position LIMIT 1) AS cover_asset_id
         FROM albums al
         """;
 
@@ -129,12 +141,12 @@ public sealed class AlbumRepository : IAlbumRepository
             await c.ExecuteAsync("UPDATE album_folders SET parent_id = @parentId WHERE id = @id", new { id, parentId }, t).ConfigureAwait(false);
         }, cancellationToken);
 
-    public Task<int> AddAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken) =>
-        _db.WriteAsync(async (c, t) =>
+    public Task<IReadOnlyList<long>> AddAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken) =>
+        _db.WriteAsync<IReadOnlyList<long>>(async (c, t) =>
         {
             await EnsureManualAsync(c, t, albumId).ConfigureAwait(false);
             var next = await c.ExecuteScalarAsync<long>("SELECT coalesce(max(position) + 1, 0) FROM album_assets WHERE album_id = @albumId", new { albumId }, t).ConfigureAwait(false);
-            var added = 0;
+            var added = new List<long>();
             var now = DbFormat.Utc(_clock.UtcNow);
             foreach (var assetId in assetIds.Distinct())
             {
@@ -143,37 +155,114 @@ public sealed class AlbumRepository : IAlbumRepository
                     new { albumId, assetId, position = next, now }, t).ConfigureAwait(false);
                 if (rows > 0)
                 {
-                    added++;
+                    added.Add(assetId);
                     next++;
                 }
             }
 
-            await AssetRepository.RefreshFtsAsync(c, t, assetIds).ConfigureAwait(false);
+            await AssetRepository.RefreshFtsAsync(c, t, added).ConfigureAwait(false);
             return added;
         }, cancellationToken);
 
-    public Task RemoveAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken) =>
-        _db.WriteAsync(async (c, t) =>
+    public Task<IReadOnlyList<AlbumEntry>> RemoveAssetsAsync(long albumId, IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken) =>
+        _db.WriteAsync<IReadOnlyList<AlbumEntry>>(async (c, t) =>
         {
-            await c.ExecuteAsync("DELETE FROM album_assets WHERE album_id = @albumId AND asset_id IN (SELECT value FROM json_each(@ids))", new { albumId, ids = AssetRepository.Json(assetIds) }, t).ConfigureAwait(false);
-            await AssetRepository.RefreshFtsAsync(c, t, assetIds).ConfigureAwait(false);
+            var removed = (await c.QueryAsync<(long AssetId, long Position, string Added)>(
+                    "DELETE FROM album_assets WHERE album_id = @albumId AND asset_id IN (SELECT value FROM json_each(@ids)) RETURNING asset_id, position, added_utc",
+                    new { albumId, ids = AssetRepository.Json(assetIds) }, t).ConfigureAwait(false))
+                .Select(r => new AlbumEntry(r.AssetId, r.Position, DbFormat.ParseUtc(r.Added))).ToList();
+            await AssetRepository.RefreshFtsAsync(c, t, removed.Select(r => r.AssetId).ToList()).ConfigureAwait(false);
+            return removed;
         }, cancellationToken);
 
-    public Task MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken) =>
+    public Task<int> PutBackAsync(long albumId, IReadOnlyCollection<AlbumEntry> entries, CancellationToken cancellationToken) =>
         _db.WriteAsync(async (c, t) =>
         {
-            var order = (await c.QueryAsync<long>("SELECT asset_id FROM album_assets WHERE album_id = @albumId ORDER BY position", new { albumId }, t).ConfigureAwait(false)).ToList();
+            if (await c.ExecuteScalarAsync<long>("SELECT count(*) FROM albums WHERE id = @albumId AND kind = 0", new { albumId }, t).ConfigureAwait(false) == 0) return 0;
+            var members = (await c.QueryAsync<long>("SELECT asset_id FROM album_assets WHERE album_id = @albumId", new { albumId }, t).ConfigureAwait(false)).ToHashSet();
+            using var put = c.CreateCommand();
+            put.Transaction = t;
+            put.CommandText = """
+                INSERT INTO album_assets(album_id, asset_id, position, added_utc)
+                SELECT $album, $asset, $position, $added WHERE EXISTS (SELECT 1 FROM assets WHERE id = $asset)
+                ON CONFLICT(album_id, asset_id) DO UPDATE SET position = excluded.position WHERE album_assets.position <> excluded.position
+                """;
+            put.Parameters.AddWithValue("$album", albumId);
+            var asset = put.Parameters.Add("$asset", SqliteType.Integer);
+            var position = put.Parameters.Add("$position", SqliteType.Integer);
+            var added = put.Parameters.Add("$added", SqliteType.Text);
+            var changed = 0;
+            foreach (var entry in entries)
+            {
+                asset.Value = entry.AssetId;
+                position.Value = entry.Position;
+                added.Value = DbFormat.Utc(entry.AddedUtc);
+                changed += put.ExecuteNonQuery();
+            }
+
+            await AssetRepository.RefreshFtsAsync(c, t, entries.Select(e => e.AssetId).Where(id => !members.Contains(id)).ToList()).ConfigureAwait(false);
+            return changed;
+        }, cancellationToken);
+
+    public Task<IReadOnlyList<AlbumEntry>> MoveAssetAsync(long albumId, long assetId, int newIndex, CancellationToken cancellationToken) =>
+        _db.WriteAsync<IReadOnlyList<AlbumEntry>>(async (c, t) =>
+        {
+            var stored = await ReadOrderAsync(c, t, albumId).ConfigureAwait(false);
+            var order = stored.Select(s => s.AssetId).ToList();
             if (!order.Remove(assetId))
             {
                 throw new InvalidOperationException("The item is not part of this album.");
             }
 
             order.Insert(Math.Clamp(newIndex, 0, order.Count), assetId);
+            return WriteOrder(c, t, albumId, stored, order);
+        }, cancellationToken);
+
+    public Task<IReadOnlyList<AlbumEntry>> SetOrderAsync(long albumId, IReadOnlyList<long> assetIds, CancellationToken cancellationToken) =>
+        _db.WriteAsync<IReadOnlyList<AlbumEntry>>(async (c, t) =>
+        {
+            var stored = await ReadOrderAsync(c, t, albumId).ConfigureAwait(false);
+            var order = stored.Select(s => s.AssetId).ToList();
+            var members = order.ToHashSet();
+            var wanted = assetIds.Where(members.Contains).Distinct().ToList();
+            var moving = wanted.ToHashSet();
+            // The places held by the given photos are dealt out again in the new order; the rest do not move.
+            var next = 0;
             for (var i = 0; i < order.Count; i++)
             {
-                await c.ExecuteAsync("UPDATE album_assets SET position = @i WHERE album_id = @albumId AND asset_id = @id", new { i, albumId, id = order[i] }, t).ConfigureAwait(false);
+                if (moving.Contains(order[i])) order[i] = wanted[next++];
             }
+
+            return WriteOrder(c, t, albumId, stored, order);
         }, cancellationToken);
+
+    private static async Task<List<AlbumEntry>> ReadOrderAsync(SqliteConnection c, SqliteTransaction t, long albumId) =>
+        (await c.QueryAsync<(long AssetId, long Position, string Added)>("SELECT asset_id, position, added_utc FROM album_assets WHERE album_id = @albumId ORDER BY position", new { albumId }, t).ConfigureAwait(false))
+        .Select(r => new AlbumEntry(r.AssetId, r.Position, DbFormat.ParseUtc(r.Added))).ToList();
+
+    /// <summary>Writes only the photos whose place changed, with one prepared statement. Returns them as they were.</summary>
+    private static List<AlbumEntry> WriteOrder(SqliteConnection c, SqliteTransaction t, long albumId, List<AlbumEntry> stored, List<long> order)
+    {
+        var places = stored.ToDictionary(s => s.AssetId);
+        var moved = new List<AlbumEntry>();
+        using var update = c.CreateCommand();
+        update.Transaction = t;
+        update.CommandText = "UPDATE album_assets SET position = $position WHERE album_id = $album AND asset_id = $asset";
+        update.Parameters.AddWithValue("$album", albumId);
+        var position = update.Parameters.Add("$position", SqliteType.Integer);
+        var asset = update.Parameters.Add("$asset", SqliteType.Integer);
+        for (var i = 0; i < order.Count; i++)
+        {
+            var was = places[order[i]];
+            if (was.Position == i) continue;
+            position.Value = (long)i;
+            asset.Value = order[i];
+            update.ExecuteNonQuery();
+            moved.Add(was);
+        }
+
+        return moved;
+    }
 
     public Task<IReadOnlyList<long>> GetAlbumAssetIdsAsync(long albumId, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<long>>(async c =>

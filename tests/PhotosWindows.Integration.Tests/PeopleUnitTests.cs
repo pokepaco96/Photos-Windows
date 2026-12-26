@@ -11,6 +11,24 @@ public sealed class PeopleUnitTests
     private static FaceVector F(long id, float[] v, long? person = null, FaceReview review = FaceReview.Suggested) => new(id, id * 10, person, review, v);
 
     [Fact]
+    public void The_similarity_is_the_sum_of_the_products_whatever_the_size()
+    {
+        var random = new Random(3);
+        for (var size = 1; size <= 200; size++)
+        {
+            var (a, b) = (new float[size], new float[size]);
+            var expected = 0d;
+            for (var i = 0; i < size; i++)
+            {
+                (a[i], b[i]) = (random.NextSingle() - 0.5f, random.NextSingle() - 0.5f);
+                expected += (double)a[i] * b[i];
+            }
+
+            Assert.Equal(expected, FaceClustering.Similarity(a, b), 1e-4);
+        }
+    }
+
+    [Fact]
     public void New_similar_faces_form_a_group_and_singletons_stay_ungrouped()
     {
         var plan = FaceClustering.Plan([F(1, V(1, 0, 0)), F(2, V(0.95f, 0.05f, 0)), F(3, V(0, 1, 0))]);

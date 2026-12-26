@@ -37,6 +37,38 @@ public class SearchTests
     }
 
     [Fact]
+    public async Task Suggestions_come_from_albums_keywords_people_years_and_cameras_and_follow_the_catalog()
+    {
+        await using var host = await SeedAsync();
+        var suggestions = host.Get<PhotosWindows.Application.Search.SearchSuggestions>();
+        async Task<string> Find(string text, bool people = false) => string.Join(" | ", (await suggestions.FindAsync(text, people, CancellationToken.None)).Select(s => $"{s.Kind}:{s.Text}"));
+
+        Assert.Equal("Keyword:montaña", await Find("MONTANA")); // neither accents nor case matter
+        Assert.Equal("Year:2023 | Year:2021", await Find("20"));
+        Assert.Equal("Camera:Pixelmaker 7", await Find("pixelm")); // the maker is not said twice
+        Assert.Equal("", await Find("zzz"));
+        Assert.Equal("", await Find("  "));
+
+        var dsc = (await host.AllAsync()).Single(s => s.FileName == "DSC_0001.jpg");
+        await host.Organization.CreateAlbumAsync("Una montaña", null, null, CancellationToken.None);
+        await host.Organization.CreateAlbumAsync("Montaje", null, null, CancellationToken.None);
+        Assert.Equal("Album:Montaje | Keyword:montaña | Album:Una montaña", await Find("mont")); // names that start with it first
+
+        await host.Organization.SetHiddenAsync([dsc.Id], true, CancellationToken.None);
+        Assert.Equal("Album:Montaje | Album:Una montaña", await Find("mont")); // hiding the photo hides what it says
+    }
+
+    [Fact]
+    public async Task A_suggested_camera_finds_its_photos()
+    {
+        await using var host = await SeedAsync();
+        foreach (var camera in await host.Assets.GetDistinctValuesAsync(SmartField.Camera, CancellationToken.None))
+        {
+            Assert.NotEmpty(await host.Assets.QueryAsync(new AssetQuery { Camera = camera }, CancellationToken.None));
+        }
+    }
+
+    [Fact]
     public async Task Album_names_and_edited_titles_are_searchable()
     {
         await using var host = await SeedAsync();

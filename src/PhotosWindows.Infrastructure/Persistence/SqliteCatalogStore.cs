@@ -55,8 +55,22 @@ public sealed class SqliteCatalogStore : ICatalogStore
     public async Task<int> GetSchemaVersionAsync(string databasePath, CancellationToken cancellationToken)
     {
         // Not pooled: this is used on backup copies that are renamed right after.
-        await using var connection = await SqliteDb.OpenAsync(databasePath, cancellationToken, readOnly: true, pooled: false).ConfigureAwait(false);
-        return (int)await connection.ExecuteScalarAsync<long>("PRAGMA user_version;").ConfigureAwait(false);
+        try
+        {
+            return await ReadAsync(readOnly: true).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 8 or 14 && File.Exists(databasePath))
+        {
+            // READONLY or CANTOPEN: the app or the PC stopped in the middle of a transaction, and a read-only connection cannot
+            // undo it. That is not damage: a normal connection does it on its first read.
+            return await ReadAsync(readOnly: false).ConfigureAwait(false);
+        }
+
+        async Task<int> ReadAsync(bool readOnly)
+        {
+            await using var connection = await SqliteDb.OpenAsync(databasePath, cancellationToken, readOnly, pooled: false).ConfigureAwait(false);
+            return (int)await connection.ExecuteScalarAsync<long>("PRAGMA user_version;").ConfigureAwait(false);
+        }
     }
 
     public async Task<IReadOnlyList<string>> CheckIntegrityAsync(CancellationToken cancellationToken)
@@ -85,12 +99,30 @@ public sealed class SqliteCatalogStore : ICatalogStore
         }
 
         await using var source = await SqliteDb.OpenAsync(sourcePath, cancellationToken, pooled: false).ConfigureAwait(false);
-        await using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath, Pooling = false }.ToString()))
+        try
         {
+            await using var destination = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath, Pooling = false }.ToString());
             await destination.OpenAsync(cancellationToken).ConfigureAwait(false);
             source.BackupDatabase(destination);
             // Make the copy self-contained (no -wal sidecar needed).
             await destination.ExecuteAsync("PRAGMA journal_mode = DELETE;").ConfigureAwait(false);
+        }
+        catch
+        {
+            // Half a copy is of no use, and with the disk full each attempt left another one and even less space.
+            foreach (var half in new[] { destinationPath, destinationPath + "-journal" })
+            {
+                try
+                {
+                    File.Delete(half);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // It stays; what matters is why the copy failed.
+                }
+            }
+
+            throw;
         }
     }
 
@@ -108,7 +140,12 @@ public sealed class SqliteCatalogStore : ICatalogStore
         await connection.ExecuteAsync("VACUUM;").ConfigureAwait(false);
     }
 
-    public void ReleaseConnections() => SqliteConnection.ClearAllPools();
+    public void ReleaseConnections()
+    {
+        // A checkpoint in progress has the catalog open. It never needs the caller's thread.
+        SqliteDb.CheckpointsAsync().GetAwaiter().GetResult();
+        SqliteConnection.ClearAllPools();
+    }
 }
 
 public sealed class CatalogVersionException : Exception

@@ -2,6 +2,7 @@
     x:Class="PhotosWindows.App.Views.BackupPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:PhotosWindows.App.Views"
     NavigationCacheMode="Required">
 
     <ScrollViewer x:Name="Root" Padding="24,8,24,12">
@@ -42,7 +43,7 @@
                 <CheckBox x:Uid="Backup_AcceptIncomplete" AutomationProperties.AutomationId="Backup_AcceptIncomplete" Content="Copy only the available files. The result will be marked as incomplete."
                           IsChecked="{x:Bind ViewModel.AcceptIncomplete, Mode=TwoWay}" Visibility="{x:Bind ViewModel.CanAcceptIncomplete, Mode=OneWay}" />
 
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <local:FlowPanel>
                     <Button x:Uid="Backup_Start" AutomationProperties.AutomationId="Backup_Start" Content="Create backup of originals" Style="{StaticResource AccentButtonStyle}"
                             Command="{x:Bind ViewModel.StartCommand}" IsEnabled="{x:Bind ViewModel.CanStart, Mode=OneWay}" />
                     <Button x:Uid="Backup_Resume" AutomationProperties.AutomationId="Backup_Resume" Content="Resume unfinished backup"
@@ -51,7 +52,7 @@
                             Command="{x:Bind ViewModel.CancelCommand}" Visibility="{x:Bind ViewModel.IsRunning, Mode=OneWay}" />
                     <Button x:Uid="Backup_VerifyExisting" AutomationProperties.AutomationId="Backup_VerifyExisting" Content="Verify an existing backup…"
                             Command="{x:Bind ViewModel.VerifyExistingCommand}" IsEnabled="{x:Bind ViewModel.IsIdle, Mode=OneWay}" />
-                </StackPanel>
+                </local:FlowPanel>
 
                 <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.IsRunning, Mode=OneWay}">
                     <ProgressBar x:Uid="Backup_ProgressBar" AutomationProperties.AutomationId="Backup_ProgressBar" AutomationProperties.Name="Backup progress" Minimum="0" Maximum="100" Value="{x:Bind ViewModel.Progress, Mode=OneWay}" />

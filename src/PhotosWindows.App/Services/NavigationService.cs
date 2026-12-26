@@ -1,15 +1,10 @@
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
 using PhotosWindows.App.Views;
+using PhotosWindows.Application.Library;
 using PhotosWindows.Domain;
 
 namespace PhotosWindows.App.Services;
-
-/// <summary>What a library grid should show.</summary>
-public sealed record LibraryNavigation(LibraryScope Scope, long? AlbumId = null, string? SearchText = null, long? PersonId = null, IReadOnlyList<long>? Ids = null, string? Title = null)
-{
-    public static LibraryNavigation AllPhotos { get; } = new(LibraryScope.All);
-}
 
 /// <summary>Opens the viewer on <see cref="Ids"/>[<see cref="Index"/>]; the list enables previous/next.</summary>
 public sealed record ViewerNavigation(IReadOnlyList<long> Ids, int Index);
@@ -39,12 +34,24 @@ public sealed class NavigationService
     /// </summary>
     public Dictionary<int, ViewModels.LibraryViewState> LibraryViewStates { get; } = [];
 
+    /// <summary>
+    /// Where viewers left for another page (the editor) were, by back-stack depth. The page is rebuilt when the user comes
+    /// back and its navigation parameter still says the photo it was opened with, not the one being edited.
+    /// </summary>
+    public Dictionary<int, ViewerNavigation> ViewerPositions { get; } = [];
+
     public Type? CurrentPage => _frame?.Content?.GetType();
+
+    public LivePages LivePages { get; } = new();
 
     public void Attach(Frame frame)
     {
         _frame = frame;
-        _frame.Navigated += (_, e) => Navigated?.Invoke(this, (e.SourcePageType, e.Parameter));
+        _frame.Navigated += (_, e) =>
+        {
+            if (e.Content is not null) LivePages.Add(e.Content);
+            Navigated?.Invoke(this, (e.SourcePageType, e.Parameter));
+        };
     }
 
     public void ToLibrary(LibraryNavigation target) => Navigate(typeof(LibraryPage), target);
@@ -54,6 +61,8 @@ public sealed class NavigationService
     public void ToEditor(long assetId) => Navigate(typeof(EditorPage), assetId, new DrillInNavigationTransitionInfo());
 
     public void ToAlbums() => Navigate(typeof(AlbumsPage), null);
+
+    public void ToKeywords() => Navigate(typeof(KeywordsPage), null);
 
     public void ToPlaces() => Navigate(typeof(PlacesPage), null);
 

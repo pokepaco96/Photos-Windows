@@ -33,9 +33,6 @@ public sealed record Keyword(long Id, string Name, int UsageCount);
 
 public static class LibraryRules
 {
-    /// <summary>Items in Recently Deleted are purged after this period (catalog entry only by default).</summary>
-    public static readonly TimeSpan TrashRetention = TimeSpan.FromDays(30);
-
     public const int MaxNameLength = 200;
 
     public static string NormalizeName(string? name, string paramName)

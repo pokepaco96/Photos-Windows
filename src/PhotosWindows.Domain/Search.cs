@@ -102,33 +102,59 @@ public sealed record SmartAlbumDefinition(SmartMatch Match, IReadOnlyList<SmartR
 }
 
 /// <summary>Checks that a smart rule's value has the right shape for its field, so invalid rules are refused when saved.</summary>
+public enum SmartRuleProblem
+{
+    MissingValue,
+    NotTrueOrFalse,
+    NotAMediaType,
+    NotARating,
+    NotAnAlbum,
+    NotADayCount,
+    NotADate,
+    TooLong,
+}
+
 public static class SmartRuleValidator
 {
-    public static string? Validate(SmartRule rule)
+    /// <summary>What is wrong with a rule, in English; null when it is valid.</summary>
+    public static string? Validate(SmartRule rule) => Check(rule) switch
+    {
+        null => null,
+        SmartRuleProblem.MissingValue => $"The rule for {rule.Field} needs a value.",
+        SmartRuleProblem.NotTrueOrFalse => $"Use true or false for {rule.Field}.",
+        SmartRuleProblem.NotAMediaType => "Use Photo or Video.",
+        SmartRuleProblem.NotARating => "Rating must be a number from 0 to 5.",
+        SmartRuleProblem.NotAnAlbum => "Album rules need an album id.",
+        SmartRuleProblem.NotADayCount => "Enter a number of days.",
+        SmartRuleProblem.NotADate => "Dates must use the format YYYY-MM-DD.",
+        _ => "The value is too long.",
+    };
+
+    public static SmartRuleProblem? Check(SmartRule rule)
     {
         ArgumentNullException.ThrowIfNull(rule);
         var v = rule.Value?.Trim() ?? string.Empty;
-        if (v.Length == 0) return $"The rule for {rule.Field} needs a value.";
+        if (v.Length == 0) return SmartRuleProblem.MissingValue;
         var ci = System.Globalization.CultureInfo.InvariantCulture;
         switch (rule.Field)
         {
             case SmartField.Favorite or SmartField.Edited or SmartField.HasLocation:
-                return v.ToLowerInvariant() is "true" or "false" or "1" or "0" or "yes" or "no" ? null : $"Use true or false for {rule.Field}.";
+                return v.ToLowerInvariant() is "true" or "false" or "1" or "0" or "yes" or "no" ? null : SmartRuleProblem.NotTrueOrFalse;
             case SmartField.MediaType:
-                return Enum.TryParse<MediaType>(v, ignoreCase: true, out _) ? null : "Use Photo or Video.";
+                return Enum.TryParse<MediaType>(v, ignoreCase: true, out var type) && Enum.IsDefined(type) ? null : SmartRuleProblem.NotAMediaType;
             case SmartField.Rating:
-                return int.TryParse(v, System.Globalization.NumberStyles.Integer, ci, out var r) && r is >= 0 and <= 5 ? null : "Rating must be a number from 0 to 5.";
+                return int.TryParse(v, System.Globalization.NumberStyles.Integer, ci, out var r) && r is >= 0 and <= 5 ? null : SmartRuleProblem.NotARating;
             case SmartField.Album:
-                return long.TryParse(v, System.Globalization.NumberStyles.Integer, ci, out _) ? null : "Album rules need an album id.";
+                return long.TryParse(v, System.Globalization.NumberStyles.Integer, ci, out _) ? null : SmartRuleProblem.NotAnAlbum;
             case SmartField.CaptureDate or SmartField.ImportDate:
                 if (rule.Operator == SmartOperator.InLastDays)
                 {
-                    return int.TryParse(v, System.Globalization.NumberStyles.Integer, ci, out var d) && d is > 0 and <= 100_000 ? null : "Enter a number of days.";
+                    return int.TryParse(v, System.Globalization.NumberStyles.Integer, ci, out var d) && d is > 0 and <= 100_000 ? null : SmartRuleProblem.NotADayCount;
                 }
 
-                return DateTime.TryParseExact(v, "yyyy-MM-dd", ci, System.Globalization.DateTimeStyles.None, out _) ? null : "Dates must use the format YYYY-MM-DD.";
+                return DateTime.TryParseExact(v, "yyyy-MM-dd", ci, System.Globalization.DateTimeStyles.None, out _) ? null : SmartRuleProblem.NotADate;
             default:
-                return v.Length <= LibraryRules.MaxNameLength ? null : "The value is too long.";
+                return v.Length <= LibraryRules.MaxNameLength ? null : SmartRuleProblem.TooLong;
         }
     }
 }

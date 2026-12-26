@@ -25,7 +25,6 @@ namespace PhotosWindows.Infrastructure.Metadata;
 public sealed partial class MetadataExtractorReader : IMetadataReader
 {
     private const int MaxSidecarBytes = 1024 * 1024;
-    private const int MaxRawEntries = 400;
     private static readonly DateTime QuickTimeEpoch = new(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     private readonly ILogger<MetadataExtractorReader> _logger;
     private readonly IClock _clock;
@@ -41,7 +40,7 @@ public sealed partial class MetadataExtractorReader : IMetadataReader
         IReadOnlyList<Directory> directories;
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan);
+            using var stream = new PooledFileReader(path);
             directories = ImageMetadataReader.ReadMetadata(stream, Path.GetFileName(path));
         }
         catch (Exception ex) when (ex is ImageProcessingException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or OverflowException or IndexOutOfRangeException)
@@ -157,7 +156,6 @@ public sealed partial class MetadataExtractorReader : IMetadataReader
             Keywords = keywords,
             Rating = xmp.Rating,
             ContentIdentifier = FindContentIdentifier(dirs),
-            Raw = Flatten(dirs),
             Warnings = warnings,
         };
     }
@@ -235,7 +233,6 @@ public sealed partial class MetadataExtractorReader : IMetadataReader
             Camera = camera,
             Location = location,
             ContentIdentifier = Clean(meta?.GetString(QuickTimeMetadataHeaderDirectory.TagContentIdentifier)),
-            Raw = Flatten(dirs),
             Warnings = warnings,
         };
     }
@@ -342,24 +339,6 @@ public sealed partial class MetadataExtractorReader : IMetadataReader
         if (value is null) return null;
         var t = value.Replace("\0", string.Empty, StringComparison.Ordinal).Trim();
         return t.Length == 0 ? null : t.Length > 500 ? t[..500] : t;
-    }
-
-    private static List<MetadataEntry> Flatten(IReadOnlyList<Directory> dirs)
-    {
-        var list = new List<MetadataEntry>();
-        foreach (var d in dirs)
-        {
-            if (d.Name is "File" or "File Type") continue;
-            foreach (var t in d.Tags)
-            {
-                if (list.Count >= MaxRawEntries) return list;
-                var desc = t.Description;
-                if (string.IsNullOrWhiteSpace(desc) || desc.Length > 200 || desc.StartsWith("[", StringComparison.Ordinal) && desc.EndsWith("bytes]", StringComparison.Ordinal)) continue;
-                list.Add(new MetadataEntry(d.Name, t.Name, desc));
-            }
-        }
-
-        return list;
     }
 
     [GeneratedRegex(@"^(?<lat>[+-]\d+(\.\d+)?)(?<lon>[+-]\d+(\.\d+)?)(?<alt>[+-]\d+(\.\d+)?)?(CRS[^/]*)?/?$")]

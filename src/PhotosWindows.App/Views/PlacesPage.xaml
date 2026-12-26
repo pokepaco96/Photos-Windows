@@ -122,7 +122,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Grid Width="64" Height="64" CornerRadius="6" Background="{ThemeResource TilePlaceholderBrush}">
-                                <Image Source="{x:Bind Cover, Mode=OneWay}" Stretch="UniformToFill" />
+                                <Image Source="{x:Bind Cover.Source, Mode=OneWay}" Stretch="UniformToFill" />
                             </Grid>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />

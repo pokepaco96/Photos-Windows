@@ -2,6 +2,7 @@
     x:Class="PhotosWindows.App.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:PhotosWindows.App.Views"
     xmlns:vm="using:PhotosWindows.App.ViewModels"
     xmlns:conv="using:PhotosWindows.App.Converters">
 
@@ -12,19 +13,28 @@
             <!-- Appearance -->
             <TextBlock x:Uid="Settings_Appearance" AutomationProperties.AutomationId="Settings_Appearance" Text="Appearance" Style="{StaticResource SectionHeaderStyle}" />
             <RadioButtons x:Uid="Settings_Theme" AutomationProperties.AutomationId="Settings_Theme" Header="Theme" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
-                <x:String>System</x:String>
-                <x:String>Light</x:String>
-                <x:String>Dark</x:String>
+                <RadioButton x:Uid="Settings_ThemeSystem" AutomationProperties.AutomationId="Settings_ThemeSystem" Content="System" />
+                <RadioButton x:Uid="Settings_ThemeLight" AutomationProperties.AutomationId="Settings_ThemeLight" Content="Light" />
+                <RadioButton x:Uid="Settings_ThemeDark" AutomationProperties.AutomationId="Settings_ThemeDark" Content="Dark" />
             </RadioButtons>
+            <ComboBox x:Uid="Settings_Order" AutomationProperties.AutomationId="Settings_Order" Header="Order of the library" MinWidth="280" SelectedIndex="{x:Bind ViewModel.OrderIndex, Mode=TwoWay}">
+                <ComboBoxItem x:Uid="Settings_OrderNewest" Content="Newest first" />
+                <ComboBoxItem x:Uid="Settings_OrderOldest" Content="Oldest first" />
+                <ComboBoxItem x:Uid="Settings_OrderAdded" Content="Last added first" />
+                <ComboBoxItem x:Uid="Settings_OrderName" Content="By file name" />
+            </ComboBox>
+            <NumberBox x:Uid="Settings_SlideshowSeconds" AutomationProperties.AutomationId="Settings_SlideshowSeconds" Header="Seconds per photo in slideshows" MinWidth="280" HorizontalAlignment="Left"
+                       Minimum="1" Maximum="60" SmallChange="1" LargeChange="5" SpinButtonPlacementMode="Inline" ValidationMode="InvalidInputOverwritten"
+                       Value="{x:Bind ViewModel.SlideshowSeconds, Mode=TwoWay}" />
 
             <!-- Library -->
             <TextBlock x:Uid="Settings_Library" AutomationProperties.AutomationId="Settings_Library" Text="Library" Style="{StaticResource SectionHeaderStyle}" />
             <TextBlock Text="{x:Bind ViewModel.LibraryName, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" />
             <TextBlock AutomationProperties.AutomationId="Settings_LibraryPath" Text="{x:Bind ViewModel.LibraryPath, Mode=OneWay}" IsTextSelectionEnabled="True" Opacity="0.75" TextWrapping="Wrap" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <local:FlowPanel>
                 <Button x:Uid="Settings_OpenFolder" AutomationProperties.AutomationId="Settings_OpenFolder" Content="Open in Explorer" Command="{x:Bind ViewModel.OpenLibraryFolderCommand}" />
                 <Button x:Uid="Settings_SwitchLibrary" AutomationProperties.AutomationId="Settings_SwitchLibrary" Content="Switch library…" Command="{x:Bind ViewModel.SwitchLibraryCommand}" />
-            </StackPanel>
+            </local:FlowPanel>
             <ItemsRepeater ItemsSource="{x:Bind ViewModel.Storage}" AutomationProperties.AutomationId="Settings_Storage" Margin="0,8,0,0">
                 <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="220" MinColumnSpacing="12" MinRowSpacing="8" /></ItemsRepeater.Layout>
                 <ItemsRepeater.ItemTemplate>
@@ -44,11 +54,19 @@
             <TextBlock x:Uid="Settings_Cache" AutomationProperties.AutomationId="Settings_Cache" Text="Thumbnail cache" Style="{StaticResource SectionHeaderStyle}" />
             <TextBlock x:Uid="Settings_CacheHelp" AutomationProperties.AutomationId="Settings_CacheHelp" Text="Thumbnails can always be rebuilt. Move the cache to a faster or larger drive if you like." TextWrapping="Wrap" Opacity="0.8" />
             <TextBlock Text="{x:Bind ViewModel.CachePath, Mode=OneWay}" IsTextSelectionEnabled="True" Opacity="0.75" TextWrapping="Wrap" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <local:FlowPanel>
                 <Button x:Uid="Settings_ChangeCache" AutomationProperties.AutomationId="Settings_ChangeCache" Content="Change location…" Command="{x:Bind ViewModel.ChangeCacheCommand}" />
                 <Button x:Uid="Settings_ResetCache" AutomationProperties.AutomationId="Settings_ResetCache" Content="Use default location" Command="{x:Bind ViewModel.ResetCacheLocationCommand}" />
                 <Button x:Uid="Settings_ClearCacheButton" AutomationProperties.AutomationId="Settings_ClearCacheButton" Content="Clear cache" Command="{x:Bind ViewModel.ClearCacheCommand}" />
-            </StackPanel>
+            </local:FlowPanel>
+
+            <!-- Work in the background -->
+            <ComboBox x:Uid="Settings_BackgroundWork" AutomationProperties.AutomationId="Settings_BackgroundWork" Header="Work in the background (thumbnails and imports)" MinWidth="280" Margin="0,8,0,0" SelectedIndex="{x:Bind ViewModel.BackgroundWorkIndex, Mode=TwoWay}">
+                <ComboBoxItem x:Uid="Settings_BackgroundWorkAuto" Content="Automatic: faster while you are not using the PC" />
+                <ComboBoxItem x:Uid="Settings_BackgroundWorkHalf" Content="Reduced" />
+                <ComboBoxItem x:Uid="Settings_BackgroundWorkLeast" Content="Least: one photo at a time" />
+            </ComboBox>
+            <TextBlock x:Uid="Settings_BackgroundWorkHelp" AutomationProperties.AutomationId="Settings_BackgroundWorkHelp" Text="Thumbnails follow this setting from the next time Photos Windows is opened." TextWrapping="Wrap" Opacity="0.8" />
 
             <!-- Backup -->
             <TextBlock x:Uid="Settings_Backup" AutomationProperties.AutomationId="Settings_Backup" Text="Backup and restore" Style="{StaticResource SectionHeaderStyle}" />
@@ -56,45 +74,46 @@
                        Text="A backup contains the catalogue (albums, keywords, edits) and, optionally, the originals copied into the library. Photos added without moving are not included: back up those folders as well." />
             <CheckBox x:Uid="Settings_IncludeOriginals" AutomationProperties.AutomationId="Settings_IncludeOriginals" Content="Include originals stored in the library" IsChecked="{x:Bind ViewModel.IncludeOriginalsInBackup, Mode=TwoWay}" />
             <CheckBox x:Uid="Settings_IncludeFaceData" AutomationProperties.AutomationId="Settings_IncludeFaceData" Content="Include People data (faces, groups and names)" IsChecked="{x:Bind ViewModel.IncludeFaceDataInBackup, Mode=TwoWay}" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <local:FlowPanel>
                 <Button x:Uid="Settings_CreateBackup" AutomationProperties.AutomationId="Settings_CreateBackup" Content="Create backup…" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.CreateBackupCommand}" />
                 <Button x:Uid="Settings_VerifyBackup" AutomationProperties.AutomationId="Settings_VerifyBackup" Content="Verify a backup…" Command="{x:Bind ViewModel.VerifyBackupCommand}" />
                 <Button x:Uid="Settings_RestoreNew" AutomationProperties.AutomationId="Settings_RestoreNew" Content="Restore as new library…" Command="{x:Bind ViewModel.RestoreAsNewCommand}" />
                 <Button x:Uid="Settings_RestoreCatalog" AutomationProperties.AutomationId="Settings_RestoreCatalog" Content="Restore catalogue…" Command="{x:Bind ViewModel.RestoreCatalogCommand}" />
-            </StackPanel>
+            </local:FlowPanel>
 
             <!-- Maintenance -->
             <TextBlock x:Uid="Settings_Maintenance" AutomationProperties.AutomationId="Settings_Maintenance" Text="Check and repair" Style="{StaticResource SectionHeaderStyle}" />
             <TextBlock x:Uid="Settings_MaintenanceHelp" AutomationProperties.AutomationId="Settings_MaintenanceHelp" TextWrapping="Wrap" Opacity="0.8"
                        Text="Checks the catalogue and every file: missing or moved originals, unexpected changes and incomplete copies. Nothing is deleted without asking." />
             <CheckBox x:Uid="Settings_VerifyHashes" AutomationProperties.AutomationId="Settings_VerifyHashes" Content="Also verify file contents (slower)" IsChecked="{x:Bind ViewModel.VerifyHashes, Mode=TwoWay}" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <local:FlowPanel>
                 <Button x:Uid="Settings_Verify" AutomationProperties.AutomationId="Settings_Verify" Content="Check library" Command="{x:Bind ViewModel.VerifyLibraryCommand}" />
                 <Button x:Uid="Settings_RebuildIndex" AutomationProperties.AutomationId="Settings_RebuildIndex" Content="Rebuild search index" Command="{x:Bind ViewModel.RebuildIndexCommand}" />
-            </StackPanel>
+            </local:FlowPanel>
             <TextBlock AutomationProperties.AutomationId="Settings_VerificationSummary" Text="{x:Bind ViewModel.VerificationSummary, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind conv:Bind.VisibleIfText(ViewModel.VerificationSummary), Mode=OneWay}" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <local:FlowPanel>
                 <Button x:Uid="Settings_Relink" AutomationProperties.AutomationId="Settings_Relink" Content="Find moved files in a folder…" Command="{x:Bind ViewModel.RelinkCommand}" Visibility="{x:Bind ViewModel.HasMissing, Mode=OneWay}" />
+                <Button x:Uid="Settings_RefreshChanged" AutomationProperties.AutomationId="Settings_RefreshChanged" Content="Update changed files" Command="{x:Bind ViewModel.RefreshChangedCommand}" Visibility="{x:Bind ViewModel.HasChanged, Mode=OneWay}" />
                 <Button x:Uid="Settings_Adopt" AutomationProperties.AutomationId="Settings_Adopt" Content="Add uncatalogued copies" Command="{x:Bind ViewModel.AdoptOrphansCommand}" Visibility="{x:Bind ViewModel.HasOrphans, Mode=OneWay}" />
                 <Button x:Uid="Settings_CleanPartials" AutomationProperties.AutomationId="Settings_CleanPartials" Content="Remove incomplete copies" Command="{x:Bind ViewModel.CleanPartialsCommand}" Visibility="{x:Bind ViewModel.HasPartials, Mode=OneWay}" />
-            </StackPanel>
+            </local:FlowPanel>
 
             <!-- People -->
             <TextBlock x:Uid="Settings_People" AutomationProperties.AutomationId="Settings_People" Text="People" Style="{StaticResource SectionHeaderStyle}" />
             <TextBlock x:Uid="Settings_PeopleText" AutomationProperties.AutomationId="Settings_PeopleText" TextWrapping="Wrap" Opacity="0.8"
                        Text="Finds faces in your photos and groups the ones that look like the same person, so you can name them. Everything runs on this PC; it is off until you turn it on for a library." />
             <TextBlock AutomationProperties.AutomationId="Settings_PeopleModels" Text="{x:Bind ViewModel.PeopleModelsStatus, Mode=OneWay}" TextWrapping="Wrap" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <local:FlowPanel>
                 <Button x:Uid="Settings_DownloadFaceModels" AutomationProperties.AutomationId="Settings_DownloadFaceModels" Content="Download models…" Command="{x:Bind ViewModel.DownloadFaceModelsCommand}" Visibility="{x:Bind conv:Bind.Collapsed(ViewModel.PeopleModelsInstalled), Mode=OneWay}" />
                 <Button x:Uid="Settings_InstallFaceModels" AutomationProperties.AutomationId="Settings_InstallFaceModels" Content="Install from files…" Command="{x:Bind ViewModel.InstallFaceModelsFromFilesCommand}" Visibility="{x:Bind conv:Bind.Collapsed(ViewModel.PeopleModelsInstalled), Mode=OneWay}" />
                 <Button x:Uid="Settings_RemoveFaceModels" AutomationProperties.AutomationId="Settings_RemoveFaceModels" Content="Remove models" Command="{x:Bind ViewModel.RemoveFaceModelsCommand}" Visibility="{x:Bind ViewModel.PeopleModelsInstalled, Mode=OneWay}" />
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            </local:FlowPanel>
+            <local:FlowPanel>
                 <Button x:Uid="Settings_EnablePeople" AutomationProperties.AutomationId="Settings_EnablePeople" Content="Turn on People for this library…" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.EnablePeopleCommand}" Visibility="{x:Bind ViewModel.PeopleCanEnable, Mode=OneWay}" />
                 <Button x:Uid="Settings_AnalyzePeople" AutomationProperties.AutomationId="Settings_AnalyzePeople" Content="Analyse photos" Command="{x:Bind ViewModel.AnalyzePeopleCommand}" Visibility="{x:Bind ViewModel.PeopleEnabled, Mode=OneWay}" />
                 <Button x:Uid="Settings_ReanalyzePeople" AutomationProperties.AutomationId="Settings_ReanalyzePeople" Content="Analyse all again…" Command="{x:Bind ViewModel.ReanalyzePeopleCommand}" Visibility="{x:Bind ViewModel.PeopleEnabled, Mode=OneWay}" />
                 <Button x:Uid="Settings_DisablePeople" AutomationProperties.AutomationId="Settings_DisablePeople" Content="Turn off…" Command="{x:Bind ViewModel.DisablePeopleCommand}" Visibility="{x:Bind ViewModel.PeopleEnabled, Mode=OneWay}" />
-            </StackPanel>
+            </local:FlowPanel>
             <TextBlock AutomationProperties.AutomationId="Settings_PeopleStats" Text="{x:Bind ViewModel.PeopleStats, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.75" />
             <Button x:Uid="Settings_DeletePeopleData" AutomationProperties.AutomationId="Settings_DeletePeopleData" Content="Delete all face recognition data…" Command="{x:Bind ViewModel.DeletePeopleDataCommand}" />
 

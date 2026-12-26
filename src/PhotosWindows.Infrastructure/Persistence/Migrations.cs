@@ -11,6 +11,7 @@ internal static class Migrations
         (1, "Initial catalog", V1),
         (2, "People: faces, groups and analysis state", V2),
         (3, "Memories: hidden memories and exclusions", V3),
+        (4, "Thumbnails: photos made again with their colour profile, and indexes of what is still to be done", V4),
     ];
 
     public static int Latest => All[^1].Version;
@@ -262,5 +263,21 @@ internal static class Migrations
                 OR (kind IS NULL AND from_local IS NOT NULL AND to_local IS NOT NULL AND from_local <= to_local))
         );
         CREATE UNIQUE INDEX ux_memory_exclusions_kind ON memory_exclusions(kind) WHERE kind IS NOT NULL;
+        """;
+
+    /// <summary>
+    /// The background pass asks for the newest pending photos over and over: with the date in the index it reads just those
+    /// instead of sorting every pending photo each time (25,000 pending: 10 ms to 0.03 ms). It also asks which photos have no
+    /// visual hash: nearly always none, and finding that out read the whole table. Photos are marked as pending
+    /// because their thumbnails were made without converting the colour profile (ThumbnailService.Revision).
+    /// To go back to version 3: DROP INDEX ix_assets_unhashed; DROP INDEX ix_assets_thumb; CREATE INDEX ix_assets_thumb ON assets(thumb_state); DELETE FROM
+    /// schema_migrations WHERE version = 4; PRAGMA user_version = 3;
+    /// </summary>
+    private const string V4 = """
+        DROP INDEX IF EXISTS ix_assets_thumb;
+        CREATE INDEX ix_assets_thumb ON assets(thumb_state, capture_local);
+        DROP INDEX IF EXISTS ix_assets_unhashed;
+        CREATE INDEX ix_assets_unhashed ON assets(thumb_state) WHERE phash IS NULL AND media_type = 0;
+        UPDATE assets SET thumb_state = 0 WHERE thumb_state = 1 AND media_type = 0;
         """;
 }

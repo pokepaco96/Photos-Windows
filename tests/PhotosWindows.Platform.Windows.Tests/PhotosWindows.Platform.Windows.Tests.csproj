@@ -11,6 +11,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\PhotosWindows.Platform.Windows\PhotosWindows.Platform.Windows.csproj" />
+    <ProjectReference Include="..\..\src\PhotosWindows.Imaging\PhotosWindows.Imaging.csproj" />
+    <!-- Synthetic: six flat colours, made with tools/heic-bench/make_heic.py. -->
+    <None Include="Assets\*.heic" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Xunit.SkippableFact" />

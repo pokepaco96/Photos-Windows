@@ -1,3 +1,4 @@
+using System.Numerics;
 using PhotosWindows.Application.Abstractions;
 using PhotosWindows.Domain;
 
@@ -19,8 +20,17 @@ public static class FaceClustering
     public static float Similarity(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         if (a.Length != b.Length) throw new ArgumentException("Descriptors have different sizes.");
-        var dot = 0f;
-        for (var i = 0; i < a.Length; i++) dot += a[i] * b[i];
+        // Several numbers at a time: grouping a library compares millions of descriptors.
+        var (first, second) = (Vector<float>.Zero, Vector<float>.Zero);
+        var i = 0;
+        for (; i <= a.Length - 2 * Vector<float>.Count; i += 2 * Vector<float>.Count)
+        {
+            first += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
+            second += new Vector<float>(a[(i + Vector<float>.Count)..]) * new Vector<float>(b[(i + Vector<float>.Count)..]);
+        }
+
+        var dot = Vector.Sum(first + second);
+        for (; i < a.Length; i++) dot += a[i] * b[i];
         return dot;
     }
 

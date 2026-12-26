@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using PhotosWindows.Application.Abstractions;
 using Windows.Graphics.Imaging;
@@ -16,22 +15,45 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
 {
     private readonly ILogger<WindowsVideoFrameExtractor> _logger;
 
-    public WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger) => _logger = logger;
+    private readonly Func<StorageFile, uint, Task<StorageItemThumbnail>> _askShell;
+    private readonly NativeCallGuard _shell;
+    private readonly NativeCallGuard _mediaFoundation;
+
+    public WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger)
+        : this(logger, AskShellAsync, TimeSpan.FromSeconds(8))
+    {
+    }
+
+    /// <summary>Tests give their own shell and guard.</summary>
+    internal WindowsVideoFrameExtractor(ILogger<WindowsVideoFrameExtractor> logger, Func<StorageFile, uint, Task<StorageItemThumbnail>> askShell, TimeSpan shellTimeout, NativeCallGuard? mediaFoundation = null)
+    {
+        _logger = logger;
+        _askShell = askShell;
+        _shell = new NativeCallGuard(shellTimeout, maxStuck: 2);
+        // Decoding a frame of a long 4K HEVC takes seconds; one that never ends must not keep every other video waiting.
+        _mediaFoundation = mediaFoundation ?? new NativeCallGuard(TimeSpan.FromSeconds(25), maxStuck: 1);
+    }
+
+    private static Task<StorageItemThumbnail> AskShellAsync(StorageFile file, uint size) =>
+        OrdinaryThread.ReturnAsync(file.GetThumbnailAsync(ThumbnailMode.SingleItem, size, ThumbnailOptions.ResizeThumbnail).AsTask());
+
+    /// <summary>Requests to the shell that did not end in time (tests).</summary>
+    internal int ShellTimeouts => _shell.TimedOut;
 
     public async Task<RasterImage?> ExtractPosterFrameAsync(string path, int maxLongSide, CancellationToken cancellationToken)
     {
         StorageFile file;
         try
         {
-            file = await StorageFile.GetFileFromPathAsync(path).AsTask(cancellationToken).ConfigureAwait(false);
+            file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "Cannot open {File} for a poster frame", Path.GetFileName(path));
             return null;
         }
 
-        var shell = await FromShellAsync(file, maxLongSide, cancellationToken).ConfigureAwait(false);
+        var shell = _shell.IsOpen ? await FromShellAsync(file, maxLongSide, cancellationToken).ConfigureAwait(false) : null;
         if (shell is not null) return shell;
 
         // One in-process Media Foundation extraction at a time, and it counts against the process-wide limit on heavy
@@ -42,9 +64,10 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
         {
             using var slot = await HeavyDecodeGate.Shared.AcquireAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            if (!_mediaFoundation.IsOpen) throw new DecoderBusyException("Media Foundation has not come back from an earlier video."); // this one is not to blame
             var reader = await FromSourceReaderAsync(path, cancellationToken).ConfigureAwait(false);
-            if (reader is not null) return reader;
-            return await FromMediaFoundationAsync(file, maxLongSide, cancellationToken).ConfigureAwait(false);
+            if (reader is not null || !_mediaFoundation.IsOpen) return reader;
+            return (await _mediaFoundation.RunAsync(() => FromMediaFoundationAsync(file, maxLongSide, cancellationToken)).ConfigureAwait(false)).Result;
         }
         finally
         {
@@ -56,22 +79,22 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
 
     /// <summary>
     /// Software decode of one frame (see <see cref="MediaFoundationFrameReader"/>); null when Media Foundation cannot
-    /// read the file. Runs off the caller's thread and is never abandoned: the slot stays taken while it works.
+    /// read the file. Runs off the caller's thread; the slot stays taken while it works, unless it never comes back.
     /// </summary>
     private async Task<RasterImage?> FromSourceReaderAsync(string path, CancellationToken cancellationToken)
     {
         try
         {
-            RasterImage frame;
-            using (DecodeActivity.Begin(DecodeKind.VideoSourceReader))
+            var (answered, frame) = await _mediaFoundation.RunAsync(() => Task.Run(() =>
             {
-                frame = await Task.Run(() => MediaFoundationFrameReader.Read(Path.GetFullPath(path)), CancellationToken.None).ConfigureAwait(false);
-            }
-
+                using var activity = DecodeActivity.Begin(DecodeKind.VideoSourceReader);
+                return MediaFoundationFrameReader.Read(Path.GetFullPath(path));
+            }, CancellationToken.None)).ConfigureAwait(false);
+            if (!answered) _logger.LogWarning("Media Foundation did not answer about a video in time; no more videos are decoded until it does");
             cancellationToken.ThrowIfCancellationRequested();
             return frame;
         }
-        catch (Exception ex) when (ex is COMException or InvalidDataException or ArgumentException or InvalidCastException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogInformation(ex, "Source Reader could not read a frame of {File}", Path.GetFileName(path));
             return null;
@@ -83,20 +106,27 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
     {
         try
         {
-            // Never abandoned (see WicRasterDecoder): the caller's worker slot must stay taken while Windows works.
+            // Not abandoned when cancelled (see WicRasterDecoder): the caller's worker slot must stay taken while Windows
+            // works. But the work is done by another process, which sometimes never answers. Reading its answer is inside
+            // the limit too: it is that process's memory.
             cancellationToken.ThrowIfCancellationRequested();
-            using var activity = DecodeActivity.Begin(DecodeKind.VideoShell);
-            using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, (uint)Math.Clamp(maxLongSide, 64, 2048), ThumbnailOptions.ResizeThumbnail)
-                .AsTask().ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
+            var (answered, frame) = await _shell.RunAsync(async () =>
             {
-                return null; // A generic file icon: no shell thumbnail handler (e.g. Windows Server) or no decoder.
+                using var activity = DecodeActivity.Begin(DecodeKind.VideoShell);
+                using var thumbnail = await _askShell(file, (uint)Math.Clamp(maxLongSide, 64, 2048)).ConfigureAwait(false);
+                // Otherwise a generic file icon: no shell thumbnail handler (e.g. Windows Server) or no decoder.
+                return thumbnail is { Type: ThumbnailType.Image } ? await DecodeAsync(thumbnail, CancellationToken.None).ConfigureAwait(false) : null;
+            }).ConfigureAwait(false);
+            if (!answered)
+            {
+                _logger.LogWarning("Windows did not answer about the thumbnail of a video in time ({Stuck} waiting); decoding a frame instead", _shell.Stuck);
+                return null;
             }
 
-            return await DecodeAsync(thumbnail, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return frame;
         }
-        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "No shell thumbnail for {File}", file.Name);
             return null;
@@ -132,7 +162,7 @@ public sealed class WindowsVideoFrameExtractor : IVideoFrameExtractor
             // placeholder is better than a black tile. This path runs only after the Source Reader failed.
             return IsBlankFrame(frame) ? null : frame;
         }
-        catch (Exception ex) when (ex is COMException or ArgumentException or UnauthorizedAccessException or FileNotFoundException or InvalidOperationException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogInformation(ex, "No poster frame for {File}: no decoder for this video", file.Name);
             return null;

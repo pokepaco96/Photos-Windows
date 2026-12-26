@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.UI.Dispatching;
 using PhotosWindows.App.ViewModels;
 using PhotosWindows.Imaging;
 using PhotosWindows.Infrastructure;
@@ -17,11 +16,12 @@ public static class AppHost
     /// <summary>Environment variable that points the app to an alternate profile folder (portable use, isolated QA runs).</summary>
     public const string DataDirVariable = "PHOTOSWINDOWS_DATA_DIR";
 
-    public static IServiceProvider Build(DispatcherQueue dispatcher)
+    /// <summary>Settings, recent libraries and logs: %LOCALAPPDATA%\PhotosWindows, or the portable/alternate profile folder.</summary>
+    public static DefaultAppPaths Paths { get; } = new(Environment.GetEnvironmentVariable(DataDirVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? Path.GetFullPath(dir) : null);
+
+    public static IServiceProvider Build()
     {
-        // Optional portable/alternate profile (settings, recent libraries, logs). Default: %LOCALAPPDATA%\PhotosWindows.
-        var dataDir = Environment.GetEnvironmentVariable(DataDirVariable);
-        var paths = new DefaultAppPaths(string.IsNullOrWhiteSpace(dataDir) ? null : Path.GetFullPath(dataDir));
+        var paths = Paths;
         var services = new ServiceCollection();
         services.AddLogging(b =>
         {
@@ -42,10 +42,13 @@ public static class AppHost
 
         services.AddPhotosWindowsMachineLearning();
 
-        services.AddSingleton(new UiThread(dispatcher));
+        services.AddSingleton<UiThread>();
         services.AddSingleton<WindowContext>();
+        services.AddSingleton<WindowMemory>();
         services.AddSingleton<NavigationService>();
         services.AddSingleton<DialogService>();
+        services.AddSingleton<Announcer>();
+        services.AddSingleton<UndoNotice>();
         services.AddSingleton<ThemeService>();
         services.AddSingleton<ImageLoader>();
         services.AddSingleton<ThumbnailProgress>();
@@ -55,6 +58,7 @@ public static class AppHost
         services.AddSingleton<SelectionActions>();
         services.AddSingleton<PeopleCoordinator>();
 
+        services.AddSingleton<FirstPhotos>();
         services.AddSingleton<ShellViewModel>();
         services.AddTransient<WelcomeViewModel>();
         // LibraryViewModel and PeopleViewModel are IDisposable: their pages create them with ActivatorUtilities, never
@@ -62,6 +66,7 @@ public static class AppHost
         services.AddTransient<ViewerViewModel>();
         services.AddTransient<EditorViewModel>();
         services.AddTransient<AlbumsViewModel>();
+        services.AddTransient<KeywordsViewModel>();
         services.AddTransient<PlacesViewModel>();
         services.AddTransient<MemoriesViewModel>();
         services.AddTransient<DevicesViewModel>();

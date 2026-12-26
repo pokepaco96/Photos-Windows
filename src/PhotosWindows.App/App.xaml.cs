@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using PhotosWindows.App.Services;
+using PhotosWindows.App.ViewModels;
 
 namespace PhotosWindows.App;
 
@@ -12,7 +13,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     public App()
     {
-        ApplyQaLanguage();
+        StartupClock.Mark("app");
         InitializeComponent();
         UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += (_, e) =>
@@ -29,9 +30,10 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        Services = AppHost.Build(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+        StartupClock.Mark("launched");
+        Services = Program.Services.GetAwaiter().GetResult();
+        Services.GetRequiredService<UiThread>().Attach(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         _logger = Services.GetRequiredService<ILogger<App>>();
-        _logger.LogInformation("Photos Windows {Version} starting", typeof(App).Assembly.GetName().Version);
 
         // XAML problems (missing resources, failed bindings) are reported with their details in the local log.
         DebugSettings.IsXamlResourceReferenceTracingEnabled = true;
@@ -54,6 +56,9 @@ public partial class App : Microsoft.UI.Xaml.Application
 
         Services.GetRequiredService<WindowContext>().Attach(_window);
         _window.Activate();
+        StartupClock.Mark("window");
+        var window = _window;
+        Program.Instance?.OnAnotherStarted(() => window.DispatcherQueue.TryEnqueue(window.BringToFront));
         _ = StartAsync(_window);
     }
 
@@ -61,6 +66,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         try
         {
+            await Program.Opening;
             await window.InitializeAsync();
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or Microsoft.UI.Xaml.Markup.XamlParseException or InvalidOperationException)
@@ -70,36 +76,20 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
     }
 
-    /// <summary>
-    /// QA only: PW_QA_LANGUAGE (en-US or es-ES) runs the app in that language whatever the Windows display language, so
-    /// the UI automation suite, written against the English strings, also runs on a Spanish desktop. Unset, nothing
-    /// changes. Set before any resource or XAML is loaded.
-    /// </summary>
-    private static void ApplyQaLanguage()
-    {
-        var language = Environment.GetEnvironmentVariable("PW_QA_LANGUAGE");
-        if (language is not ("en-US" or "es-ES")) return;
-        Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = language;
-        var culture = System.Globalization.CultureInfo.GetCultureInfo(language);
-        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;
-        System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = culture;
-        System.Globalization.CultureInfo.CurrentCulture = culture;
-        System.Globalization.CultureInfo.CurrentUICulture = culture;
-    }
-
     /// <summary>Last-resort message when the UI cannot be shown at all (instead of exiting silently).</summary>
     private static void FatalStartupError(Exception ex)
     {
         var logs = Services.GetRequiredService<PhotosWindows.Application.Abstractions.IAppPaths>().LogsPath;
         _ = NativeMethods.MessageBoxW(IntPtr.Zero,
-            $"Photos Windows could not start.\n\n{ex.Message}\n\nDetails were written to:\n{logs}",
+            Loc.Format("Error_CannotStart", ErrorText.For(ex), logs),
             "Photos Windows", 0x10);
         Current.Exit();
     }
 
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
-        _logger?.LogCritical(e.Exception, "Unhandled UI exception");
+        // The exception often says only "Unspecified error": what XAML could not do is in the event.
+        _logger?.LogCritical(e.Exception, "Unhandled UI exception: {Detail}", e.Message);
         // Keep the app alive for recoverable errors and tell the user; the catalog is transactional, so no partial writes remain.
         e.Handled = true;
         if (_window is not null)

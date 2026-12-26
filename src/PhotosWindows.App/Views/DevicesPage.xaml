@@ -2,17 +2,19 @@
     x:Class="PhotosWindows.App.Views.DevicesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:conv="using:PhotosWindows.App.Converters"
     xmlns:vm="using:PhotosWindows.App.ViewModels"
-    NavigationCacheMode="Disabled">
+    NavigationCacheMode="Required">
 
     <Page.Resources>
         <DataTemplate x:Key="DeviceTileTemplate" x:DataType="vm:DeviceItemViewModel">
             <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4">
                 <FontIcon Glyph="&#xEB9F;" FontSize="22" Opacity="0.3" />
-                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
+                <!-- The tile already says the name: for a screen reader, these two would only be more steps to go through. -->
+                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw" />
                 <FontIcon Glyph="&#xE714;" Style="{StaticResource BadgeIconStyle}" Margin="6" HorizontalAlignment="Left" VerticalAlignment="Bottom" Visibility="{x:Bind IsVideo}" />
                 <Border VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="4" Padding="4,1" CornerRadius="3" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}">
-                    <TextBlock Text="{x:Bind Name}" FontSize="10" MaxWidth="110" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Name}" FontSize="10" MaxWidth="110" TextTrimming="CharacterEllipsis" AutomationProperties.AccessibilityView="Raw" />
                 </Border>
             </Grid>
         </DataTemplate>
@@ -82,7 +84,14 @@
                     <Setter Property="Margin" Value="2" />
                 </Style>
             </GridView.ItemContainerStyle>
+            <GridView.ItemsPanel>
+                <!-- Each tile made ahead is read from the phone: by default four screens of them. -->
+                <ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" CacheLength="1" /></ItemsPanelTemplate>
+            </GridView.ItemsPanel>
         </GridView>
+        <Grid Grid.Row="3" IsHitTestVisible="False">
+            <Rectangle x:Name="SelectionBox" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" Style="{StaticResource SelectionBoxStyle}" />
+        </Grid>
         <ProgressRing Grid.Row="3" AutomationProperties.AutomationId="Devices_Loading" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
 
         <!-- Preview of the single selected item, read from the device; nothing is stored. -->
@@ -98,8 +107,8 @@
             <TextBlock Grid.Row="2" AutomationProperties.AutomationId="Devices_PreviewNote" Text="{x:Bind ViewModel.PreviewNote, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" TextWrapping="Wrap" />
         </Grid>
 
-        <!-- Import -->
-        <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Spacing="6">
+        <!-- Import. Not while the help says how to connect a phone: there is nothing to import, and in a small window both did not fit. -->
+        <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Spacing="6" Visibility="{x:Bind conv:Bind.CollapsedUnless(ViewModel.ShowHelp, ViewModel.IsImporting), Mode=OneWay}">
             <TextBlock x:Uid="Devices_ModeHeader" Text="After importing" Style="{StaticResource BodyStrongTextBlockStyle}" />
             <RadioButton x:Uid="Devices_ModeKeep" AutomationProperties.AutomationId="Devices_ModeKeep" GroupName="DeviceImportMode" Content="Keep the items on the device (nothing is changed on it)"
                          IsChecked="True" IsEnabled="{x:Bind ViewModel.IsIdle, Mode=OneWay}" />
@@ -112,6 +121,7 @@
                 <Button x:Uid="Devices_ImportSelection" AutomationProperties.AutomationId="Devices_ImportSelection" Content="Import selection" Style="{StaticResource AccentButtonStyle}"
                         Command="{x:Bind ViewModel.ImportSelectionCommand}" IsEnabled="{x:Bind ViewModel.CanImportSelection, Mode=OneWay}" />
                 <Button x:Uid="Devices_ImportAll" AutomationProperties.AutomationId="Devices_ImportAll" Content="Import all" Command="{x:Bind ViewModel.ImportAllCommand}" IsEnabled="{x:Bind ViewModel.CanImportAll, Mode=OneWay}" />
+                <TextBlock AutomationProperties.AutomationId="Devices_SelectionText" Text="{x:Bind ViewModel.SelectionText, Mode=OneWay}" VerticalAlignment="Center" Margin="8,0,0,0" Opacity="0.8" />
                 <Button x:Uid="Devices_Cancel" AutomationProperties.AutomationId="Devices_Cancel" Content="Cancel" Command="{x:Bind ViewModel.CancelImportCommand}" Visibility="{x:Bind ViewModel.IsImporting, Mode=OneWay}" />
             </StackPanel>
             <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.IsImporting, Mode=OneWay}">

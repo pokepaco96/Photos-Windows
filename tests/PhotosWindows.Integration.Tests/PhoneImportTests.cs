@@ -317,6 +317,20 @@ public sealed class PhoneImportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_photo_whose_only_copy_here_is_in_recently_deleted_stays_on_the_device()
+    {
+        await Import(PhoneImportMode.KeepOnDevice, i => i.ObjectId == _a);
+        await _host.Assets.MoveToTrashAsync((await _host.AllAsync()).Select(a => a.Id).ToList(), DateTime.UtcNow, CancellationToken.None);
+
+        var again = await Import(PhoneImportMode.DeleteAfterVerifiedCopy, i => i.ObjectId == _a);
+
+        var item = Assert.Single(again.Items);
+        Assert.Equal((PhoneItemStatus.AlreadyInLibrary, false), (item.Status, item.DeletedFromDevice));
+        Assert.NotNull(item.KeptReason);
+        Assert.Contains("IMG_0001.JPG", _phone.Names.Take(2));
+    }
+
+    [Fact]
     public async Task Devices_without_sizes_or_dates_and_locked_or_absent_devices_are_handled()
     {
         _phone.HideSizes = true;

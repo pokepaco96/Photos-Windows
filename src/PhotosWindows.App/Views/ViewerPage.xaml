@@ -5,6 +5,8 @@
     xmlns:vm="using:PhotosWindows.App.ViewModels"
     xmlns:conv="using:PhotosWindows.App.Converters"
     IsTabStop="True"
+    AutomationProperties.AutomationId="Viewer_Page"
+    AutomationProperties.Name="{x:Bind ViewModel.Asset.FileName, Mode=OneWay, FallbackValue=''}"
     UseSystemFocusVisuals="False"
     KeyDown="OnKeyDown"
     PreviewKeyDown="OnPreviewKeyDown"
@@ -54,6 +56,7 @@
                 <AppBarButton.Icon><FontIcon Glyph="&#xE740;" /></AppBarButton.Icon>
             </AppBarButton>
             <CommandBar.SecondaryCommands>
+                <AppBarButton x:Uid="Viewer_ActualSize" AutomationProperties.AutomationId="Viewer_ActualSize" Label="Actual size (100 %)" Click="OnActualSize" KeyboardAcceleratorTextOverride="Z" Visibility="{x:Bind ViewModel.IsPhoto, Mode=OneWay}" />
                 <AppBarButton x:Uid="Cmd_AddToAlbum" AutomationProperties.AutomationId="Cmd_AddToAlbum" Label="Add to album" Command="{x:Bind ViewModel.AddToAlbumCommand}" />
                 <AppBarButton x:Uid="Cmd_Export" AutomationProperties.AutomationId="Cmd_Export" Label="Export" Command="{x:Bind ViewModel.ExportCommand}" />
                 <AppBarButton x:Uid="Cmd_Delete" AutomationProperties.AutomationId="Cmd_Delete" Label="Delete" Icon="Delete" Command="{x:Bind ViewModel.DeleteCommand}" />
@@ -66,13 +69,18 @@
                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                           Visibility="{x:Bind conv:Bind.Collapsed(ViewModel.IsVideo), Mode=OneWay}"
                           DoubleTapped="OnImageDoubleTapped" ViewChanged="OnZoomerViewChanged">
-                <Image x:Name="Photo" AutomationProperties.AutomationId="Viewer_Photo" Source="{x:Bind ViewModel.Image, Mode=OneWay}" Stretch="Uniform" ImageOpened="OnPhotoOpened" ImageFailed="OnPhotoFailed" RenderTransformOrigin="0.5,0.5"
-                       AutomationProperties.Name="{x:Bind ViewModel.Asset.FileName, Mode=OneWay, FallbackValue=''}"
-                       AutomationProperties.HelpText="{x:Bind ViewModel.LoadState, Mode=OneWay}">
-                    <Image.RenderTransform>
+                <!-- No layout rounding: whole units here become several pixels once zoomed in, and the detail would not fit its place. -->
+                <Grid x:Name="PhotoBox" UseLayoutRounding="False" RenderTransformOrigin="0.5,0.5">
+                    <Grid.RenderTransform>
                         <RotateTransform Angle="{x:Bind ViewModel.RotationAngle, Mode=OneWay}" />
-                    </Image.RenderTransform>
-                </Image>
+                    </Grid.RenderTransform>
+                    <Image x:Name="Photo" AutomationProperties.AutomationId="Viewer_Photo" Source="{x:Bind ViewModel.Image, Mode=OneWay}" Stretch="Uniform" ImageOpened="OnPhotoOpened" ImageFailed="OnPhotoFailed"
+                           AutomationProperties.Name="{x:Bind ViewModel.Asset.FileName, Mode=OneWay, FallbackValue=''}"
+                           AutomationProperties.ItemStatus="{x:Bind ViewModel.DetailText, Mode=OneWay}"
+                           AutomationProperties.HelpText="{x:Bind ViewModel.LoadState, Mode=OneWay}" />
+                    <!-- The visible part of a big photo at full detail, exactly over the same part of the picture below. -->
+                    <Image x:Name="Detail" Source="{x:Bind ViewModel.Detail, Mode=OneWay}" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                </Grid>
             </ScrollViewer>
             <MediaPlayerElement x:Name="Player" AutomationProperties.AutomationId="Viewer_Player" AreTransportControlsEnabled="True" Visibility="{x:Bind ViewModel.IsVideo, Mode=OneWay}" />
             <InfoBar IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}" IsClosable="False" Severity="Warning" VerticalAlignment="Top" Margin="24"
@@ -100,7 +108,7 @@
                         <DataTemplate x:DataType="x:String">
                             <Grid Padding="8,2" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                                 <TextBlock Text="{x:Bind}" VerticalAlignment="Center" />
-                                <Button HorizontalAlignment="Right" Padding="4" Background="Transparent" BorderThickness="0" Click="OnRemoveKeyword" Tag="{x:Bind}" AutomationProperties.Name="Remove keyword">
+                                <Button HorizontalAlignment="Right" Padding="4" Background="Transparent" BorderThickness="0" Click="OnRemoveKeyword" Tag="{x:Bind}" x:Uid="Info_RemoveKeyword" AutomationProperties.Name="Remove keyword" AutomationProperties.HelpText="{x:Bind}">
                                     <FontIcon Glyph="&#xE711;" FontSize="10" />
                                 </Button>
                             </Grid>
@@ -134,6 +142,7 @@
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
+                <HyperlinkButton x:Uid="Info_ChangeDate" AutomationProperties.AutomationId="Info_ChangeDate" Content="Change date…" Command="{x:Bind ViewModel.ChangeDateCommand}" />
                 <HyperlinkButton x:Uid="Info_ClearLocation" AutomationProperties.AutomationId="Info_ClearLocation" Content="Remove location from catalogue" Command="{x:Bind ViewModel.ClearLocationCommand}" />
             </StackPanel>
         </ScrollViewer>

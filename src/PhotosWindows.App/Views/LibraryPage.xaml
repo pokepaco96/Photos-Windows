@@ -7,19 +7,53 @@
     NavigationCacheMode="Disabled">
 
     <Page.Resources>
+        <!-- The title of a day: it looks like text and lights up under the pointer. -->
+        <Style x:Key="GroupHeaderStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="Margin" Value="-6,0,0,0" />
+            <!-- That of WinUI, with its transitions, takes 1 ms of the window each time the grid goes to another place. -->
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="4" AutomationProperties.AccessibilityView="Raw">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Presenter.Background" Value="{ThemeResource ButtonBackgroundPointerOver}" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource ButtonForegroundPointerOver}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Presenter.Background" Value="{ThemeResource ButtonBackgroundPressed}" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource ButtonForegroundPressed}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </ContentPresenter>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- As few elements as possible: there are hundreds of tiles, and WinUI goes through every element known to the code each
+             time memory is collected (a fifth of a frame for each hundred tiles). What few photos need is only made for them. -->
         <DataTemplate x:Key="TileTemplate" x:DataType="vm:AssetItemViewModel">
-            <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName}">
-                <FontIcon Glyph="&#xEB9F;" FontSize="28" Opacity="0.35" Visibility="{x:Bind ThumbnailFailed, Mode=OneWay}" />
-                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="4"
+            <Grid Background="{ThemeResource TilePlaceholderBrush}" CornerRadius="4">
+                <FontIcon x:Name="Failed" x:Load="{x:Bind ThumbnailFailed, Mode=OneWay}" Glyph="&#xEB9F;" FontSize="28" Opacity="0.35" />
+                <!-- The tile says everything in its own name: for a screen reader, these would only be more steps to go through. -->
+                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw" />
+                <!-- Made by ShowBadges the first time a tile has a photo with something to say. -->
+                <StackPanel x:Name="Badges" x:DeferLoadStrategy="Lazy" Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="4"
                             Padding="4,2" CornerRadius="4" Background="{ThemeResource BadgeBackgroundBrush}" Visibility="{x:Bind HasBadges, Mode=OneWay}">
-                    <FontIcon Glyph="&#xEB52;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsFavorite, Mode=OneWay}" />
-                    <FontIcon Glyph="&#xE714;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsVideo}" />
-                    <TextBlock Text="{x:Bind DurationText}" Foreground="White" FontSize="11" Margin="4,0,0,0" Visibility="{x:Bind IsVideo}" />
-                    <FontIcon Glyph="&#xE8B8;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsLive}" />
-                    <TextBlock Text="RAW" Foreground="White" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,0" Visibility="{x:Bind IsRaw}" />
-                    <FontIcon Glyph="&#xE70F;" Style="{StaticResource BadgeIconStyle}" Visibility="{x:Bind IsEdited}" />
-                    <FontIcon Glyph="&#xE7BA;" Style="{StaticResource BadgeIconStyle}" Foreground="Orange" Visibility="{x:Bind IsUnavailable}" />
+                    <TextBlock x:Name="Icons" x:Load="{x:Bind HasBadgeIcons, Mode=OneWay}" Text="{x:Bind BadgeIcons, Mode=OneWay}" FontFamily="{ThemeResource SymbolThemeFontFamily}" Foreground="White" FontSize="12" Margin="4,0,0,0" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock x:Name="Length" x:Load="{x:Bind IsVideo}" Text="{x:Bind DurationText, Mode=OneWay}" Foreground="White" FontSize="11" Margin="4,0,0,0" AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock x:Name="Raw" x:Load="{x:Bind IsRaw}" Text="RAW" Foreground="White" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,0" AutomationProperties.AccessibilityView="Raw" />
+                    <FontIcon x:Name="Unavailable" x:Load="{x:Bind IsUnavailable, Mode=OneWay}" Glyph="&#xE7BA;" Style="{StaticResource BadgeIconStyle}" Foreground="Orange" />
                 </StackPanel>
             </Grid>
         </DataTemplate>
@@ -49,7 +83,7 @@
                     <ComboBoxItem x:Uid="Group_Years" AutomationProperties.AutomationId="Group_Years" Content="Years" />
                     <ComboBoxItem x:Uid="Group_None" AutomationProperties.AutomationId="Group_None" Content="All" />
                 </ComboBox>
-                <ComboBox AutomationProperties.AutomationId="MediaFilterCombo" SelectedIndex="{x:Bind ViewModel.MediaFilterIndex, Mode=TwoWay}" MinWidth="110" AutomationProperties.Name="Media type">
+                <ComboBox x:Uid="Library_MediaFilter" AutomationProperties.AutomationId="MediaFilterCombo" SelectedIndex="{x:Bind ViewModel.MediaFilterIndex, Mode=TwoWay}" MinWidth="110" AutomationProperties.Name="Media type">
                     <ComboBoxItem x:Uid="Filter_All" AutomationProperties.AutomationId="Filter_All" Content="Photos and videos" />
                     <ComboBoxItem x:Uid="Filter_Photos" AutomationProperties.AutomationId="Filter_Photos" Content="Photos" />
                     <ComboBoxItem x:Uid="Filter_Videos" AutomationProperties.AutomationId="Filter_Videos" Content="Videos" />
@@ -57,7 +91,7 @@
                 <ToggleButton IsChecked="{x:Bind ViewModel.FavoritesOnly, Mode=TwoWay}" x:Uid="Filter_Favorites" AutomationProperties.AutomationId="Filter_Favorites" ToolTipService.ToolTip="Favorites only" AutomationProperties.Name="Favorites only">
                     <FontIcon Glyph="&#xEB51;" FontSize="14" />
                 </ToggleButton>
-                <Slider x:Name="ZoomSlider" Width="140" Minimum="90" Maximum="360" StepFrequency="10" Value="{x:Bind ViewModel.ItemSize, Mode=TwoWay}"
+                <Slider x:Name="ZoomSlider" IsThumbToolTipEnabled="False" Width="140" Minimum="90" Maximum="360" StepFrequency="10" Value="{x:Bind ViewModel.ItemSize, Mode=TwoWay}"
                         x:Uid="Library_Zoom" AutomationProperties.AutomationId="Library_Zoom" ToolTipService.ToolTip="Thumbnail size" AutomationProperties.Name="Thumbnail size" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
@@ -106,67 +140,111 @@
                 <AppBarButton x:Uid="Cmd_Keywords" AutomationProperties.AutomationId="Cmd_Keywords" Label="Add keywords…" Command="{x:Bind ViewModel.AddKeywordsCommand}" IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE8EC;" /></AppBarButton.Icon>
                 </AppBarButton>
+                <AppBarButton x:Uid="Cmd_Date" AutomationProperties.AutomationId="Cmd_Date" Label="Change date…" Icon="Calendar" Command="{x:Bind ViewModel.ChangeDateCommand}" IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
                 <AppBarButton x:Uid="Cmd_Hide" AutomationProperties.AutomationId="Cmd_Hide" Label="Hide" Command="{x:Bind ViewModel.HideCommand}" IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsNormalScope, Mode=OneWay}">
                     <AppBarButton.Icon><FontIcon Glyph="&#xED1A;" /></AppBarButton.Icon>
                 </AppBarButton>
             </CommandBar.SecondaryCommands>
         </CommandBar>
 
-        <GridView
-            x:Name="AssetsGrid"
-            AutomationProperties.AutomationId="AssetsGrid"
-            Grid.Row="2"
-            Margin="-4,0,-24,0"
-            Padding="0,0,24,24"
-            SelectionMode="Extended"
-            IsItemClickEnabled="False"
-            ItemTemplate="{StaticResource TileTemplate}"
-            ContainerContentChanging="OnContainerContentChanging"
-            SelectionChanged="OnSelectionChanged"
-            DoubleTapped="OnDoubleTapped"
-            RightTapped="OnRightTapped"
-            PreviewKeyDown="OnGridKeyDown"
-            DragItemsCompleted="OnDragItemsCompleted"
-            AutomationProperties.Name="Photos">
-            <GridView.ItemContainerStyle>
-                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
-                    <Setter Property="Margin" Value="2" />
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="VerticalContentAlignment" Value="Stretch" />
-                </Style>
-            </GridView.ItemContainerStyle>
-            <GridView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <ItemsWrapGrid Orientation="Horizontal" AreStickyGroupHeadersEnabled="True" CacheLength="2" />
-                </ItemsPanelTemplate>
-            </GridView.ItemsPanel>
-            <GridView.GroupStyle>
-                <GroupStyle>
-                    <GroupStyle.HeaderTemplate>
-                        <DataTemplate x:DataType="vm:AssetGroup">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="{x:Bind Title}" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="{x:Bind CountText}" Opacity="0.6" VerticalAlignment="Bottom" Margin="0,0,0,3" />
-                            </StackPanel>
-                        </DataTemplate>
-                    </GroupStyle.HeaderTemplate>
-                </GroupStyle>
-            </GridView.GroupStyle>
-            <GridView.ContextFlyout>
-                <MenuFlyout>
-                    <MenuFlyoutItem x:Uid="Cmd_OpenItem" AutomationProperties.AutomationId="Cmd_OpenItem" Text="Open" Click="OnOpenSelected" />
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Uid="Cmd_FavoriteMenu" AutomationProperties.AutomationId="Cmd_FavoriteMenu" Text="Favorite" Command="{x:Bind ViewModel.FavoriteCommand}" />
-                    <MenuFlyoutItem x:Uid="Cmd_UnfavoriteMenu" AutomationProperties.AutomationId="Cmd_UnfavoriteMenu" Text="Remove from favorites" Command="{x:Bind ViewModel.UnfavoriteCommand}" />
-                    <MenuFlyoutItem x:Uid="Cmd_AddToAlbumMenu" AutomationProperties.AutomationId="Cmd_AddToAlbumMenu" Text="Add to album…" Command="{x:Bind ViewModel.AddToAlbumCommand}" />
-                    <MenuFlyoutItem x:Uid="Cmd_KeywordsMenu" AutomationProperties.AutomationId="Cmd_KeywordsMenu" Text="Add keywords…" Command="{x:Bind ViewModel.AddKeywordsCommand}" />
-                    <MenuFlyoutItem x:Uid="Cmd_ExportMenu" AutomationProperties.AutomationId="Cmd_ExportMenu" Text="Export…" Command="{x:Bind ViewModel.ExportCommand}" />
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Uid="Cmd_HideMenu" AutomationProperties.AutomationId="Cmd_HideMenu" Text="Hide" Command="{x:Bind ViewModel.HideCommand}" />
-                    <MenuFlyoutItem x:Uid="Cmd_DeleteMenu" AutomationProperties.AutomationId="Cmd_DeleteMenu" Text="Delete" Command="{x:Bind ViewModel.TrashCommand}" />
-                </MenuFlyout>
-            </GridView.ContextFlyout>
-        </GridView>
+        <Grid Grid.Row="2" Margin="-4,0,-24,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <GridView
+                x:Name="AssetsGrid"
+                x:Uid="Library_Grid"
+                AutomationProperties.AutomationId="AssetsGrid"
+                Padding="0,0,24,24"
+                SelectionMode="Extended"
+                IsItemClickEnabled="False"
+                ItemTemplate="{StaticResource TileTemplate}"
+                ContainerContentChanging="OnContainerContentChanging"
+                SelectionChanged="OnSelectionChanged"
+                DoubleTapped="OnDoubleTapped"
+                RightTapped="OnRightTapped"
+                PreviewKeyDown="OnGridKeyDown"
+                DragItemsCompleted="OnDragItemsCompleted"
+                AutomationProperties.Name="Photos">
+                <GridView.ItemContainerTransitions>
+                    <TransitionCollection>
+                        <AddDeleteThemeTransition />
+                        <ContentThemeTransition />
+                        <ReorderThemeTransition />
+                    </TransitionCollection>
+                </GridView.ItemContainerTransitions>
+                <GridView.ItemContainerStyle>
+                    <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                        <Setter Property="Margin" Value="2" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                    </Style>
+                </GridView.ItemContainerStyle>
+                <GridView.GroupStyle>
+                    <GroupStyle>
+                        <GroupStyle.HeaderTemplate>
+                            <DataTemplate x:DataType="vm:AssetGroup">
+                                <Button x:Uid="Library_GroupHeader" AutomationProperties.AutomationId="Library_GroupHeader" Style="{StaticResource GroupHeaderStyle}" Click="OnGroupHeaderClick" Loaded="OnGroupHeaderLoaded"
+                                        AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" ToolTipService.ToolTip="Select all these photos (with Ctrl, add them or take them out)">
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <TextBlock Text="{x:Bind Title}" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" VerticalAlignment="Bottom" Margin="0,0,0,3" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </GroupStyle.HeaderTemplate>
+                    </GroupStyle>
+                </GridView.GroupStyle>
+                <GridView.ContextFlyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem x:Uid="Cmd_OpenItem" AutomationProperties.AutomationId="Cmd_OpenItem" Text="Open" Click="OnOpenSelected" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Uid="Cmd_FavoriteMenu" AutomationProperties.AutomationId="Cmd_FavoriteMenu" Text="Favorite" Command="{x:Bind ViewModel.FavoriteCommand}" />
+                        <MenuFlyoutItem x:Uid="Cmd_UnfavoriteMenu" AutomationProperties.AutomationId="Cmd_UnfavoriteMenu" Text="Remove from favorites" Command="{x:Bind ViewModel.UnfavoriteCommand}" />
+                        <MenuFlyoutItem x:Uid="Cmd_AddToAlbumMenu" AutomationProperties.AutomationId="Cmd_AddToAlbumMenu" Text="Add to album…" Command="{x:Bind ViewModel.AddToAlbumCommand}" />
+                        <MenuFlyoutItem x:Uid="Cmd_KeywordsMenu" AutomationProperties.AutomationId="Cmd_KeywordsMenu" Text="Add keywords…" Command="{x:Bind ViewModel.AddKeywordsCommand}" />
+                        <MenuFlyoutItem x:Uid="Cmd_DateMenu" AutomationProperties.AutomationId="Cmd_DateMenu" Text="Change date…" Command="{x:Bind ViewModel.ChangeDateCommand}" />
+                        <MenuFlyoutItem x:Uid="Cmd_ExportMenu" AutomationProperties.AutomationId="Cmd_ExportMenu" Text="Export…" Command="{x:Bind ViewModel.ExportCommand}" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Uid="Cmd_HideMenu" AutomationProperties.AutomationId="Cmd_HideMenu" Text="Hide" Command="{x:Bind ViewModel.HideCommand}" />
+                        <MenuFlyoutItem x:Uid="Cmd_DeleteMenu" AutomationProperties.AutomationId="Cmd_DeleteMenu" Text="Delete" Command="{x:Bind ViewModel.TrashCommand}" />
+                    </MenuFlyout>
+                </GridView.ContextFlyout>
+            </GridView>
+
+            <!-- Selection rectangle drawn while dragging with the mouse (MarqueeSelector); it overlaps the grid exactly. -->
+            <Grid IsHitTestVisible="False">
+                <Rectangle x:Name="SelectionBox" AutomationProperties.AutomationId="SelectionBox" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed"
+                           Style="{StaticResource SelectionBoxStyle}" />
+            </Grid>
+
+            <!-- The years of a large library, with the months of the one on screen. -->
+            <ListView x:Name="DateList" Grid.Column="1" x:Uid="Library_Dates" AutomationProperties.AutomationId="Library_Dates" AutomationProperties.Name="Go to a date" Width="68" Padding="0,0,0,16"
+                      Visibility="{x:Bind ViewModel.Dates.IsVisible, Mode=OneWay}" ItemsSource="{x:Bind ViewModel.Dates.Items}" SelectionMode="None" IsItemClickEnabled="True"
+                      ItemClick="OnDateClick" ContainerContentChanging="OnDateContainerChanging" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+                <ListView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="MinHeight" Value="28" />
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="Padding" Value="8,0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DateBarItem">
+                        <Grid Opacity="{x:Bind Opacity, Mode=OneWay}">
+                            <TextBlock Text="{x:Bind Text}" FontWeight="SemiBold" Visibility="{x:Bind conv:Bind.Collapsed(IsMonth)}" />
+                            <TextBlock Text="{x:Bind Text}" FontSize="12" Margin="8,0,0,0" Visibility="{x:Bind IsMonth}" />
+                            <Rectangle Width="3" Height="14" RadiusX="1.5" RadiusY="1.5" HorizontalAlignment="Left" Margin="-6,0,0,0" Fill="{ThemeResource AccentFillColorDefaultBrush}" Visibility="{x:Bind IsCurrent, Mode=OneWay}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
 
         <ProgressRing Grid.Row="2" AutomationProperties.AutomationId="LibraryLoading" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" />
 

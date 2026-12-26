@@ -154,7 +154,7 @@ public sealed class OriginalsBackupTests : IAsyncLifetime
 
     private Dictionary<string, string> SourceHashes() =>
         Directory.EnumerateFiles(_host.Root, "*", SearchOption.AllDirectories)
-            .Where(f => !f.StartsWith(_dest, StringComparison.Ordinal) && !f.Contains("catalog.db", StringComparison.Ordinal) && !f.Contains("appdata", StringComparison.Ordinal))
+            .Where(f => !f.StartsWith(_dest, StringComparison.Ordinal) && !f.Contains("catalog.db", StringComparison.Ordinal) && Path.GetFileName(f) != PhotosWindows.Application.Library.LibraryManager.LockFileName && !f.Contains("appdata", StringComparison.Ordinal))
             .ToDictionary(f => f, Fixtures.Sha256);
 
     [Fact]
@@ -402,6 +402,18 @@ public sealed class OriginalsBackupTests : IAsyncLifetime
         Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Where(f => Path.GetFileName(f) != OriginalsManifest.FileName)
             .ToDictionary(f => Path.GetRelativePath(folder, f).Replace('\\', '/'), f => (Fixtures.Sha256(f), File.GetLastWriteTimeUtc(f)));
+
+    /// <summary>The folders of a backup come from the date of each photo: a corrected date must not copy the photo again to another one.</summary>
+    [Fact]
+    public async Task A_corrected_date_does_not_copy_the_photo_again()
+    {
+        var first = await Backup.CreateAsync(_dest, false, null, CancellationToken.None);
+        var ids = (await _host.AllAsync()).Select(a => a.Id).ToList();
+
+        await _host.Organization.ShiftCaptureDatesAsync(ids, TimeSpan.FromDays(90), CancellationToken.None);
+
+        Assert.True((await Backup.AnalyzeUpdateAsync(first.Folder, CancellationToken.None)).UpToDate);
+    }
 
     [Fact]
     public async Task Incremental_update_copies_only_the_new_files_and_leaves_the_existing_backup_untouched()

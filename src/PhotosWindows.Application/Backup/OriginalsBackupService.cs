@@ -37,10 +37,16 @@ public sealed class OriginalsBackupService
         _logger = logger;
     }
 
+    private readonly WorkUnderWay _work = new();
+
+    /// <summary>A backup is being made, continued or updated.</summary>
+    public bool IsRunning => _work.Any;
+
     /// <summary>Counts, sizes, unavailable files and destination checks. Reads the catalog and file attributes only.</summary>
     public async Task<OriginalsPreflight> AnalyzeAsync(string? destinationFolder, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         var plan = await PlanAsync(library, ct).ConfigureAwait(false);
         return await Task.Run(() => Preflight(library, plan, destinationFolder, existingBytes: 0), ct).ConfigureAwait(false);
     }
@@ -52,6 +58,8 @@ public sealed class OriginalsBackupService
     public async Task<OriginalsBackupResult> CreateAsync(string destinationFolder, bool acceptIncomplete, IProgress<OriginalsProgress>? progress, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
+        using var work = _work.Begin();
         var destination = Path.GetFullPath(destinationFolder);
         var plan = await PlanAsync(library, ct).ConfigureAwait(false);
         var preflight = Preflight(library, plan, destination, existingBytes: 0);
@@ -64,7 +72,7 @@ public sealed class OriginalsBackupService
         var workDir = finalDir + PartialSuffix;
         if (Directory.Exists(finalDir) || Directory.Exists(workDir) || Directory.Exists(finalDir + IncompleteSuffix))
         {
-            throw new IOException("A backup with the same name already exists in the destination.");
+            throw new IOException("A backup with the same name already exists in the destination.").Because(UserError.BackupNameTaken);
         }
 
         Directory.CreateDirectory(workDir);
@@ -78,10 +86,12 @@ public sealed class OriginalsBackupService
     public async Task<OriginalsBackupResult> ResumeAsync(string partialFolder, bool acceptIncomplete, IProgress<OriginalsProgress>? progress, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library); // the whole job stays in this library, whatever is opened meanwhile
+        using var work = _work.Begin();
         var workDir = Path.GetFullPath(partialFolder);
-        if (!workDir.EndsWith(PartialSuffix, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Not an unfinished originals backup folder.", nameof(partialFolder));
-        var manifest = ReadManifest(workDir) ?? throw new InvalidDataException("The folder has no backup manifest.");
-        if (manifest.LibraryId != library.Id) throw new InvalidOperationException("This unfinished backup belongs to another library.");
+        if (!workDir.EndsWith(PartialSuffix, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Not an unfinished originals backup folder.", nameof(partialFolder)).Because(UserError.BackupInvalid);
+        var manifest = ReadManifest(workDir) ?? throw new InvalidDataException("The folder has no backup manifest.").Because(UserError.BackupInvalid);
+        if (manifest.LibraryId != library.Id) throw new InvalidOperationException("This unfinished backup belongs to another library.").Because(UserError.BackupOfAnotherLibrary);
 
         var plan = await PlanAsync(library, ct).ConfigureAwait(false);
         var existing = Directory.EnumerateFiles(workDir, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
@@ -96,7 +106,7 @@ public sealed class OriginalsBackupService
         var library = _context.RequireCurrent();
         if (!Directory.Exists(destinationFolder)) return [];
         return Directory.EnumerateDirectories(destinationFolder, FolderPrefix + "*" + PartialSuffix)
-            .Where(d => ReadManifest(d)?.LibraryId == library.Id)
+            .Where(d => TryReadManifest(d)?.LibraryId == library.Id)
             .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -110,13 +120,14 @@ public sealed class OriginalsBackupService
         {
             manifest = ReadManifest(backupFolder);
         }
-        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException)
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
         {
-            return new OriginalsVerification(false, null, 0, ["Manifest unreadable: " + ex.Message]);
+            _logger.LogWarning(ex, "The manifest of a backup could not be read");
+            return new OriginalsVerification(false, null, 0, [BackupProblems.ManifestDamaged + OriginalsManifest.FileName]);
         }
 
-        if (manifest is null) return new OriginalsVerification(false, null, 0, [OriginalsManifest.FileName + " not found."]);
-        if (!manifest.Complete) problems.Add("The manifest says this backup is not complete.");
+        if (manifest is null) return new OriginalsVerification(false, null, 0, [BackupProblems.ManifestMissing + OriginalsManifest.FileName]);
+        if (!manifest.Complete) problems.Add(BackupProblems.NotComplete);
         var total = manifest.Files.Sum(f => f.Size);
         long bytes = 0;
         var done = 0;
@@ -128,13 +139,22 @@ public sealed class OriginalsBackupService
             progress?.Report(new OriginalsProgress(done, manifest.Files.Count, bytes, total, file.OriginalName));
             if (!TryResolve(backupFolder, file.Path, out var path))
             {
-                problems.Add("Unsafe path in manifest: " + file.Path);
+                problems.Add(BackupProblems.UnsafePath + file.Path);
                 continue;
             }
 
-            if (!File.Exists(path)) problems.Add("Missing: " + file.Path);
-            else if (new FileInfo(path).Length != file.Size) problems.Add("Size differs: " + file.Path);
-            else if (!string.Equals(await FileHashing.Sha256Async(path, ct).ConfigureAwait(false), file.Sha256, StringComparison.OrdinalIgnoreCase)) problems.Add("Content differs (SHA-256): " + file.Path);
+            try
+            {
+                if (!File.Exists(path)) problems.Add(BackupProblems.Missing + file.Path);
+                else if (new FileInfo(path).Length != file.Size) problems.Add(BackupProblems.SizeDiffers + file.Path);
+                else if (!string.Equals(await FileHashing.Sha256Async(path, ct).ConfigureAwait(false), file.Sha256, StringComparison.OrdinalIgnoreCase)) problems.Add(BackupProblems.ContentDiffers + file.Path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "A file of the backup could not be read"); // the rest are checked all the same
+                problems.Add(BackupProblems.Unreadable + file.Path);
+            }
+
             bytes += file.Size;
             done++;
         }
@@ -142,7 +162,7 @@ public sealed class OriginalsBackupService
         foreach (var extra in Directory.EnumerateFiles(backupFolder, "*", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(backupFolder, extra).Replace('\\', '/');
-            if (relative != OriginalsManifest.FileName && !listed.Contains(relative)) problems.Add("Not in the manifest: " + relative);
+            if (relative != OriginalsManifest.FileName && !listed.Contains(relative)) problems.Add(BackupProblems.NotInManifest + relative);
         }
 
         return new OriginalsVerification(problems.Count == 0, manifest, done, problems);
@@ -160,14 +180,7 @@ public sealed class OriginalsBackupService
         foreach (var dir in Directory.EnumerateDirectories(destinationFolder, FolderPrefix + "*"))
         {
             if (dir.EndsWith(PartialSuffix, StringComparison.OrdinalIgnoreCase)) continue;
-            try
-            {
-                if (ReadManifest(dir) is { } m && m.LibraryId == library.Id) found.Add((dir, m.UpdatedUtc ?? m.CreatedUtc));
-            }
-            catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
-            {
-                // Not a readable backup of ours: ignore it, never touch it.
-            }
+            if (TryReadManifest(dir) is { } m && m.LibraryId == library.Id) found.Add((dir, m.UpdatedUtc ?? m.CreatedUtc));
         }
 
         return found.OrderByDescending(f => f.When).Select(f => f.Folder).ToList();
@@ -177,6 +190,7 @@ public sealed class OriginalsBackupService
     public async Task<OriginalsUpdatePreview> AnalyzeUpdateAsync(string backupFolder, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
         var folder = Path.GetFullPath(backupFolder);
         var manifest = RequireUpdatable(library, folder);
         var plan = await PlanAsync(library, ct).ConfigureAwait(false);
@@ -198,6 +212,8 @@ public sealed class OriginalsBackupService
     public async Task<OriginalsBackupResult> UpdateAsync(string backupFolder, bool acceptIncomplete, IProgress<OriginalsProgress>? progress, CancellationToken ct)
     {
         var library = _context.RequireCurrent();
+        using var pin = _context.Pin(library);
+        using var running = _work.Begin();
         var folder = Path.GetFullPath(backupFolder);
         var manifest = RequireUpdatable(library, folder);
         var plan = await PlanAsync(library, ct).ConfigureAwait(false);
@@ -288,9 +304,9 @@ public sealed class OriginalsBackupService
 
     private static OriginalsManifest RequireUpdatable(LibraryInfo library, string folder)
     {
-        if (folder.EndsWith(PartialSuffix, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("This backup is unfinished: resume it instead.", nameof(folder));
-        var manifest = ReadManifest(folder) ?? throw new InvalidDataException("The folder has no backup manifest.");
-        if (manifest.LibraryId != library.Id) throw new InvalidOperationException("This backup belongs to another library.");
+        if (folder.EndsWith(PartialSuffix, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("This backup is unfinished: resume it instead.", nameof(folder)).Because(UserError.BackupUnfinished);
+        var manifest = ReadManifest(folder) ?? throw new InvalidDataException("The folder has no backup manifest.").Because(UserError.BackupInvalid);
+        if (manifest.LibraryId != library.Id) throw new InvalidOperationException("This backup belongs to another library.").Because(UserError.BackupOfAnotherLibrary);
         return manifest;
     }
 
@@ -611,6 +627,19 @@ public sealed class OriginalsBackupService
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Split('/', '\\').Any(p => p is ".." or "." or "")) return false;
         path = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
         return PathSafety.IsUnder(path, root);
+    }
+
+    /// <summary>Null when it is not a readable backup of ours: it is ignored and never touched.</summary>
+    private static OriginalsManifest? TryReadManifest(string folder)
+    {
+        try
+        {
+            return ReadManifest(folder);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static OriginalsManifest? ReadManifest(string folder)

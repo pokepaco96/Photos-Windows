@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:conv="using:PhotosWindows.App.Converters"
+    xmlns:vm="using:PhotosWindows.App.ViewModels"
     Title="Photos Windows">
 
     <Window.SystemBackdrop>
@@ -19,6 +20,7 @@
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="I" Modifiers="Control,Shift" Invoked="OnImportAccelerator" />
             <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnSearchAccelerator" />
+            <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndoAccelerator" />
         </Grid.KeyboardAccelerators>
 
         <Grid x:Name="AppTitleBar" Padding="16,0,140,0">
@@ -48,8 +50,24 @@
                     x:Uid="SearchBox" AutomationProperties.AutomationId="SearchBox"
                     PlaceholderText="Search photos"
                     QueryIcon="Find"
+                    TextChanged="OnSearchTextChanged"
                     QuerySubmitted="OnSearchSubmitted"
-                    AutomationProperties.Name="Search" />
+                    AutomationProperties.Name="Search">
+                    <AutoSuggestBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SuggestionItem">
+                            <Grid ColumnSpacing="10" AutomationProperties.Name="{x:Bind AccessibleName}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Opacity="0.7" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind Text}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="2" Text="{x:Bind Kind}" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.6" VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </AutoSuggestBox.ItemTemplate>
+                </AutoSuggestBox>
             </NavigationView.AutoSuggestBox>
 
             <NavigationView.MenuItems>
@@ -82,6 +100,9 @@
                 <NavigationViewItemHeader x:Uid="Nav_AlbumsHeader" AutomationProperties.AutomationId="Nav_AlbumsHeader" Content="Albums" />
                 <NavigationViewItem x:Uid="Nav_Albums" AutomationProperties.AutomationId="Nav_Albums" Content="My albums" Tag="Albums">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B9;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Uid="Nav_Keywords" AutomationProperties.AutomationId="Nav_Keywords" Content="Keywords" Tag="Keywords">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8EC;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Uid="Nav_People" AutomationProperties.AutomationId="Nav_People" Content="People" Tag="People" Visibility="{x:Bind ViewModel.ShowPeople, Mode=OneWay}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
@@ -120,7 +141,7 @@
                     AutomationProperties.AutomationId="ThumbsProgressPanel"
                     Margin="16,4,16,8"
                     Spacing="4"
-                    Visibility="{x:Bind conv:Bind.Visible(ViewModel.Thumbnails.IsVisible), Mode=OneWay}">
+                    Visibility="{x:Bind conv:Bind.VisibleAnd(ViewModel.Thumbnails.IsVisible, NavView.IsPaneOpen), Mode=OneWay}">
                     <TextBlock x:Uid="Thumbs_ProgressTitle" Text="Preparing thumbnails" Style="{StaticResource CaptionTextBlockStyle}" />
                     <ProgressBar
                         x:Uid="Thumbs_ProgressBar"
@@ -169,6 +190,49 @@
                 </InfoBar>
 
                 <Frame x:Name="ContentFrame" Grid.Row="1" AutomationProperties.AutomationId="ContentFrame" />
+
+                <!-- What has just been done, and how to undo it. Clicking it does not take the focus from the photos. -->
+                <Border
+                    x:Name="UndoBar"
+                    Grid.Row="1"
+                    AutomationProperties.AutomationId="UndoNotice"
+                    Visibility="{x:Bind conv:Bind.Visible(ViewModel.Undo.IsOpen), Mode=OneWay}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="16,0,16,24"
+                    Padding="16,6,6,6"
+                    CornerRadius="8"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    PointerEntered="OnUndoBarEntered"
+                    PointerExited="OnUndoBarExited"
+                    GettingFocus="OnUndoBarGettingFocus"
+                    LosingFocus="OnUndoBarLosingFocus">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock AutomationProperties.AutomationId="UndoNotice_Text" Text="{x:Bind ViewModel.Undo.Text, Mode=OneWay}" VerticalAlignment="Center" />
+                        <Button
+                            x:Uid="Undo_Button"
+                            AutomationProperties.AutomationId="UndoNotice_Undo"
+                            Content="Undo"
+                            ToolTipService.ToolTip="Undo (Ctrl+Z)"
+                            AllowFocusOnInteraction="False"
+                            Command="{x:Bind ViewModel.Undo.UndoCommand}"
+                            Visibility="{x:Bind conv:Bind.Visible(ViewModel.Undo.CanUndo), Mode=OneWay}" />
+                        <Button
+                            x:Uid="Undo_Close"
+                            AutomationProperties.AutomationId="UndoNotice_Close"
+                            AutomationProperties.Name="Close"
+                            ToolTipService.ToolTip="Close"
+                            AllowFocusOnInteraction="False"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8"
+                            Command="{x:Bind ViewModel.Undo.CloseCommand}">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </StackPanel>
+                </Border>
             </Grid>
         </NavigationView>
     </Grid>

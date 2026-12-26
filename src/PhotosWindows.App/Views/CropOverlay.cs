@@ -1,12 +1,16 @@
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using PhotosWindows.App.Services;
 using PhotosWindows.App.ViewModels;
 using PhotosWindows.Domain;
 using Windows.Foundation;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace PhotosWindows.App.Views;
 
@@ -38,8 +42,37 @@ public sealed partial class CropOverlay : Canvas
             var corner = i;
             _corners[i].DragDelta += (_, e) => Update(r => Resize(r, corner, e.HorizontalChange / _image.Width, e.VerticalChange / _image.Height), keepSize: false);
             _corners[i].DragCompleted += (_, _) => Commit(true);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_corners[i], "Crop corner");
+            Accessible(_corners[i], Loc.Get("Crop_Corner" + i), (dx, dy) => Update(r => Resize(r, corner, dx, dy), keepSize: false));
         }
+
+        Accessible(_move, Loc.Get("Crop_Area"), (dx, dy) => Update(r => r with { X = r.X + dx, Y = r.Y + dy }, keepSize: true));
+        _move.GotFocus += (_, _) => _frame.StrokeThickness = 4; // it is transparent, and so is its focus rectangle
+        _move.LostFocus += (_, _) => _frame.StrokeThickness = 2;
+    }
+
+    /// <summary>The keyboard does the same as the mouse: Tab goes through the corners and the arrows move them, 1 % each time or 5 % with Shift.</summary>
+    private void Accessible(Thumb handle, string name, Action<double, double> move)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(handle, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(handle, Loc.Get("Crop_Help"));
+        handle.IsTabStop = true;
+        handle.UseSystemFocusVisuals = true;
+        handle.KeyDown += (_, e) =>
+        {
+            var step = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down) ? 0.05 : 0.01;
+            var (dx, dy) = e.Key switch
+            {
+                VirtualKey.Left => (-step, 0.0),
+                VirtualKey.Right => (step, 0.0),
+                VirtualKey.Up => (0.0, -step),
+                VirtualKey.Down => (0.0, step),
+                _ => (0.0, 0.0),
+            };
+            if (dx == 0 && dy == 0) return;
+            e.Handled = true;
+            move(dx, dy);
+            Commit(true);
+        };
     }
 
     public void Attach(EditorViewModel vm) => _vm = vm;
@@ -57,31 +90,16 @@ public sealed partial class CropOverlay : Canvas
 
     private static Thumb NewHandle() => new() { Width = HandleSize, Height = HandleSize, Background = new SolidColorBrush(Colors.White), CornerRadius = new CornerRadius(HandleSize / 2) };
 
+    /// <summary>Moves a corner, keeping the chosen aspect ratio.</summary>
     private NormalizedRect Resize(NormalizedRect r, int corner, double dx, double dy)
     {
-        double left = r.X, top = r.Y, right = r.X + r.Width, bottom = r.Y + r.Height;
-        if (corner is 0 or 3) left += dx; else right += dx;
-        if (corner is 0 or 1) top += dy; else bottom += dy;
-        const double min = 0.05;
-        left = Math.Clamp(left, 0, right - min);
-        right = Math.Clamp(right, left + min, 1);
-        top = Math.Clamp(top, 0, bottom - min);
-        bottom = Math.Clamp(bottom, top + min, 1);
-        var result = new NormalizedRect(left, top, right - left, bottom - top);
-
-        // Keep the chosen aspect ratio while resizing.
+        double? ratio = null;
         if (_vm?.SelectedAspect is { } aspect && _vm.OrientedAspect(_vm.Current, false) is { } imageAspect)
         {
-            var ratio = aspect.Key == "original" ? _vm.OrientedAspect(_vm.Current, true) : aspect.Ratio;
-            if (ratio is { } target)
-            {
-                var height = result.Width * imageAspect / target;
-                var y = corner is 0 or 1 ? bottom - height : top;
-                result = new NormalizedRect(result.X, Math.Max(0, y), result.Width, Math.Min(height, 1)).Clamp();
-            }
+            ratio = (aspect.Key == "original" ? _vm.OrientedAspect(_vm.Current, true) : aspect.Ratio) / imageAspect;
         }
 
-        return result;
+        return CropGeometry.MoveCorner(r, corner, dx, dy, ratio);
     }
 
     private void Update(Func<NormalizedRect, NormalizedRect> change, bool keepSize)
@@ -103,10 +121,13 @@ public sealed partial class CropOverlay : Canvas
     private void Layout()
     {
         if (_image.Width <= 0) return;
-        var x = _image.X + _crop.X * _image.Width;
-        var y = _image.Y + _crop.Y * _image.Height;
-        var w = _crop.Width * _image.Width;
-        var h = _crop.Height * _image.Height;
+        // On whole pixels: two shades that meet inside one leave a thin line across the photo.
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        double Snap(double v) => Math.Round(v * scale) / scale;
+        var x = Snap(_image.X + _crop.X * _image.Width);
+        var y = Snap(_image.Y + _crop.Y * _image.Height);
+        var w = Snap(_image.X + (_crop.X + _crop.Width) * _image.Width) - x;
+        var h = Snap(_image.Y + (_crop.Y + _crop.Height) * _image.Height) - y;
 
         Place(_shade[0], _image.X, _image.Y, _image.Width, y - _image.Y);
         Place(_shade[1], _image.X, y + h, _image.Width, _image.Bottom - (y + h));

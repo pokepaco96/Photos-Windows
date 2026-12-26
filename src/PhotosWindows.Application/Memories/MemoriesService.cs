@@ -1,4 +1,5 @@
 using PhotosWindows.Application.Abstractions;
+using PhotosWindows.Application.Import;
 using PhotosWindows.Application.Library;
 using PhotosWindows.Application.Organization;
 using PhotosWindows.Application.People;
@@ -25,7 +26,10 @@ public sealed class MemoriesService
     private readonly Lock _lock = new();
     private (Guid Library, DateOnly Today, bool PreferFavorites, MemoriesResult Result)? _cache;
 
-    public MemoriesService(IMemoryRepository memories, PeopleService people, OrganizationService organization, ILibraryContext context, ISettingsStore settings, IClock clock)
+    /// <summary>Goes up with every change, to know whether something changed while a result was being made.</summary>
+    private int _version;
+
+    public MemoriesService(IMemoryRepository memories, PeopleService people, OrganizationService organization, ImportService import, ILibraryContext context, ISettingsStore settings, IClock clock)
     {
         _memories = memories;
         _people = people;
@@ -34,6 +38,7 @@ public sealed class MemoriesService
         _settings = settings;
         _clock = clock;
         _organization.LibraryContentChanged += (_, _) => Invalidate();
+        import.Finished += (_, _) => Invalidate();
         _people.Changed += (_, _) => Invalidate();
         _context.LibraryChanged += (_, _) => Invalidate();
     }
@@ -46,7 +51,11 @@ public sealed class MemoriesService
 
     public void Invalidate()
     {
-        lock (_lock) _cache = null;
+        lock (_lock)
+        {
+            _version++;
+            _cache = null;
+        }
     }
 
     public async Task<MemoriesResult> GetAsync(bool regenerate, CancellationToken cancellationToken)
@@ -54,9 +63,11 @@ public sealed class MemoriesService
         var library = _context.RequireCurrent();
         var today = Today;
         var rules = Rules with { PreferFavorites = _settings.Load().MemoriesPreferFavorites };
-        if (!regenerate)
+        int version;
+        lock (_lock)
         {
-            lock (_lock)
+            version = _version;
+            if (!regenerate)
             {
                 if (_cache is { } c && c.Library == library.Id && c.Today == today && c.PreferFavorites == rules.PreferFavorites) return c.Result;
             }
@@ -84,7 +95,11 @@ public sealed class MemoriesService
             return new MemoriesResult(ranked, today, items.Count, people is not null, _clock.UtcNow);
         }, cancellationToken).ConfigureAwait(false);
 
-        lock (_lock) _cache = (library.Id, today, rules.PreferFavorites, result);
+        lock (_lock)
+        {
+            if (version == _version) _cache = (library.Id, today, rules.PreferFavorites, result);
+        }
+
         return result;
     }
 

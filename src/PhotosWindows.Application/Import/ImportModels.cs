@@ -2,7 +2,11 @@ using PhotosWindows.Domain;
 
 namespace PhotosWindows.Application.Import;
 
-public sealed record ImportRequest(IReadOnlyList<string> Sources, ImportMode Mode, bool ImportDuplicates = false, bool Recursive = true);
+public sealed record ImportRequest(IReadOnlyList<string> Sources, ImportMode Mode, bool ImportDuplicates = false, bool Recursive = true)
+{
+    /// <summary>Start even if the files may not fit (many of them can already be in the library).</summary>
+    public bool AllowLowSpace { get; init; }
+}
 
 public sealed record ImportProgress(
     long JobId,

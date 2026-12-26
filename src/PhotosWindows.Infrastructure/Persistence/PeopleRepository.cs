@@ -25,15 +25,15 @@ public sealed class PeopleRepository : IPeopleRepository
     public Task<IReadOnlyList<long>> GetAssetsToAnalyzeAsync(string modelVersion, int limit, IReadOnlyCollection<long>? onlyAssets, CancellationToken cancellationToken) =>
         _db.ReadAsync<IReadOnlyList<long>>(async c =>
         {
-            var only = onlyAssets is null ? string.Empty : "AND a.id IN @onlyAssets";
+            var filter = onlyAssets is null ? string.Empty : "AND a.id IN (SELECT value FROM json_each(@only))";
             return (await c.QueryAsync<long>($"""
                 SELECT a.id FROM assets a
-                WHERE a.media_type = 0 AND a.deleted_utc IS NULL AND a.original_available = 1 {only}
+                WHERE a.media_type = 0 AND a.deleted_utc IS NULL AND a.original_available = 1 {filter}
                   AND NOT EXISTS (SELECT 1 FROM face_exclusions e WHERE e.asset_id = a.id)
                   AND NOT EXISTS (SELECT 1 FROM face_analysis fa WHERE fa.asset_id = a.id AND fa.model_version = @modelVersion)
                 ORDER BY a.id
                 LIMIT @limit
-                """, new { modelVersion, limit, onlyAssets }).ConfigureAwait(false)).ToList();
+                """, new { modelVersion, limit, only = AssetRepository.Json(onlyAssets ?? []) }).ConfigureAwait(false)).ToList();
         }, cancellationToken);
 
     public Task SaveAnalysisAsync(long assetId, string modelVersion, FaceAnalysisState state, IReadOnlyList<NewFace> faces, DateTime utcNow, CancellationToken cancellationToken) =>
@@ -189,6 +189,11 @@ public sealed class PeopleRepository : IPeopleRepository
     public async Task<Face?> GetFaceAsync(long faceId, CancellationToken cancellationToken) =>
         (await QueryFacesAsync("WHERE f.id = @faceId", new { faceId }, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
 
+    public Task<IReadOnlyList<(Guid Photo, FaceBox Box)>> GetFacePlacesAsync(CancellationToken cancellationToken) =>
+        _db.ReadAsync<IReadOnlyList<(Guid, FaceBox)>>(async c =>
+            (await c.QueryAsync<(string Uid, double X, double Y, double W, double H)>("SELECT a.uid, f.x, f.y, f.w, f.h FROM faces f JOIN assets a ON a.id = f.asset_id").ConfigureAwait(false))
+            .Select(r => (Guid.Parse(r.Uid), new FaceBox((float)r.X, (float)r.Y, (float)r.W, (float)r.H))).ToList(), cancellationToken);
+
     public Task RenameAsync(long personId, string? name, DateTime utcNow, CancellationToken cancellationToken)
     {
         var clean = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
@@ -205,23 +210,24 @@ public sealed class PeopleRepository : IPeopleRepository
 
     public Task MergeAsync(IReadOnlyCollection<long> sourcePersonIds, long targetPersonId, DateTime utcNow, CancellationToken cancellationToken)
     {
-        var sources = sourcePersonIds.Where(id => id != targetPersonId).Distinct().ToList();
-        if (sources.Count == 0) return Task.CompletedTask;
+        var others = sourcePersonIds.Where(id => id != targetPersonId).Distinct().ToList();
+        if (others.Count == 0) return Task.CompletedTask;
+        var sources = AssetRepository.Json(others);
         return _db.WriteAsync(async (c, t) =>
         {
             var targetName = await c.ExecuteScalarAsync<string?>("SELECT name FROM people WHERE id = @targetPersonId", new { targetPersonId }, t).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(targetName))
             {
                 // Keep a name if only a source group had one.
-                var sourceName = await c.ExecuteScalarAsync<string?>("SELECT name FROM people WHERE id IN @sources AND name IS NOT NULL ORDER BY id LIMIT 1", new { sources }, t).ConfigureAwait(false);
+                var sourceName = await c.ExecuteScalarAsync<string?>("SELECT name FROM people WHERE id IN (SELECT value FROM json_each(@sources)) AND name IS NOT NULL ORDER BY id LIMIT 1", new { sources }, t).ConfigureAwait(false);
                 if (sourceName is not null)
                 {
                     await c.ExecuteAsync("UPDATE people SET name = @sourceName WHERE id = @targetPersonId", new { sourceName, targetPersonId }, t).ConfigureAwait(false);
                 }
             }
 
-            await c.ExecuteAsync("UPDATE faces SET person_id = @targetPersonId, review = 1 WHERE person_id IN @sources OR person_id = @targetPersonId", new { targetPersonId, sources }, t).ConfigureAwait(false);
-            await c.ExecuteAsync("DELETE FROM people WHERE id IN @sources", new { sources }, t).ConfigureAwait(false);
+            await c.ExecuteAsync("UPDATE faces SET person_id = @targetPersonId, review = 1 WHERE person_id IN (SELECT value FROM json_each(@sources)) OR person_id = @targetPersonId", new { targetPersonId, sources }, t).ConfigureAwait(false);
+            await c.ExecuteAsync("DELETE FROM people WHERE id IN (SELECT value FROM json_each(@sources))", new { sources }, t).ConfigureAwait(false);
             await c.ExecuteAsync("UPDATE people SET updated_utc = @now WHERE id = @targetPersonId", new { now = DbFormat.Utc(utcNow), targetPersonId }, t).ConfigureAwait(false);
         }, cancellationToken);
     }
@@ -232,7 +238,7 @@ public sealed class PeopleRepository : IPeopleRepository
             var now = DbFormat.Utc(utcNow);
             var target = targetPersonId
                 ?? await c.ExecuteScalarAsync<long>("INSERT INTO people(name, created_utc, updated_utc) VALUES (NULL, @now, @now) RETURNING id", new { now }, t).ConfigureAwait(false);
-            await c.ExecuteAsync("UPDATE faces SET person_id = @target, review = 1 WHERE id IN @faceIds", new { target, faceIds }, t).ConfigureAwait(false);
+            await c.ExecuteAsync("UPDATE faces SET person_id = @target, review = 1 WHERE id IN (SELECT value FROM json_each(@faces))", new { target, faces = AssetRepository.Json(faceIds) }, t).ConfigureAwait(false);
             await RemoveEmptyPeopleAsync(c, t).ConfigureAwait(false);
             return target;
         }, cancellationToken);
@@ -240,7 +246,7 @@ public sealed class PeopleRepository : IPeopleRepository
     public Task IgnoreFacesAsync(IReadOnlyCollection<long> faceIds, CancellationToken cancellationToken) =>
         _db.WriteAsync(async (c, t) =>
         {
-            await c.ExecuteAsync("UPDATE faces SET person_id = NULL, review = 2 WHERE id IN @faceIds", new { faceIds }, t).ConfigureAwait(false);
+            await c.ExecuteAsync("UPDATE faces SET person_id = NULL, review = 2 WHERE id IN (SELECT value FROM json_each(@faces))", new { faces = AssetRepository.Json(faceIds) }, t).ConfigureAwait(false);
             await RemoveEmptyPeopleAsync(c, t).ConfigureAwait(false);
         }, cancellationToken);
 
@@ -259,19 +265,15 @@ public sealed class PeopleRepository : IPeopleRepository
     public Task ExcludeAssetsAsync(IReadOnlyCollection<long> assetIds, DateTime utcNow, CancellationToken cancellationToken) =>
         _db.WriteAsync(async (c, t) =>
         {
-            var now = DbFormat.Utc(utcNow);
-            foreach (var assetId in assetIds)
-            {
-                await c.ExecuteAsync("INSERT OR IGNORE INTO face_exclusions(asset_id, created_utc) VALUES (@assetId, @now)", new { assetId, now }, t).ConfigureAwait(false);
-            }
-
-            await c.ExecuteAsync("DELETE FROM faces WHERE asset_id IN @assetIds", new { assetIds }, t).ConfigureAwait(false);
-            await c.ExecuteAsync("DELETE FROM face_analysis WHERE asset_id IN @assetIds", new { assetIds }, t).ConfigureAwait(false);
+            var p = new { ids = AssetRepository.Json(assetIds), now = DbFormat.Utc(utcNow) };
+            await c.ExecuteAsync("INSERT OR IGNORE INTO face_exclusions(asset_id, created_utc) SELECT id, @now FROM assets WHERE id IN (SELECT value FROM json_each(@ids))", p, t).ConfigureAwait(false);
+            await c.ExecuteAsync("DELETE FROM faces WHERE asset_id IN (SELECT value FROM json_each(@ids))", p, t).ConfigureAwait(false);
+            await c.ExecuteAsync("DELETE FROM face_analysis WHERE asset_id IN (SELECT value FROM json_each(@ids))", p, t).ConfigureAwait(false);
             await RemoveEmptyPeopleAsync(c, t).ConfigureAwait(false);
         }, cancellationToken);
 
     public Task IncludeAssetsAsync(IReadOnlyCollection<long> assetIds, CancellationToken cancellationToken) =>
-        _db.WriteAsync((c, t) => c.ExecuteAsync("DELETE FROM face_exclusions WHERE asset_id IN @assetIds", new { assetIds }, t), cancellationToken);
+        _db.WriteAsync((c, t) => c.ExecuteAsync("DELETE FROM face_exclusions WHERE asset_id IN (SELECT value FROM json_each(@ids))", new { ids = AssetRepository.Json(assetIds) }, t), cancellationToken);
 
     public Task<bool> IsExcludedAsync(long assetId, CancellationToken cancellationToken) =>
         _db.ReadAsync(async c => await c.ExecuteScalarAsync<long>("SELECT count(*) FROM face_exclusions WHERE asset_id = @assetId", new { assetId }).ConfigureAwait(false) > 0, cancellationToken);
@@ -279,7 +281,7 @@ public sealed class PeopleRepository : IPeopleRepository
     public Task ResetAnalysisAsync(IReadOnlyCollection<long>? assetIds, CancellationToken cancellationToken) =>
         _db.WriteAsync((c, t) => assetIds is null
             ? c.ExecuteAsync("DELETE FROM face_analysis", transaction: t)
-            : c.ExecuteAsync("DELETE FROM face_analysis WHERE asset_id IN @assetIds", new { assetIds }, t), cancellationToken);
+            : c.ExecuteAsync("DELETE FROM face_analysis WHERE asset_id IN (SELECT value FROM json_each(@ids))", new { ids = AssetRepository.Json(assetIds) }, t), cancellationToken);
 
     public async Task DeleteAllAsync(CancellationToken cancellationToken)
     {
@@ -292,6 +294,7 @@ public sealed class PeopleRepository : IPeopleRepository
         // Remove the freed pages from the files themselves: checkpoint the WAL into the database and rebuild it.
         await _db.ReadAsync(async c =>
         {
+            await SqliteDb.CheckpointsAsync().ConfigureAwait(false); // two at once are not possible, and this one has to be done
             await c.ExecuteAsync("PRAGMA secure_delete = ON; PRAGMA wal_checkpoint(TRUNCATE);").ConfigureAwait(false);
             await c.ExecuteAsync("VACUUM").ConfigureAwait(false);
             await c.ExecuteAsync("PRAGMA wal_checkpoint(TRUNCATE);").ConfigureAwait(false);

@@ -31,7 +31,17 @@ public sealed class AppSession : IDisposable
 
     public FlaUI.Core.Application App { get; }
 
-    public Window MainWindow { get; private set; }
+    public Window MainWindow
+    {
+        get;
+        private set
+        {
+            field = value;
+            _mainHandle = value.Properties.NativeWindowHandle.ValueOrDefault;
+        }
+    }
+
+    private nint _mainHandle;
 
     public UIA3Automation Automation => _automation;
 
@@ -79,21 +89,65 @@ public sealed class AppSession : IDisposable
     // ---------------- Finding ----------------
 
     /// <summary>All top-level windows of the app process (main window, popups, flyouts, OS file dialogs).</summary>
+    /// <remarks>
+    /// Listed by Windows, not through UI Automation: FlaUI's GetAllTopLevelWindows asks every window of the desktop, whatever
+    /// app it belongs to, and took up to 2 s for each search of an element. It was most of the time of the whole suite.
+    /// </remarks>
     public IEnumerable<AutomationElement> Roots()
     {
-        AutomationElement[] windows;
-        try
+        var handles = new List<nint>();
+        _ = EnumWindows((handle, extra) =>
         {
-            windows = App.GetAllTopLevelWindows(_automation);
+            _ = GetWindowThreadProcessId(handle, out var process);
+            if (process == App.ProcessId && IsWindowVisible(handle)) handles.Add(handle);
+            return true;
+        }, 0);
+        // Main window first; popups (flyouts, dialogs) after.
+        foreach (var handle in handles.OrderBy(h => h == _mainHandle ? 0 : 1))
+        {
+            AutomationElement? window = null;
+            try
+            {
+                window = _automation.FromHandle(handle);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or TimeoutException or FlaUI.Core.Exceptions.ElementNotAvailableException)
+            {
+                // It closed meanwhile.
+            }
+
+            if (window is not null) yield return window;
         }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+    }
+
+    /// <summary>
+    /// Moves and resizes the main window, in physical pixels (its whole rectangle, with the invisible borders). A maximised one
+    /// is restored first, as when somebody drags it: Windows would move it and still count it as maximised.
+    /// </summary>
+    public void MoveWindow(int x, int y, int width, int height)
+    {
+        var state = MainWindow.Patterns.Window.Pattern;
+        if (state.WindowVisualState.Value != WindowVisualState.Normal)
         {
-            windows = [];
+            state.SetWindowVisualState(WindowVisualState.Normal);
+            WaitUntil(() => state.WindowVisualState.Value == WindowVisualState.Normal, "the window to be restored");
         }
 
-        // Main window first; popups (flyouts, dialogs) after.
-        return windows.OrderBy(w => w.Properties.NativeWindowHandle.ValueOrDefault == MainWindow.Properties.NativeWindowHandle.ValueOrDefault ? 0 : 1);
+        if (!SetWindowPos(_mainHandle, 0, x, y, width, height, 0x0014)) throw new InvalidOperationException("The window could not be moved.");
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    private delegate bool WindowVisitor(nint window, nint extra);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnumWindows(WindowVisitor visitor, nint extra);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out int process);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
 
     public AutomationElement? TryFind(Func<ConditionFactory, ConditionBase> condition)
     {
@@ -176,7 +230,9 @@ public sealed class AppSession : IDisposable
         while (sw.Elapsed < limit)
         {
             ThrowIfCrashed();
+            var started = sw.Elapsed;
             var value = probe();
+            if (sw.Elapsed - started is { TotalSeconds: > 2 } slow) _evidence.Log($"looking for {what} took {slow.TotalSeconds:0.0} s: the app was slow to answer");
             if (value is not null) return value;
             Thread.Sleep(200);
         }
@@ -319,6 +375,21 @@ public sealed class AppSession : IDisposable
         Wait.UntilInputIsProcessed();
         Thread.Sleep(250);
     }
+
+    /// <summary>Shift and an arrow of the keyboard. Those of <see cref="Keys"/> are the ones of the numeric pad, for which Windows lets go of Shift.</summary>
+    public static void ShiftArrow(VirtualKeyShort arrow)
+    {
+        const uint Extended = 1, Up = 2;
+        keybd_event((byte)VirtualKeyShort.SHIFT, 0, 0, 0);
+        keybd_event((byte)arrow, 0, Extended, 0);
+        keybd_event((byte)arrow, 0, Extended | Up, 0);
+        keybd_event((byte)VirtualKeyShort.SHIFT, 0, Up, 0);
+        Wait.UntilInputIsProcessed();
+        Thread.Sleep(150);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
 
     /// <summary>Clicks a ContentDialog button (template parts PrimaryButton / SecondaryButton / CloseButton).</summary>
     public void DialogButton(string part = "PrimaryButton")
@@ -524,7 +595,11 @@ public sealed class AppSession : IDisposable
         {
             MainWindow.SetForeground();
             Thread.Sleep(200);
-            Capture.Screen().ToFile(path);
+            // Only the app's window: the whole screen would record whatever else the person running this has open.
+            // Without the invisible borders of the window, which showed a strip of what is behind.
+            var bounds = MainWindow.BoundingRectangle;
+            if (DwmGetWindowAttribute(_mainHandle, 9, out var frame, 16) == 0) bounds = System.Drawing.Rectangle.FromLTRB(frame.Left, frame.Top, frame.Right, frame.Bottom);
+            Capture.Rectangle(bounds).ToFile(path);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException)
         {
@@ -533,6 +608,11 @@ public sealed class AppSession : IDisposable
 
         return path;
     }
+
+    private readonly record struct Frame(int Left, int Top, int Right, int Bottom);
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint window, int attribute, out Frame value, int size);
 
     public string DumpTree(string name)
     {

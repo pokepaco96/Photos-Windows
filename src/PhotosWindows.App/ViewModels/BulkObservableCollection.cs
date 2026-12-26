@@ -9,9 +9,9 @@ namespace PhotosWindows.App.ViewModels;
 /// day groups one by one raised one change per group and the grid updated after each: ~0.7 s on the UI thread for
 /// 8,685 items on Windows 11, on every visit to the library.
 /// </summary>
-public sealed class BulkObservableCollection<T> : ObservableCollection<T>
+public class BulkObservableCollection<T> : ObservableCollection<T>
 {
-    public void ReplaceAll(IEnumerable<T> items)
+    public virtual void ReplaceAll(IEnumerable<T> items)
     {
         CheckReentrancy();
         Items.Clear();

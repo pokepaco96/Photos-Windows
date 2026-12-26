@@ -36,11 +36,11 @@ Las secciones «Personas y mascotas», «Lugares» (mapa) y «Recuerdos» no se 
 | Bibliotecas | Crear, abrir, recientes, cambiar, cerrar; errores claros (no encontrada, no es biblioteca, catálogo ausente/dañado, versión más nueva); estadísticas; mover caché; vaciar caché |
 | Importación | Carpetas/archivos/unidades; Añadir sin mover / Copiar; SHA-256; duplicados; RAW+JPEG; clip de movimiento (≤4,5 s o mismo ContentIdentifier); sidecar XMP; progreso real con ETA; cancelar y reanudar; informe por archivo |
 | Catálogo | Fecha de captura con zona (EXIF OffsetTime, inferida por GPS, QuickTime UTC), cámara, objetivo, exposición, GPS/altitud, dimensiones, orientación, duración; respaldo por nombre de archivo/fecha de modificación |
-| Cuadrícula | Virtualizada, agrupada por día/mes/año, zoom, selección Ctrl/Shift, indicadores (vídeo, RAW, movimiento, favorito, editado, no disponible) |
-| Visor | Ajustar, zoom, desplazamiento, anterior/siguiente, giro de visualización, pantalla completa, inspector; vídeo con controles del sistema |
-| Organización | Álbumes, carpetas, orden manual, inteligentes (14 campos, todas/cualquiera), favoritos, palabras clave, valoración, título/descripción, ocultos, papelera |
-| Búsqueda | Texto (FTS5, sin acentos, prefijos), años/meses/días, tipo, favoritos, editados, cámara, objetivo, formato, álbum, área GPS |
-| Edición | Recortar, proporción, enderezar, girar, voltear, exposición, brillo, contraste, altas luces, sombras, saturación, vibrancia, temperatura, matiz, B/N, viñeta, nitidez, 9 estilos propios; deshacer/rehacer; antes/después; historial |
+| Cuadrícula | Virtualizada, agrupada por día/mes/año, zoom, selección con Ctrl y Mayús, arrastrando un rectángulo o un día entero, barra de años para ir a una fecha, indicadores (vídeo, RAW, movimiento, favorito, editado, no disponible) |
+| Visor | Ajustar, zoom hasta los píxeles de la foto, desplazamiento, anterior/siguiente, giro de visualización, pantalla completa, inspector; vídeo con controles propios y accesibles |
+| Organización | Álbumes, carpetas, orden manual, inteligentes (14 campos, todas/cualquiera), favoritos, palabras clave (renombrar, unir, borrar), valoración, título/descripción, fecha de captura, ocultos, papelera; deshacer con Ctrl+Z |
+| Búsqueda | Texto (FTS5, sin acentos, prefijos), años/meses/días, tipo, favoritos, editados, cámara, objetivo, formato, álbum, área GPS; sugerencias al escribir |
+| Edición | Recortar, proporción, enderezar, girar, voltear, exposición, brillo, contraste, altas luces, sombras, saturación, vibrancia, temperatura, matiz, B/N, viñeta, nitidez, 9 estilos propios; deshacer/rehacer; antes/después; ediciones anteriores que se pueden recuperar |
 | Exportación | Original exacto (+RAW/clip) o editado JPEG/PNG/WebP, calidad, tamaño, metadatos (fecha/cámara, ubicación opt-in, título/palabras clave XMP); nunca sobrescribe |
 | Duplicados | Exactos (SHA-256) y similares (dHash, sugerencia); conservar uno / descartar sugerencia |
 | Copias | Copia verificada con checksums; restaurar como biblioteca nueva o restaurar solo catálogo |

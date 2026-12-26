@@ -42,6 +42,20 @@ public class ViewerPriorityTests
         return (host, frames, photo.Id);
     }
 
+    /// <summary>
+    /// Passes until two videos hold both slots of the background. One is not always enough: on a busy PC reading a photo or the
+    /// catalog can take longer than the time limit too, and that slot comes back. The limits are for a disk that stops for a while.
+    /// </summary>
+    private static async Task UntilTwoAreStuckAsync(ThumbnailService thumbs, HangingVideoFrames frames)
+    {
+        var sw = Stopwatch.StartNew();
+        while (thumbs.Stats is not { DecodesRunning: 2, DecodesPastTimeout: 2 } || frames.Started < 2)
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromMinutes(2), $"{thumbs.Stats}, {frames.Started} started");
+            await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(1));
+        }
+    }
+
     [Fact]
     public async Task Opening_a_photo_is_not_blocked_by_stuck_background_thumbnails()
     {
@@ -52,7 +66,8 @@ public class ViewerPriorityTests
         using var stopBackground = new CancellationTokenSource();
         var background = Task.Run(() => thumbs.ProcessPendingAsync(40, stopBackground.Token));
         var sw = Stopwatch.StartNew();
-        while (frames.Started < 2 && sw.ElapsedMilliseconds < 5000) await Task.Delay(20);
+        // The time counts from the moment they are stuck: getting there takes longer when the disk is busy with something else.
+        while (frames.Started < 2 && sw.Elapsed < TimeSpan.FromSeconds(60)) await Task.Delay(20);
         Assert.True(frames.Started >= 2, "background work should be stuck in poster-frame extraction");
 
         sw.Restart();
@@ -71,10 +86,12 @@ public class ViewerPriorityTests
         var thumbs = host.Get<ThumbnailService>();
         thumbs.GenerationTimeout = TimeSpan.FromMilliseconds(300);
 
-        // The background pass ends (it does not wait for ever behind the stuck decodes).
-        var sw = Stopwatch.StartNew();
-        await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
-        await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
+        // The background pass ends (it does not wait for ever behind the stuck decodes). On a busy PC a photo or the catalog
+        // can take more than the 300 ms too: passes go on until both slots are held by videos...
+        await UntilTwoAreStuckAsync(thumbs, frames);
+
+        // ...and more of them change nothing.
+        for (var i = 0; i < 3; i++) await thumbs.ProcessPendingAsync(40, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
 
         // A timeout is not a cancellation: the two stuck native calls still hold their slots and are counted, and no
         // third one is started (the lane is full of stuck work, so it stops instead of piling up more).
@@ -90,6 +107,29 @@ public class ViewerPriorityTests
         Assert.NotNull(await thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Large, ThumbnailPriority.Viewer, viewer.Token));
         Assert.NotNull(await thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, ThumbnailPriority.Interactive, viewer.Token));
         Assert.Equal(2, frames.Started);
+    }
+
+    [Fact]
+    public async Task The_slots_of_decodes_that_never_come_back_are_free_again_after_a_while()
+    {
+        // Windows dropped one of seven video thumbnails without ever completing it: each one kept a slot until the app was
+        // closed, and after four of them no thumbnail was made in the background any more (2026-12-24).
+        var (host, frames, photoId) = await LibraryWithStuckBackgroundAsync(videos: 3);
+        await using var _ = host;
+        var thumbs = host.Get<ThumbnailService>();
+        thumbs.GenerationTimeout = TimeSpan.FromMilliseconds(300);
+        // Well over what the pass takes on a busy PC: with 700 ms the first slot was sometimes back before the pass ended.
+        thumbs.SlotWriteOff = TimeSpan.FromSeconds(3);
+
+        await UntilTwoAreStuckAsync(thumbs, frames);
+        var started = frames.Started; // the third one too, when the PC was so busy that a slot came back before two were stuck
+        var sw = Stopwatch.StartNew();
+        while (thumbs.Stats.BackgroundBusy > 0 && sw.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
+        Assert.Equal((0, 0, 0), (thumbs.Stats.BackgroundBusy, thumbs.Stats.DecodesRunning, thumbs.Stats.DecodesPastTimeout));
+
+        thumbs.GenerationTimeout = TimeSpan.FromSeconds(30);
+        Assert.NotNull(await thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, ThumbnailPriority.Background, CancellationToken.None));
+        Assert.Equal(started, frames.Started);
     }
 
     [Fact]
@@ -152,8 +192,56 @@ public class ViewerPriorityTests
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, cancelled.Token));
         Assert.NotNull(await thumbs.GetOrCreateAsync(photoId, ThumbnailSize.Small, CancellationToken.None));
-        Assert.Single(Directory.EnumerateFiles(Path.GetDirectoryName(await a)!, "*", SearchOption.TopDirectoryOnly), f => f == a.Result);
+        Assert.Single(Directory.EnumerateFiles(Path.GetDirectoryName((await a)!.Path)!, "*", SearchOption.TopDirectoryOnly), f => f == a.Result!.Path);
         Assert.Empty(Directory.EnumerateFiles(host.Get<ILibraryContext>().Current!.ThumbnailsPath, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    /// <summary>Poster frames that wait until they are told to go on.</summary>
+    private sealed class HeldVideoFrames : IVideoFrameExtractor
+    {
+        public TaskCompletionSource GoOn { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public System.Collections.Concurrent.ConcurrentBag<string> Started { get; } = [];
+
+        public async Task<RasterImage?> ExtractPosterFrameAsync(string path, int maxLongSide, CancellationToken cancellationToken)
+        {
+            Started.Add(Path.GetFileName(path));
+            await GoOn.Task;
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task Tiles_that_went_by_while_scrolling_are_never_decoded()
+    {
+        var frames = new HeldVideoFrames();
+        await using var host = new TestHost(s => s.AddSingleton<IVideoFrameExtractor>(frames));
+        await host.CreateLibraryAsync();
+        var dir = host.SourceDir("lib");
+        for (var i = 0; i < 24; i++) Fixtures.QuickTime(Path.Combine(dir, $"v{i:00}.mov"), TimeSpan.FromMinutes(1), new DateTime(2020, 1, 1).AddDays(i));
+        await host.Import.ImportAsync(new ImportRequest([dir], ImportMode.AddInPlace), null, CancellationToken.None);
+        var tiles = (await host.AllAsync()).OrderBy(a => a.FileName).ToList();
+        var thumbs = host.Get<ThumbnailService>();
+
+        // The first ones take every slot of the grid, and the next ones wait for their turn...
+        using var scrolledAway = new CancellationTokenSource();
+        var first = new List<Task>();
+        while (thumbs.Stats.InteractiveWaiting == 0)
+        {
+            first.Add(thumbs.GetOrCreateAsync(tiles[first.Count].Id, ThumbnailSize.Small, CancellationToken.None));
+            while (thumbs.Stats is var s && s.InteractiveBusy + s.InteractiveWaiting < first.Count) await Task.Delay(1);
+        }
+
+        var wentBy = tiles.Skip(first.Count).Take(5).Select(t => thumbs.GetOrCreateAsync(t.Id, ThumbnailSize.Small, scrolledAway.Token)).ToList();
+        while (thumbs.Stats.InteractiveWaiting < 6) await Task.Delay(5);
+
+        // ...but the user goes on scrolling, and stops at another one.
+        scrolledAway.Cancel();
+        foreach (var tile in wentBy) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tile);
+        var stopped = thumbs.GetOrCreateAsync(tiles[^1].Id, ThumbnailSize.Small, CancellationToken.None);
+        frames.GoOn.SetResult();
+        await Task.WhenAll(first.Append(stopped)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(tiles.Take(first.Count).Append(tiles[^1]).Select(t => t.FileName).Order(), frames.Started.Order());
     }
 
     private static CancellationToken ViewerCancellation(CancellationTokenSource cts) => cts.Token;
