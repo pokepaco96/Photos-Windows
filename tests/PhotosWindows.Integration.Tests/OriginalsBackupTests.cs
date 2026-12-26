@@ -154,7 +154,7 @@ public sealed class OriginalsBackupTests : IAsyncLifetime
 
     private Dictionary<string, string> SourceHashes() =>
         Directory.EnumerateFiles(_host.Root, "*", SearchOption.AllDirectories)
-            .Where(f => !f.StartsWith(_dest, StringComparison.Ordinal) && !f.Contains("catalog.db", StringComparison.Ordinal) && !f.Contains("appdata", StringComparison.Ordinal))
+            .Where(f => !f.StartsWith(_dest, StringComparison.Ordinal) && !f.Contains("catalog.db", StringComparison.Ordinal) && Path.GetFileName(f) != PhotosWindows.Application.Library.LibraryManager.LockFileName && !f.Contains("appdata", StringComparison.Ordinal))
             .ToDictionary(f => f, Fixtures.Sha256);
 
     [Fact]
