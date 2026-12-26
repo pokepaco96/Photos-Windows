@@ -243,6 +243,7 @@ public class ReviewTests
     [Fact]
     public async Task Cleaning_unfinished_copies_leaves_those_in_use()
     {
+        if (!OperatingSystem.IsWindows()) return; // elsewhere a file in use can be deleted: there is nothing to check
         await using var host = new TestHost();
         var library = await host.CreateLibraryAsync();
         var (busy, free) = (Path.Combine(library.OriginalsPath, "a.jpg" + PathSafety.PartialSuffix), Path.Combine(library.OriginalsPath, "b.jpg" + PathSafety.PartialSuffix));

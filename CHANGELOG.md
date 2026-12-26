@@ -33,6 +33,7 @@ Versión dedicada a la velocidad y a que no se pierda ni se bloquee nada. Cifras
 - Se avisa antes de empezar si no hay espacio para importar, exportar o copiar, y un disco que se llena a la mitad no deja nada a medias.
 - Vídeos sin miniatura, porque Windows no contestaba o estaba ocupado; fotos de un disco desconectado que mantenían el trabajo de fondo en marcha sin fin.
 - Una importación podía quedarse esperando para siempre con una foto dañada y su RAW del mismo tamaño.
+- De dos fotos idénticas en una tarjeta o en una carpeta de red, a veces se conservaba «foto - copia» en vez de «foto».
 - Una foto del teléfono que estaba en «Eliminados recientemente» se daba por guardada.
 - Comprobar una copia o la biblioteca se detenía en el primer archivo que otro programa tuviera abierto. Los problemas de una copia desaparecían de la lista al terminar.
 - Eliminar los datos de Personas no borraba los recortes de caras si alguno estaba en uso.

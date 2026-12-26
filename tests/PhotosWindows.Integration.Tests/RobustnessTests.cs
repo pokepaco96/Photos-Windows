@@ -237,12 +237,9 @@ public class RobustnessTests
         Fixtures.Jpeg(Path.Combine(dir, "a.jpg"));
         await host.ImportAsync(dir, ImportMode.AddInPlace);
         var backup = await host.Backup.CreateBackupAsync(Path.Combine(host.Root, "backups"), true, null, CancellationToken.None);
-        // The catalog cannot be replaced: a leftover from an earlier attempt has the name of the incoming copy.
-        await File.WriteAllTextAsync(host.Get<ILibraryContext>().Current!.DatabasePath + ".restore", "leftover");
-        using (File.Open(host.Get<ILibraryContext>().Current!.DatabasePath + ".restore", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-        {
-            await Assert.ThrowsAnyAsync<Exception>(() => host.Backup.RestoreCatalogInPlaceAsync(backup, CancellationToken.None));
-        }
+        // The catalog cannot be replaced: something that cannot be overwritten has the name of the incoming copy.
+        Directory.CreateDirectory(host.Get<ILibraryContext>().Current!.DatabasePath + ".restore");
+        await Assert.ThrowsAnyAsync<Exception>(() => host.Backup.RestoreCatalogInPlaceAsync(backup, CancellationToken.None));
 
         Assert.NotNull(host.Get<ILibraryContext>().Current);
         Assert.Single(await Visible(host));

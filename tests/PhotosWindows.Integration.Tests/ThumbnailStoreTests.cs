@@ -110,6 +110,7 @@ public class ThumbnailStoreTests : IAsyncLifetime
     [Fact]
     public async Task Clearing_the_cache_works_while_the_grid_is_reading_it()
     {
+        if (!OperatingSystem.IsWindows()) return; // elsewhere a file in use can be deleted: there is nothing to check
         var photos = await PhotosAsync(6);
         using var stop = new CancellationTokenSource();
         var reading = Enumerable.Range(0, 4).Select(reader => Task.Run(() =>

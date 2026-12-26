@@ -17,13 +17,13 @@ internal sealed class LibraryLock : IDisposable
 
     public string Root { get; }
 
-    /// <summary>Null when another process has it.</summary>
+    /// <summary>Null when another process has it. (Outside Windows, where only the tests run, sharing to read would let others write.)</summary>
     public static LibraryLock? TryTake(string root)
     {
         var path = Path.Combine(root, LibraryManager.LockFileName);
         try
         {
-            return new LibraryLock(root, new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, 1));
+            return new LibraryLock(root, new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, OperatingSystem.IsWindows() ? FileShare.Read : FileShare.None, 1));
         }
         catch (IOException) when (File.Exists(path))
         {

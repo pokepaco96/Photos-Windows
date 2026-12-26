@@ -455,6 +455,8 @@ public sealed class ThumbnailService
         Interlocked.Increment(ref _live);
         try
         {
+            // A slot that is freed at the same moment as the request is cancelled can still be given to it.
+            token.ThrowIfCancellationRequested();
             // The lane's priority flows into the decoders (HeavyDecodeGate) through the async context.
             using (HeavyDecodeGate.Use(lane.Priority)) running = work(token);
         }

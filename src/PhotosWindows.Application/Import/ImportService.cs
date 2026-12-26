@@ -93,20 +93,25 @@ public sealed class ImportService
                 continue;
             }
 
+            var found = new List<string>();
             foreach (var file in Directory.EnumerateFiles(full, "*", options))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 examined++;
                 if (onProgress is not null && throttle.ShouldReport())
                 {
-                    onProgress(examined, result.Count, Path.GetFileName(Path.GetDirectoryName(file)));
+                    onProgress(examined, result.Count + found.Count, Path.GetFileName(Path.GetDirectoryName(file)));
                 }
 
                 if (!MediaFormats.IsCandidate(file)) continue;
                 if (PathSafety.IsUnder(file, library.CachePath) || PathSafety.IsUnder(file, library.BackupsPath)) continue;
                 if (file.EndsWith(PathSafety.PartialSuffix, StringComparison.OrdinalIgnoreCase)) continue;
-                result.Add(file);
+                found.Add(file);
             }
+
+            // By name inside each folder. NTFS gives them so, but not the FAT or exFAT of a card, nor every network folder: of two
+            // identical photos the copy could be the one that was kept.
+            result.AddRange(found.GroupBy(Path.GetDirectoryName).SelectMany(folder => folder.Order(StringComparer.OrdinalIgnoreCase)));
         }
 
         onProgress?.Invoke(examined, result.Count, null);

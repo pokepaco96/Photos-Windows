@@ -76,9 +76,15 @@ public class CrashTests(ITestOutputHelper output)
         host.Libs.Close();
 
         var kills = 0;
-        for (var i = 0; i < 14; i++) if (RunAndKill("import", host, library.RootPath, Path.Combine(host.Sources, "card"), _random.Next(5, 400))) kills++;
+        var longest = 400;
+        for (var i = 0; i < 40 && kills < 14; i++)
+        {
+            if (RunAndKill("import", host, library.RootPath, Path.Combine(host.Sources, "card"), _random.Next(5, longest))) kills++;
+            else longest = Math.Max(20, longest * 3 / 4); // a fast computer, or little left to import: sooner
+        }
+
         output.WriteLine($"import: killed {kills} times");
-        Assert.True(kills >= 10, $"only {kills} runs were interrupted");
+        Assert.True(kills >= 14, $"only {kills} runs were interrupted");
 
         await host.Libs.OpenAsync(library.RootPath, CancellationToken.None);
         Assert.Empty(await host.Get<ICatalogStore>().CheckIntegrityAsync(CancellationToken.None));
