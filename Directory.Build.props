@@ -10,6 +10,8 @@
     <!-- Lets the Windows-only platform project restore and compile on Linux/macOS dev boxes and CI. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Deterministic>true</Deterministic>
+    <!-- What is published does not carry the folder of whoever built it. -->
+    <PathMap Condition="'$(Configuration)' == 'Release' And $(MSBuildProjectDirectory.StartsWith('$(MSBuildThisFileDirectory)src'))">$(MSBuildThisFileDirectory)=/_/</PathMap>
     <Company>Photos Windows contributors</Company>
     <Product>Photos Windows</Product>
     <Copyright>Copyright © Photos Windows contributors</Copyright>
