@@ -741,7 +741,9 @@ public sealed class ImportService
             {
                 foreach (var earlier in PathSafety.NamesBefore(final, folder, info.Name))
                 {
-                    if (run.Copies.ContainsKey(earlier) || !await IsUnregisteredCopyAsync(library, earlier, info.Length, sha, ct).ConfigureAwait(false)) continue;
+                    // Taken last and in one step: another photo may store or take that very copy while it is being looked at,
+                    // and the catalog refuses a second photo with the same file.
+                    if (run.Copies.ContainsKey(earlier) || !await IsUnregisteredCopyAsync(library, earlier, info.Length, sha, ct).ConfigureAwait(false) || !run.Copies.TryAdd(earlier, true)) continue;
                     RollBack([partial]);
                     created.Remove(partial);
                     return Prepared(Path.GetRelativePath(library.RootPath, earlier), earlier);

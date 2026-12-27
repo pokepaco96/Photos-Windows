@@ -149,6 +149,37 @@ public sealed class SecondReviewTests
         Assert.Equal((4, 0), (result.Imported, result.Failed)); // the two photos and their two sidecars
     }
 
+    /// <summary>
+    /// A copy that a crash left without a catalog entry is used by one photo, not by all that ask for it at once: the
+    /// catalog refused the second one. The same happened, very rarely, with a copy that another photo had just stored.
+    /// </summary>
+    [Fact]
+    public async Task A_copy_without_a_catalog_entry_is_used_by_one_photo_only()
+    {
+        var saves = 0;
+        await using var host = new TestHost(s => s.Intercept<IAssetRepository>((method, _) =>
+        {
+            if (method == nameof(IAssetRepository.InsertAsync) && Interlocked.Increment(ref saves) == 1) Thread.Sleep(1500);
+        }));
+        var library = await host.CreateLibraryAsync();
+        foreach (var (folder, seed) in new[] { ("card/100", 1), ("card/101", 2) })
+        {
+            Fixtures.Jpeg(Path.Combine(host.SourceDir(folder), "IMG_0001.JPG"), new Fixtures.PhotoSpec { Seed = seed });
+            Fixtures.Xmp(Path.Combine(host.SourceDir(folder), "IMG_0001.xmp"), "Same", ["trip"]);
+        }
+
+        // Where the photos go: found out by importing another one of the same date.
+        Fixtures.Jpeg(Path.Combine(host.SourceDir("before"), "other.jpg"), new Fixtures.PhotoSpec { Seed = 3 });
+        await host.ImportAsync(host.SourceDir("before"), ImportMode.CopyToLibrary);
+        Interlocked.Exchange(ref saves, 0);
+        var month = Path.GetDirectoryName(Assert.Single(Directory.GetFiles(library.OriginalsPath, "*", SearchOption.AllDirectories)))!;
+        File.Copy(Path.Combine(host.SourceDir("card/100"), "IMG_0001.xmp"), Path.Combine(month, "IMG_0001.xmp"));
+
+        var result = await host.ImportAsync(host.SourceDir("card"), ImportMode.CopyToLibrary);
+        Assert.Equal((4, 0), (result.Imported, result.Failed));
+        Assert.Equal(2, Directory.GetFiles(month, "*.xmp").Length); // the one that was there, and one more
+    }
+
     [Fact]
     public async Task A_cache_folder_that_cannot_be_used_does_not_close_the_library_out()
     {

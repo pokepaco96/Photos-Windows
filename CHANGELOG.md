@@ -3,6 +3,8 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado semántico.
 
 ## [Unreleased]
+### Fixed
+- Al importar a la vez dos fotos con el mismo nombre y con archivos `.xmp` idénticos, muy de vez en cuando una se quedaba sin importar.
 
 ## [0.3.0] - 2026-12-26
 Versión dedicada a la velocidad y a que no se pierda ni se bloquee nada. Cifras y método en `docs/PERFORMANCE.md`.
