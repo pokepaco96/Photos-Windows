@@ -6,4 +6,4 @@
 
 **Motivos.** Las API de 1.8 están ampliamente documentadas y probadas; minimiza el riesgo de errores de compilación que solo se detectan en CI. 2.x introduce cambios de empaquetado que conviene evaluar con calma.
 
-**Consecuencias.** Se registra en `ROADMAP.md` la tarea de evaluar la migración a 2.x tras el primer release candidate, con su propia rama y validación en CI. La versión está centralizada en `Directory.Packages.props`.
+**Consecuencias.** Se registra en `STATUS.md` la tarea de evaluar la migración a 2.x tras el primer release candidate, con su propia rama y validación en CI. La versión está centralizada en `Directory.Packages.props`.

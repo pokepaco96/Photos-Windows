@@ -6,7 +6,7 @@ Estructura de las evidencias que produce la suite `tests/PhotosWindows.UIAutomat
 artifacts/qa/
 ├── README.md                 este archivo (versionado)
 ├── evidence/                 selección versionada de ejecuciones reales (solo datos sintéticos)
-│   └── <fecha>-run<N>/       report.md, results.json, run.log y capturas clave de una ejecución
+│   └── <fecha>-run<N>/       report.md, results.json y capturas clave de una ejecución
 ├── run/                      salida de la ejecución en CI (no versionada; se sube como artefacto)
 └── <fecha>/                  salida de una ejecución local (no versionada)
 ```
