@@ -3,6 +3,8 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado semántico.
 
 ## [Unreleased]
+
+## [0.3.1] - 2026-12-27
 ### Fixed
 - Al copiar a la biblioteca muchas fotos con el mismo nombre, como las de varias carpetas de una tarjeta, muy de vez en cuando una se quedaba sin importar.
 
