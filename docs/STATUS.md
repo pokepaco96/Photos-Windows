@@ -1,13 +1,13 @@
 # Estado y próximos pasos
 
-Versión actual: **0.3.0** (26 de diciembre de 2026). Lo que cambió en cada una está en el [historial](../CHANGELOG.md).
+Versión actual: **0.3.1** (27 de diciembre de 2026). Lo que cambió en cada una está en el [historial](../CHANGELOG.md).
 
 ## Qué funciona
 | Área | Cómo está comprobada |
 |---|---|
 | Biblioteca, importación, búsqueda, organización, edición, exportación y copias | Pruebas automáticas en Linux y Windows, y escenarios que usan la interfaz |
 | Lugares y Recuerdos | Igual, con fotos sintéticas |
-| Personas | Pruebas con los modelos reales y retratos de dominio público. Los escenarios de interfaz necesitan descargar los modelos: no se repitieron para la 0.3.0 |
+| Personas | Pruebas con los modelos reales y retratos de dominio público. Los escenarios de interfaz necesitan descargar los modelos: no se repitieron para la 0.3.0 ni la 0.3.1 |
 | iPhone por USB | Solo con un dispositivo simulado. Borrar del teléfono está desactivado |
 | Rendimiento | Medido en Windows 11 con bibliotecas sintéticas de hasta 100.000 fotos ([cifras](PERFORMANCE.md)) |
 
