@@ -1,6 +1,6 @@
 # Revisión de modelos para Personas y mascotas
 
-Fecha de consulta de las fuentes: **2026-11-07**. Todas las licencias se han leído en la fuente primaria (archivo `LICENSE`/`README` del repositorio o de la réplica oficial); se citan las URL. Esto **no es asesoramiento jurídico**: antes de distribuir comercialmente Photos Windows hace falta revisión legal (la licencia del propio proyecto también está pendiente, ver `PROGRESS.md`).
+Fecha de consulta de las fuentes: **2026-11-07**. Todas las licencias se han leído en la fuente primaria (archivo `LICENSE`/`README` del repositorio o de la réplica oficial); se citan las URL. Esto **no es asesoramiento jurídico**: antes de distribuir comercialmente Photos Windows hace falta revisión legal.
 
 ## Requisitos
 - Inferencia **local** en Windows x64 (ARM64 deseable), sin red tras la instalación del modelo.

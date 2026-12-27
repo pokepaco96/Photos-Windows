@@ -421,8 +421,14 @@ public sealed class ImportService
     {
         public DuplicateOrder Order { get; } = new();
 
-        /// <summary>Copies made by this import. Until they are in the catalog they look like those that a crash left behind.</summary>
+        /// <summary>
+        /// Names in the library's folder taken by this import, each by one photo and from before its copy is made: looking at
+        /// the disk and then writing let two photos take the same one. Until they are in the catalog, these copies look like
+        /// those that a crash left behind.
+        /// </summary>
         public ConcurrentDictionary<string, bool> Copies { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public string NewName(string folder, string fileName) => PathSafety.UniquePath(folder, fileName, name => Copies.TryAdd(name, true));
     }
 
     /// <summary>A place among the units reading files. Given back before saving, and before importing another unit.</summary>
@@ -711,7 +717,7 @@ public sealed class ImportService
             {
                 for (var attempt = 0; ; attempt++)
                 {
-                    final = PathSafety.UniquePath(folder, info.Name);
+                    final = run.NewName(folder, info.Name);
                     partial = final + PathSafety.PartialSuffix;
                     try
                     {
@@ -720,8 +726,8 @@ public sealed class ImportService
                     }
                     catch (IOException) when (attempt < 1000 && (File.Exists(partial) || File.Exists(final)))
                     {
-                        // Another worker took the same name between the check and the creation (IMG_0001.JPG exists in every
-                        // folder of a card): nothing was copied yet, try the next free name.
+                        // Another program took the name between the check and the creation: nothing was copied yet, try the
+                        // next free one.
                     }
                 }
             }
@@ -732,6 +738,7 @@ public sealed class ImportService
             {
                 RollBack([partial]);
                 created.Remove(partial);
+                run.Copies.TryRemove(final, out _); // once its file is gone: the next photo can have the name
                 return new PreparedFile(null, null, family, ImportItemStatus.Duplicate, dup.InTrash ? ImportMessages.IdenticalInTrash : ImportMessages.Identical, dup.ExistingAssetId, null);
             }
 
@@ -741,25 +748,27 @@ public sealed class ImportService
             {
                 foreach (var earlier in PathSafety.NamesBefore(final, folder, info.Name))
                 {
-                    if (run.Copies.ContainsKey(earlier) || !await IsUnregisteredCopyAsync(library, earlier, info.Length, sha, ct).ConfigureAwait(false)) continue;
+                    // Taken last and in one step: another photo may store or take that very copy while it is being looked at,
+                    // and the catalog refuses a second photo with the same file.
+                    if (run.Copies.ContainsKey(earlier) || !await IsUnregisteredCopyAsync(library, earlier, info.Length, sha, ct).ConfigureAwait(false) || !run.Copies.TryAdd(earlier, true)) continue;
                     RollBack([partial]);
                     created.Remove(partial);
+                    run.Copies.TryRemove(final, out _);
                     return Prepared(Path.GetRelativePath(library.RootPath, earlier), earlier);
                 }
             }
 
-            // The .pwpartial file reserved the name; only recompute it if another writer took it meanwhile.
+            // The name is ours; only another program can have taken it meanwhile.
             for (var attempt = 0; ; attempt++)
             {
                 try
                 {
-                    run.Copies[final] = true;
                     File.Move(partial, final, overwrite: false);
                     break;
                 }
                 catch (IOException) when (File.Exists(final) && attempt < 5)
                 {
-                    final = PathSafety.UniquePath(folder, info.Name);
+                    final = run.NewName(folder, info.Name);
                 }
             }
 

@@ -163,6 +163,25 @@ public class PlannerAndSessionTests
     }
 
     [Fact]
+    public void Names_asked_for_at_the_same_time_are_all_different()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "x (3).jpg"), "");
+            var taken = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+            var names = new System.Collections.Concurrent.ConcurrentBag<string>();
+            Parallel.For(0, 200, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ => names.Add(PathSafety.UniquePath(dir, "x.jpg", n => taken.TryAdd(n, true))));
+            Assert.Equal(200, names.Distinct().Count()); // no file is made here: only the reservation tells them apart
+            Assert.DoesNotContain(Path.Combine(dir, "x (3).jpg"), names);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void Path_helpers_sanitize_and_never_reuse_names()
     {
         Assert.Equal("a_b_c", PathSafety.SanitizeFileName("a:b?c"));

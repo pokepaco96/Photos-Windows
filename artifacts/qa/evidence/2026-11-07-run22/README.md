@@ -6,7 +6,7 @@
 
 Contenido de esta copia (seleccionada para el repositorio):
 - `report.md`, `results.json`, `dataset-manifest.json`: sin cambios. Los enlaces de `report.md` apuntan a los PNG del artefacto completo.
-- `logs/run.log`: cada clic, texto, medición y resultado; `logs/app-*.log`: log de la app (perfil aislado); `logs/startup-smoke.txt`: arranque del ejecutable publicado.
+- Los registros (`logs/`) solo están en el artefacto completo.
 - `screenshots/`: 22 capturas clave recortadas a la ventana de la app y en JPEG (las originales son PNG de pantalla completa en el artefacto).
 
 Mediciones de las comprobaciones de regresión en `run.log`: foto del visor 782×522 centrada en 783×696 (y 1043×696 en 1123×696 tras «Siguiente»); posiciones 3 → 4 → 3 de 10 con el botón y la flecha izquierda; miniatura de vídeo con saturación máxima 255; «Reset crop» dentro del panel; luminancia de los botones de la ventana 32–227 (oscuro) y 30–243 (claro); etiquetas de almacenamiento de 16 px; recuentos antes de la copia y después de restaurar: 9 fotos, 1 vídeo, 2 álbumes.

@@ -1,6 +1,6 @@
 # Especificación de producto — Photos Windows
 
-> Nombre de trabajo interno. Sin afiliación con Apple. No usa marcas, iconos, código ni recursos de Apple.
+> «Photos Windows» es un nombre de trabajo. Sin afiliación con Apple. No usa marcas, iconos, código ni recursos de Apple.
 
 ## Visión
 Gestor fotográfico personal para Windows 11, **local-first y offline-first**, con una experiencia comparable a una aplicación de fotos moderna de escritorio: importar, catalogar, ver, buscar, organizar, editar sin destruir, exportar y proteger una colección de fotos y vídeos. Escala a decenas o cientos de miles de elementos.
@@ -24,13 +24,12 @@ iCloud y cualquier servicio de Apple; cuentas de usuario; sincronización en la 
 - **Perfil C, duplicados**: tras años de copias, revisa duplicados exactos y similares y decide qué conservar; nada se borra sin su confirmación.
 
 ## Navegación (barra lateral)
-**Biblioteca**: Fototeca (agrupación por Años / Meses / Días / Todo), Vídeos, Favoritos, Añadidos recientemente, Editados.
-**Álbumes**: Mis álbumes (con carpetas), Álbumes inteligentes.
-**Utilidades**: Duplicados, Ocultos, Eliminados recientemente, Importaciones.
+**Biblioteca**: Fototeca (agrupación por Años / Meses / Días / Todo), Vídeos, Favoritos, Añadidos recientemente, Editados, Con ubicación, Lugares, Recuerdos.
+**Álbumes**: Mis álbumes (con carpetas), Álbumes inteligentes, Palabras clave, Personas (solo si está activada).
+**Utilidades**: Duplicados, Ocultos, Eliminados recientemente, Dispositivos, Importaciones, Copia de seguridad.
 **Pie**: Importar, Ajustes (biblioteca, almacenamiento, caché, copias de seguridad, verificación, apariencia, privacidad, acerca de/licencias).
-Las secciones «Personas y mascotas», «Lugares» (mapa) y «Recuerdos» no se muestran hasta que funcionen (ADR-0008).
 
-## Funciones (estado detallado en PROGRESS.md)
+## Funciones (qué está comprobado: [`STATUS.md`](STATUS.md))
 | Área | Comportamiento |
 |---|---|
 | Bibliotecas | Crear, abrir, recientes, cambiar, cerrar; errores claros (no encontrada, no es biblioteca, catálogo ausente/dañado, versión más nueva); estadísticas; mover caché; vaciar caché |

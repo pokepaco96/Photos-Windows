@@ -71,20 +71,27 @@ public class RobustnessTests
     [Fact]
     public async Task Many_files_with_the_same_name_are_all_copied()
     {
-        // Memory cards and phones repeat names: the workers compete for the same target name in the same month.
-        await using var host = new TestHost();
-        var settings = host.Get<ISettingsStore>();
-        settings.Save(settings.Load() with { MaxBackgroundWorkers = 8 });
-        await host.CreateLibraryAsync();
-        var dir = host.SourceDir("cards");
+        // Memory cards and phones repeat names: the workers compete for the same target name in the same month. Ten times:
+        // two of them ended with the same name once in many runs (GitHub Actions, Linux, 2026-12-27).
+        await using var cards = new TestHost();
+        var dir = cards.SourceDir("cards");
         for (var i = 0; i < 120; i++) Fixtures.Jpeg(Path.Combine(dir, $"card{i:000}", "IMG_0001.JPG"), new Fixtures.PhotoSpec { Seed = i, Width = 40, Height = 30 });
+        for (var round = 0; round < 10; round++)
+        {
+            await using var host = new TestHost();
+            var settings = host.Get<ISettingsStore>();
+            settings.Save(settings.Load() with { MaxBackgroundWorkers = 8 });
+            await host.CreateLibraryAsync();
 
-        var result = await host.ImportAsync(dir, ImportMode.CopyToLibrary);
+            var result = await host.ImportAsync(dir, ImportMode.CopyToLibrary);
 
-        Assert.Equal((120, 0), (result.NewAssetIds.Count, result.Failed));
-        var originals = host.Get<ILibraryContext>().Current!.OriginalsPath;
-        Assert.Equal(120, Directory.EnumerateFiles(originals, "*.JPG", SearchOption.AllDirectories).Count());
-        Assert.Empty(Directory.EnumerateFiles(originals, "*" + PathSafety.PartialSuffix, SearchOption.AllDirectories));
+            var failures = (await host.Jobs.GetItemsAsync(result.JobId, null, CancellationToken.None)).Where(i => i.Status == ImportItemStatus.Failed).Select(i => i.Message);
+            Assert.True(result.Failed == 0, $"round {round}: {string.Join("; ", failures)}");
+            Assert.Equal(120, result.NewAssetIds.Count);
+            var originals = host.Get<ILibraryContext>().Current!.OriginalsPath;
+            Assert.Equal(120, Directory.EnumerateFiles(originals, "*.JPG", SearchOption.AllDirectories).Count());
+            Assert.Empty(Directory.EnumerateFiles(originals, "*" + PathSafety.PartialSuffix, SearchOption.AllDirectories));
+        }
     }
 
     [Fact]

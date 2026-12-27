@@ -182,7 +182,7 @@ No incluye la lectura del catálogo ni la carga de portadas, y no es una medida 
 
 ## Importación (medido en Linux; Windows 11 pendiente)
 
-Banco reproducible: `tools/import-bench` (genera un conjunto sintético sin datos personales e importa con el `ImportService` real; informe JSON con fases, MB/s, archivos/s, CPU, memoria y verificación SHA-256). Informes en [`artifacts/perf/2026-11-11-import-linux`](../artifacts/perf/2026-11-11-import-linux/).
+Banco reproducible: `tools/import-bench` (genera un conjunto sintético sin datos personales e importa con el `ImportService` real; informe JSON con fases, MB/s, archivos/s, CPU, memoria y verificación SHA-256).
 
 ```
 dotnet run -c Release --project tools/import-bench -- generate --out D:\pwbench\A --photos 3000 --photo-kb 1200 --videos 6 --video-mb 150 --dup-pct 25 --sidecar-pct 5 --live-pct 5
