@@ -139,14 +139,15 @@ public static class PathSafety
 
     /// <summary>
     /// Returns a path in <paramref name="directory"/> that does not exist yet, appending " (n)" before the extension if needed.
+    /// With <paramref name="reserve"/>, also one that nobody else has: it takes the name, or answers that it was taken.
     /// </summary>
-    public static string UniquePath(string directory, string fileName)
+    public static string UniquePath(string directory, string fileName, Func<string, bool>? reserve = null)
     {
         var safe = SanitizeFileName(fileName);
         var stem = Path.GetFileNameWithoutExtension(safe);
         var ext = Path.GetExtension(safe);
         var candidate = Path.Combine(directory, safe);
-        for (var i = 1; File.Exists(candidate) || File.Exists(candidate + PartialSuffix); i++)
+        for (var i = 1; File.Exists(candidate) || File.Exists(candidate + PartialSuffix) || (reserve is not null && !reserve(candidate)); i++)
         {
             candidate = Path.Combine(directory, $"{stem} ({i}){ext}");
         }
